@@ -6,10 +6,11 @@
 //! Not modelled, each with its reason: the recipient check (UniPoolPairSwap.sol:120: a function of
 //! calldata alone, the request carries no recipient); the token side of the transfers (:158-169:
 //! the output's transfer, the callback or `transferFrom`, `UniPoolPairUtils._receivedExactly`),
-//! answered as the exact payment, which moves the pair's two balances only; `State.emitSync` (:171)
-//! and every `_tagSync` (the Sync events and their transient slot: events only); the pair's
-//! `nonReentrant` guard (UniPoolPair.sol:129, :134, :139: set and cleared around the call, no
-//! number of the swap reads it).
+//! answered as the exact payment, which moves the pair's two balances only and refuses an output
+//! the pair does not hold ([`Revert::OutputNotHeld`]); `State.emitSync` (:171) and every `_tagSync`
+//! (the Sync events and their transient slot: events only); the pair's `nonReentrant` guard
+//! (UniPoolPair.sol:129, :134, :139: set and cleared around the call, no number of the swap reads
+//! it).
 //!
 //! Ported line by line from `UniPoolPairSwap.sol` and `UniPoolPairUtils.sol`; no `unchecked` block.
 //! An amount is a `u128`, as `SwapParams` declares it, and an [`Entry`] carries its own argument.
@@ -49,8 +50,9 @@ pub enum Entry {
 }
 
 /// One exact-in swap: `SwapParams`, the entry point and the block it runs in. The recipient and the
-/// callback data of `SwapParams` change no number the pair computes (the recipient only has to be
-/// nonzero), so they are not modelled.
+/// callback data of `SwapParams` change no number the pair computes, so they are not modelled: the
+/// recipient is any nonzero address but the pair itself (an output sent to the pair leaves its
+/// balance where it was, while [`SwapResult::post`]'s falls by it).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct SwapRequest {
     /// `SwapParams.isToken0Out`: token0 is the output, token1 the input.
@@ -115,8 +117,9 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The revert of the pair, with its full data ([`Revert::data`]); [`Revert::Internal`] is a
-    /// defect of the port, never a refusal of the pair.
+    /// The revert of the pair, with its full data ([`Revert::data`]), or [`Revert::OutputNotHeld`]
+    /// where the output token refuses the pair's transfer; [`Revert::Internal`] is a defect of the
+    /// port, never a refusal.
     pub fn swap_exact_in(&self, req: &SwapRequest) -> Result<SwapResult> {
         let Block { number, timestamp } = req.block;
         let ((amount_out, flow, plan), mut post) =
@@ -219,12 +222,16 @@ impl Call<'_> {
         )?;
 
         // data.tokenOut.safeTransfer(params.to, amountOut_): the pair's balance of the output falls
-        // by amountOut_. The pair's ledger backs it (the sweep's delivery budgets, the free-reserve
-        // gate), so the token's own subtraction never underflows outside the pair's own flash loan
-        // callback, where no quote runs
+        // by amountOut_, or the token refuses a transfer past it. The free reserve is the pair's
+        // ledger, and the balance can be under it: the token's issuer destroyed tokens the pair
+        // held, or the pair's own flash loan is out, whose principal the delivery budgets count as
+        // held (UniPoolPairClaim.sol:32-34)
         let token_out = self
             .s
             .token_mut(Side::of(req.is_token0_out));
+        if token_out.balance_of < amount_out {
+            return Err(Revert::OutputNotHeld);
+        }
         token_out.balance_of = evm::sub(token_out.balance_of, amount_out);
         // the callback or safeTransferFrom, then require(Utils._receivedExactly(...),
         // UniPoolPairInsufficientInput()): the exact payment, the balance of the input rises by

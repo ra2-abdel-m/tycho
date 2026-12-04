@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
 //! The revert model: errors compare by selector and argument, the data is the chain's revert data,
-//! and the port's internal errors (a read the state does not hold) are no revert of the pair.
+//! and neither the output token's refusal nor the port's internal errors (a read the state does not
+//! hold) are reverts of the pair.
 
 use crate::evm::protocol::unipool_v3::pair::{
     revert::{PANIC_DIV_BY_ZERO, PANIC_OVERFLOW},
@@ -34,6 +35,15 @@ fn data_is_the_chains_revert_data() {
     );
     assert_eq!(Revert::Panic(PANIC_OVERFLOW).to_string(), "Panic(17)");
     assert_eq!(Revert::CryptoSwapInvalidInput.to_string(), "CryptoSwapInvalidInput()");
+}
+
+/// The output token's refusal carries the token's data on the chain, so none here.
+#[test]
+fn the_output_tokens_refusal_has_no_data_of_the_pair() {
+    let e = Revert::OutputNotHeld;
+    assert_eq!((e.name(), e.selector(), e.arg()), ("OutputNotHeld", [0, 0, 0, 0], None));
+    assert!(e.data().as_bytes().is_empty());
+    assert_eq!(e.to_string(), "OutputNotHeld()");
 }
 
 /// The typed internal errors are no revert of the pair: no selector, no revert data, a name no

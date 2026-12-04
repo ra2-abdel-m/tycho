@@ -11,9 +11,12 @@
 //! `Panic(0x12)`), and a pattern matches any argument (`matches!(e,
 //! Revert::UniPoolPairPaused(_))`).
 //!
-//! One variant is no revert of the pair: [`Revert::Internal`], a limit of the port: a read of
-//! storage the state model does not hold ([`Internal::Unmodeled`]). It has no selector and no
-//! revert data, and the pair never answers it.
+//! Two variants are no revert of the pair; neither has a selector or revert data of its own:
+//!
+//! - [`Revert::OutputNotHeld`], a refusal of the output token: the swap reverts on the chain with
+//!   the token's data, which is the token's code's, not the pair's;
+//! - [`Revert::Internal`], a limit of the port: a read of storage the state model does not hold
+//!   ([`Internal::Unmodeled`]). The pair never answers it.
 
 use core::fmt;
 
@@ -95,6 +98,14 @@ pub enum Revert {
     /// by zero, 0x21 enum conversion, 0x32 array index out of bounds.
     Panic(u64),
 
+    /// Not an error of the pair: the output token refuses the pair's transfer
+    /// (UniPoolPairSwap.sol:158), because the swap delivers more than the pair holds. It comes
+    /// after every check of the pair, on a balance under the pair's ledger: the token's issuer
+    /// destroyed tokens the pair held, or the pair's own flash loan is out (`TxScratch::flash`).
+    /// The chain's revert data is the token's own (`Error("ERC20: transfer amount exceeds
+    /// balance")` for USDC, none for USDT), so [`Revert::data`] is empty here.
+    OutputNotHeld,
+
     /// Not a revert of the pair: a defect of the port (module documentation). Never a contract
     /// outcome.
     Internal(Internal),
@@ -167,12 +178,13 @@ impl Revert {
             Self::LnWadUndefined => "LnWadUndefined",
             Self::Overflow => "Overflow",
             Self::Panic(_) => "Panic",
+            Self::OutputNotHeld => "OutputNotHeld",
             Self::Internal(_) => "Internal",
         }
     }
 
     /// The first four bytes of the revert data: keccak256 of the error's signature (zero for
-    /// [`Revert::Internal`], which has no revert data).
+    /// [`Revert::OutputNotHeld`] and [`Revert::Internal`], which have no revert data of the pair).
     #[must_use]
     pub const fn selector(&self) -> [u8; 4] {
         match self {
@@ -207,7 +219,7 @@ impl Revert {
             Self::LnWadUndefined => [0x16, 0x15, 0xe6, 0x38],
             Self::Overflow => [0x35, 0x27, 0x8d, 0x12],
             Self::Panic(_) => [0x4e, 0x48, 0x7b, 0x71],
-            Self::Internal(_) => [0, 0, 0, 0],
+            Self::OutputNotHeld | Self::Internal(_) => [0, 0, 0, 0],
         }
     }
 
@@ -222,10 +234,11 @@ impl Revert {
     }
 
     /// The revert data as the chain returns it: the selector, then the argument as a 32-byte
-    /// big-endian word. Empty for [`Revert::Internal`]: no call of the pair returns it.
+    /// big-endian word. Empty for [`Revert::OutputNotHeld`], whose data is the token's, and for
+    /// [`Revert::Internal`], which no call returns.
     #[must_use]
     pub fn data(&self) -> RevertData {
-        if let Self::Internal(_) = self {
+        if let Self::OutputNotHeld | Self::Internal(_) = self {
             return RevertData { bytes: [0u8; 36], len: 0 };
         }
         let selector = self.selector();
