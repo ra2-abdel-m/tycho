@@ -16,13 +16,15 @@
 
 use std::vec::Vec;
 
+use serde::{Deserialize, Serialize};
+
 use crate::evm::protocol::unipool_v3::pair::{curve::Priceability, U256};
 
 /// A 20-byte account address.
 pub type Address = [u8; 20];
 
 /// A block, by number and timestamp (`block.timestamp`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct Block {
     /// `block.number`.
     pub number: u64,
@@ -31,7 +33,7 @@ pub struct Block {
 }
 
 /// A token side: a `TokenStorage storage` parameter of the source, `s.token0` or `s.token1`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Side {
     /// `s.token0`.
     Token0,
@@ -53,7 +55,7 @@ impl Side {
 
 /// Everything a swap of the pinned implementation reads or writes, for one pair (module
 /// documentation).
-#[derive(Clone, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct State {
     /// The pair-level part of the storage.
     pub pair: Pair,
@@ -97,7 +99,7 @@ impl State {
 /// sides. The mappings the swap reads are in [`State`] (`exec`, `loans`, `cells`); those it never
 /// reads (`orderBatch`, `loanBatch`, `supply0/1`, `nonceBitmap`, `liquidityPosition`,
 /// `execScaleAcc`) are not modelled.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct Pair {
     /// `factory`.
     pub factory: Address,
@@ -229,7 +231,7 @@ pub struct Pair {
 }
 
 /// The pair's packed `TickGrid` (UniPoolTypes.sol:19, `TickMath._buildGrid`), unpacked.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct TickGrid {
     /// `lnBase`.
     pub ln_base: u64,
@@ -243,7 +245,7 @@ pub struct TickGrid {
 
 /// One `TokenStorage` (UniPoolTypes.sol:106), its scalar fields (slots t+0 … t+12), plus the pair's
 /// `balanceOf` in that token. The mappings are in [`State`] (`exec`, `loans`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct Token {
     /// `tokenAddress`.
     pub token_address: Address,
@@ -313,7 +315,7 @@ pub struct Token {
 }
 
 /// One side's exec grid: `TokenStorage.execTick`, `execTickDead`, `execVersions` and `execBitmap`.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct ExecGrid {
     /// Ascending by tick: every tick whose `execBitmap` bit is set, every tick of a cell, and
     /// every tick whose version legs or current-version bucket words are not zero.
@@ -321,7 +323,7 @@ pub struct ExecGrid {
 }
 
 /// One tick of an exec grid: its bitmap bit and both sub-buckets at their current versions.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct ExecTick {
     /// The tick (`int24`).
     pub tick: i32,
@@ -335,7 +337,7 @@ pub struct ExecTick {
 
 /// One exec sub-bucket: its leg of the `execVersions` word and the `ExecBucket`'s raw storage words
 /// at `TickId(tick, version)`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct SubBucket {
     /// The 60-bit version.
     pub version: u64,
@@ -346,7 +348,7 @@ pub struct SubBucket {
 }
 
 /// `UniPoolTypes.ExecBucket` (UniPoolTypes.sol:282), raw storage words.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct ExecBucket {
     /// `orderNormShares`.
     pub order_norm_shares: U256,
@@ -373,7 +375,7 @@ pub struct ExecBucket {
 }
 
 /// One side's loan grid: `TokenStorage.tick`, `tickVersion` and `tickBitmap`.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct LoanGrid {
     /// Ascending by tick: every tick whose `tickBitmap` bit is set, or whose version or `TickData`
     /// at that version is not zero.
@@ -381,7 +383,7 @@ pub struct LoanGrid {
 }
 
 /// One loan tick at its current version.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct LoanTick {
     /// The tick (`int24`).
     pub tick: i32,
@@ -394,7 +396,7 @@ pub struct LoanTick {
 }
 
 /// `UniPoolTypes.TickData` (UniPoolTypes.sol:224).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct TickData {
     /// `loans`.
     pub loans: u64,
@@ -411,7 +413,7 @@ pub struct TickData {
 }
 
 /// One `Storage.flipCell` entry.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct CellAt {
     /// The tick (`int24`).
     pub tick: i32,
@@ -420,7 +422,7 @@ pub struct CellAt {
 }
 
 /// `UniPoolTypes.FlipCell` (UniPoolTypes.sol:303).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct FlipCell {
     /// `totalShares` (uint128).
     pub total_shares: U256,
@@ -438,7 +440,7 @@ pub struct FlipCell {
 /// and the flash loan outstanding (`UniPoolPairUtils.FLASH_OUT_TOKEN_TSLOT`,
 /// `FLASH_OUT_AMOUNT_TSLOT`). The chain clears it when the transaction ends; so does
 /// [`State::end_transaction`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct TxScratch {
     /// The spot cache; `None` while its key slot holds zero (the transaction's start).
     pub spot_cache: Option<SpotCache>,
@@ -458,7 +460,7 @@ pub struct TxScratch {
 /// the amount to `balanceOf` when the token matches (`UniPoolPairUtils._flashOutstanding`,
 /// UniPoolPairUtils.sol:60). The flash's end stores zero in both slots (UniPoolPairFlash.sol:117),
 /// the state outside a flash.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct FlashOut {
     /// `FLASH_OUT_TOKEN_TSLOT`: the token out on the flash (a clean address: the slot's only
     /// writer stores one).
@@ -469,7 +471,7 @@ pub struct FlashOut {
 
 /// The transaction's one-entry solve cache (UniPoolPairPriceEma.sol:63-70): the key of the state it
 /// holds and that state's solve.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub struct SpotCache {
     /// The solve's key (`SPOT_CACHE_KEY_TSLOT`), as its preimage.
     pub key: SpotKey,
@@ -484,7 +486,7 @@ pub struct SpotCache {
 /// A spot-cache key: `keccak256(abi.encode(value0, value1, ann, gamma))` on chain
 /// (UniPoolPairPriceEma.sol:1127), carried as its preimage. Two keys are equal exactly when their
 /// preimages are, so the cache hits exactly when the chain's does (a keccak256 collision aside).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, Serialize, Deserialize)]
 pub struct SpotKey {
     /// The value-unit balance of coin0.
     pub value0: U256,

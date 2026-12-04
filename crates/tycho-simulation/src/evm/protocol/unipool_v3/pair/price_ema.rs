@@ -2,10 +2,11 @@
 //! The storage-bound, swap-reached part of `UniPoolPairPriceEma.sol`: the band (decay, advance,
 //! preview), the spot and solves on the committed and projected reserves, and the transaction's
 //! spot cache. Its pure part (execution basis, walk end, the classified solve) is in
-//! [`crate::evm::protocol::unipool_v3::pair::curve`]; the lending ticks are not ported yet. The
-//! views reached by no swap (`spotWad`, `spotWadAt`, `spotWadAndDAt`, `committedStatus`,
-//! `spreadWithinTolerance`, `_tryProjectedSpot`, `_trySpot`, `_spotPriceWad`) are not ported. No
-//! `unchecked` block: every operator is checked.
+//! [`crate::evm::protocol::unipool_v3::pair::curve`]; the lending ticks are in
+//! [`crate::evm::protocol::unipool_v3::pair::lending_ticks`]. The views reached by no swap
+//! (`spotWad`, `spotWadAt`, `spotWadAndDAt`, `committedStatus`, `spreadWithinTolerance`,
+//! `_tryProjectedSpot`, `_trySpot`, `_spotPriceWad`) are not ported. No `unchecked` block: every
+//! operator is checked.
 
 use crate::evm::protocol::unipool_v3::pair::{
     call::word,
@@ -80,7 +81,7 @@ fn decay_band(
 /// state whose `get_p` is zero.
 ///
 /// port of UniPoolPairPriceEma._spotOf (UniPoolPairPriceEma.sol:920).
-fn spot_of(
+pub(crate) fn spot_of(
     status: Priceability,
     live_spot_wad: U256,
     price_scale: U256,
@@ -328,7 +329,7 @@ impl Call<'_> {
     /// The committed curve: committed pricing reserves, ramp-aware `ann` and `gamma`, `d` 0.
     ///
     /// port of UniPoolPairPriceEma._curveFromStorage (UniPoolPairPriceEma.sol:961).
-    fn curve_from_storage(&self) -> Result<curve::State> {
+    pub(crate) fn curve_from_storage(&self) -> Result<curve::State> {
         let (ann, gamma) = self.current_a_gamma()?;
         let p = &self.s.pair;
         let [t0, t1] = &self.s.token;
@@ -445,7 +446,10 @@ impl Call<'_> {
     /// [`Call::try_solve_committed`] writing a miss into the spot cache.
     ///
     /// port of UniPoolPairPriceEma._solveCommittedCached (UniPoolPairPriceEma.sol:1085).
-    fn solve_committed_cached(&mut self, c: &curve::State) -> Result<(Priceability, U256, U256)> {
+    pub(crate) fn solve_committed_cached(
+        &mut self,
+        c: &curve::State,
+    ) -> Result<(Priceability, U256, U256)> {
         let (value0, value1) = curve::value_balances(c)?;
         let key = spot_cache_key(c.ann, c.gamma, value0, value1);
         let (hit, status, d, live_spot_wad) = self.cached_spot_solve(&key);

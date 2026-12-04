@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
 //! The revert model: errors compare by selector and argument, the data is the chain's revert data,
-//! and the port's internal errors (a stub's, a read the state does not hold) are no revert of the
-//! pair.
+//! and the port's internal errors (a read the state does not hold) are no revert of the pair.
 
 use crate::evm::protocol::unipool_v3::pair::{
     revert::{PANIC_DIV_BY_ZERO, PANIC_OVERFLOW},
@@ -43,22 +42,15 @@ fn data_is_the_chains_revert_data() {
 #[test]
 fn an_internal_error_is_no_revert() {
     use crate::evm::protocol::unipool_v3::pair::revert::Internal;
-    let e = Revert::Internal(Internal::NotPorted("UniPoolPairSweep.sweep"));
-    assert_eq!(e.name(), "Internal");
-    assert_eq!(e.selector(), [0, 0, 0, 0]);
-    assert_eq!(e.arg(), None);
-    assert_eq!(format!("{:#x}", e.data()), "0x");
-    assert!(e.data().as_bytes().is_empty());
-    assert_eq!(e.to_string(), "Internal(not ported yet: UniPoolPairSweep.sweep)");
-    assert_ne!(e, Revert::Internal(Internal::NotPorted("UniPoolPairSweep.fillAtTick")));
     let u = Revert::Internal(Internal::Unmodeled("UniPoolBitmap.findLastSet"));
     assert_eq!((u.name(), u.selector(), u.arg()), ("Internal", [0, 0, 0, 0], None));
+    assert_eq!(format!("{:#x}", u.data()), "0x");
     assert!(u.data().as_bytes().is_empty());
     assert_eq!(
         u.to_string(),
         "Internal(a read the state does not hold: UniPoolBitmap.findLastSet)"
     );
-    assert_ne!(u, Revert::Internal(Internal::NotPorted("UniPoolBitmap.findLastSet")));
+    assert_ne!(u, Revert::Internal(Internal::Unmodeled("UniPoolBitmap.findFirstSet")));
     let past = crate::evm::protocol::unipool_v3::pair::bitmap::find_last_set(
         &crate::evm::protocol::unipool_v3::pair::ExecGrid::default(),
         1 << 24,

@@ -11,10 +11,9 @@
 //! `Panic(0x12)`), and a pattern matches any argument (`matches!(e,
 //! Revert::UniPoolPairPaused(_))`).
 //!
-//! One variant is no revert of the pair: [`Revert::Internal`], a defect or a limit of the port: the
-//! typed stub of a function not ported yet ([`Internal::NotPorted`]), or a read of storage the
-//! state model does not hold ([`Internal::Unmodeled`]). It has no selector and no revert data, and
-//! the pair never answers it.
+//! One variant is no revert of the pair: [`Revert::Internal`], a limit of the port: a read of
+//! storage the state model does not hold ([`Internal::Unmodeled`]). It has no selector and no
+//! revert data, and the pair never answers it.
 
 use core::fmt;
 
@@ -104,9 +103,6 @@ pub enum Revert {
 /// A defect of the port, never an outcome of the pair.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Internal {
-    /// A function of a group not ported yet: its typed stub returns this, naming the Solidity
-    /// function it will port (`"UniPoolPairSweep.sweep"`).
-    NotPorted(&'static str),
     /// A read of storage the state model does not hold, named by the function that would load it:
     /// `UniPoolBitmap`'s `mid` word past its 256-word array, which an index of 2^24 or more
     /// reaches and no caller passes (`bitmap`'s documentation); an exec sub-bucket at a version
@@ -119,7 +115,6 @@ pub enum Internal {
 impl fmt::Display for Internal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotPorted(function) => write!(f, "not ported yet: {function}"),
             Self::Unmodeled(function) => write!(f, "a read the state does not hold: {function}"),
         }
     }
@@ -281,7 +276,7 @@ impl fmt::LowerHex for RevertData {
 
 impl fmt::Display for Revert {
     /// The name, then the argument in decimal: `Panic(17)`, `CryptoSwapInvalidInput()`; an internal
-    /// error by what it is: `Internal(not ported yet: UniPoolPairSweep.sweep)`.
+    /// error by what it is: `Internal(a read the state does not hold: UniPoolBitmap.findLastSet)`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Self::Internal(i) = self {
             return write!(f, "Internal({i})");

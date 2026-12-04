@@ -2,6 +2,9 @@
 //! Exact simulator of the UniPool V3 pair, implementation
 //! `0xe9a6bec51b484f5eb55b0528616e4378fa3080d7`, ported line by line from its Solidity.
 //!
+//! The entry is [`State::swap_exact_in`]: one exact-in swap on a pair state, its output and the
+//! state it leaves, or the pair's revert.
+//!
 //! Exact means: every output to the wei, every revert with the contract's own error and revert
 //! data, every post-state field for field. Each function names its source as `port of
 //! Library.function (File.sol:line)`, a file and line of the deployed implementation's source:
@@ -24,7 +27,7 @@
 //! - [`tickmath`]: `TickMath`, the interest-adjusted tick and the tick id of `UniPoolPairTicks`,
 //!   the inverted tick ↔ bitmap index of `UniPoolPairUtils`;
 //! - [`execmath`]: `UniPoolPairExecMath`'s swap-reached functions and its constants;
-//! - [`supplyindex`]: `UniPoolPairSupplyIndex`'s three functions the walls read;
+//! - [`supplyindex`]: the swap-reached functions of `UniPoolPairSupplyIndex`;
 //! - [`bitmap`]: `UniPoolBitmap`'s walk order and `LibBit`'s `fls`/`ffs`, over a grid seen as its
 //!   bitmap ([`bitmap::Bitmap`]);
 //! - [`exec_versions`]: `UniPoolPairExecVersions` on an [`ExecGrid`];
@@ -40,8 +43,35 @@
 //! - [`sweep_plan`]: `UniPoolPairSweepPlan.planSplit` and its closure;
 //! - [`sweep`]: `UniPoolPairSweep`, the wall sweep and its fills.
 //!
-//! The swap's preamble (interest accrual, liquidations, the parked fence) and its commit (fee
-//! split, reserves, repeg) are not ported yet.
+//! The swap's preamble, ported the same way. The accrual:
+//!
+//! - [`supplyindex`]: the reserve folds, the index accrual and its lend-budget cap, the debt
+//!   aggregate, the interest cut's booking and split, the LP pricing basis;
+//! - [`interest`]: `UniPoolPairState`'s pure interest math (the utilization rate, the multiplier's
+//!   compounding);
+//! - [`state_accrual`]: `UniPoolPairState.updateState` and its closure, the reserve inflow fold,
+//!   the loan grid's lowest tick, `UniPoolPairUtils._lpSupply`; `UniPoolPairGetters`' interest
+//!   parameters and multiplier preview;
+//! - [`lending_ticks`]: `UniPoolPairPriceEma`'s lending prices and ticks;
+//! - `UniPoolPairUtils._setParked`, `UniPoolPairRepeg`'s checkpoint refresh and oracle advance and
+//!   `UniPoolPairRamp`'s checkpoint writers (methods of [`Call`]).
+//!
+//! The liquidation:
+//!
+//! - [`liquidate`]: `UniPoolPairLiquidate`'s preamble entry, its bounded settle, the exec walk and
+//!   its view twin, the loss legs; `UniPoolPairLiquidateCommit.commit` and
+//!   `UniPoolPairLiquidatePreview.planLiquidation` (methods of [`Call`]);
+//!   `UniPoolPairClaim.clampSurplusAdvance` ([`claim`]), the commit's write-down.
+//!
+//! The commit and the whole swap:
+//!
+//! - [`swap`]: the pair's three exact-in entries over `UniPoolPairSwap._swap`, the pause check, the
+//!   fill-tick clamp;
+//! - `commit.rs`: the fee split, the curve residual's commit, the gated repeg, the anchor walk, the
+//!   share mirror (methods of [`Call`]);
+//! - [`repeg`]: `UniPoolPairRepeg.tweakPriceGuarded` and its closure;
+//! - `reserve.rs`: the reserve outflow fold, the protocol fee credit and the collateral-fold domain
+//!   bound (methods of [`Call`]).
 //!
 //! Integers are [`U256`], ruint's `Uint<256, 4>`: the type alloy-primitives re-exports as `U256`. A
 //! Solidity `int256` is a [`U256`] holding its two's-complement word, as the EVM holds it. A revert
@@ -90,22 +120,36 @@ pub mod availability;
 pub mod bitmap;
 mod call;
 pub mod claim;
+mod commit;
 pub mod curve;
 pub mod exec_versions;
 pub mod execmath;
 pub mod fees;
 pub mod fixedpoint;
 pub mod flip;
+mod getters;
+pub mod interest;
+pub mod lending_ticks;
+pub mod liquidate;
+mod liquidate_commit;
+mod liquidate_preview;
 pub mod price_ema;
 mod ramp;
+mod ramp_checkpoint;
+pub mod repeg;
+mod repeg_checkpoint;
+mod reserve;
 pub mod revert;
 mod sides;
 pub mod slot;
 mod state;
+pub mod state_accrual;
 pub mod supplyindex;
+pub mod swap;
 pub mod sweep;
 pub mod sweep_plan;
 pub mod tickmath;
+mod tx_flags;
 
 pub use call::Call;
 pub use revert::Revert;
@@ -113,6 +157,7 @@ pub use state::{
     Address, Block, CellAt, ExecBucket, ExecGrid, ExecTick, FlashOut, FlipCell, LoanGrid, LoanTick,
     Pair, Side, SpotCache, SpotKey, State, SubBucket, TickData, TickGrid, Token, TxScratch,
 };
+pub use swap::{Entry, SwapFlow, SwapRequest, SwapResult};
 
 /// The EVM word: ruint's `Uint<256, 4>`, alloy-primitives' `U256`.
 pub type U256 = ruint::Uint<256, 4>;

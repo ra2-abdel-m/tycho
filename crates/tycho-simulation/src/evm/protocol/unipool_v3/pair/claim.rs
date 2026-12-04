@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! `UniPoolPairClaim`'s swap-reached part (storage-bound): the wall delivery budgets off one
-//! balance read, the fronted-yield booking and its ceilings, the surplus advance, the fill custody
-//! and the rescale; and `UniPoolPairUtils`' transient reads the walls make (the parked verdict, the
-//! flash loan outstanding). The exits' payout bases, the admission gate and the projected twins are
-//! reached by no swap and are not ported; `clampSurplusAdvance` (the liquidation's write-down) is
-//! not ported yet.
+//! `UniPoolPairClaim`'s swap-reached part: the wall delivery budgets off one balance read, the
+//! fronted-yield booking and its ceilings, the surplus advance, the fill custody and the rescale;
+//! and `UniPoolPairUtils`' transient reads the walls make (the parked verdict, the flash loan
+//! outstanding). The exits' payout bases, the admission gate and the projected twins are reached by
+//! no swap and are not ported; `clampSurplusAdvance` is the liquidation commit's write-down
+//! ([`Call::clamp_surplus_advance`]).
 //!
 //! A `TokenStorage storage side` parameter is a [`Side`]; an `int256` (`frontedYield`, a ceiling)
-//! is its two's-complement [`U256`] word. No `unchecked` block: every operator is checked.
+//! is its two's-complement [`U256`] word. No `unchecked` block: every operator is checked. A view
+//! is a `&self` method of [`Call`], a writer `&mut self`; [`is_token0_side`] is a free function of
+//! the side (the source compares the two storage pointers' slots, UniPoolPairClaim.sol:474-481);
+//! [`rescale_bucket`] takes the bucket and the leg alone (its `inputIsToken0` and `bucketTickId`
+//! key only the `execScaleAcc` word and the event, neither modelled); every function returns
+//! [`Result`].
 
 use crate::evm::protocol::unipool_v3::pair::{
     execmath::{MIN_ENTRY_FACTOR, SCALE_STEP},
@@ -151,6 +156,26 @@ impl Call<'_> {
         let room = self.advance_room(side, self.token(side).interest_multiplier, pos_front)?;
         self.set_surplus_advance(side, is_token0, before, fp::min(advance, room));
         Ok(())
+    }
+
+    /// Lowers the side's surplus advance to `room` and returns what it dropped (the liquidation
+    /// commit's write-down, `UniPoolPairLiquidateCommit._releaseAbandonedAdvance`, calls it).
+    ///
+    /// port of UniPoolPairClaim.clampSurplusAdvance (UniPoolPairClaim.sol:276).
+    ///
+    /// # Errors
+    ///
+    /// None on the ported formula (`advance - room` is checked and runs only when `advance >
+    /// room`): always `Ok`.
+    pub fn clamp_surplus_advance(&mut self, side: Side, room: U256) -> Result<U256> {
+        let is_token0 = is_token0_side(side)?;
+        let advance = self.surplus_advance_of(side, is_token0);
+        let mut dropped = U256::ZERO;
+        if advance > room {
+            dropped = fp::sub(advance, room)?;
+            self.set_surplus_advance(side, is_token0, advance, room);
+        }
+        Ok(dropped)
     }
 
     /// The side's surplus advance: zero unless its `surplusAdvanced` flag is set.
@@ -312,7 +337,7 @@ impl Call<'_> {
     ///
     /// # Errors
     ///
-    /// The supply index library's (none on the ported formula: the `Result` is the API's).
+    /// The supply index library's (none on the ported formula: always `Ok`).
     pub fn realized_fee_reserve(&self, side: Side) -> Result<U256> {
         let t = self.token(side);
         supplyindex::realized_fee_reserve(t.protocol_fees_accumulated, t.unrealized_interest_cut)

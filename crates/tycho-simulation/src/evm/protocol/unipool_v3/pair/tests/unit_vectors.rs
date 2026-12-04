@@ -730,9 +730,13 @@ const LIBRARIES: [&str; 7] = [
     "UniPoolPairRamp",
 ];
 
-/// The unit files under those libraries that this harness does not answer: the band decay's, a
-/// storage-bound function's.
-const OTHER_GROUPS: [&str; 1] = ["UniPoolPairPriceEma/_calcDecayedPrice"];
+/// The functions of those libraries whose vectors are not copied here: the band decay and the two
+/// lending prices, which the whole swaps reach.
+const ANSWERED_ELSEWHERE: [&str; 3] = [
+    "UniPoolPairPriceEma/_calcDecayedPrice",
+    "UniPoolPairPriceEma/_bandOnlyLendingPrice",
+    "UniPoolPairPriceEma/_lendingPriceCore",
+];
 
 fn expected(v: &Value) -> OutVal {
     match v {
@@ -811,7 +815,7 @@ fn unit_vectors() {
                     .and_then(|s| s.to_str())
                     .unwrap_or_default()
             );
-            if OTHER_GROUPS.contains(&stem.as_str()) {
+            if ANSWERED_ELSEWHERE.contains(&stem.as_str()) {
                 continue;
             }
             let Some((key, f)) = fns.get_key_value(stem.as_str()) else {

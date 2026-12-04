@@ -4,6 +4,7 @@
 //! checkpoint).
 
 use ruint::uint;
+use serde::{Deserialize, Serialize};
 
 use crate::evm::protocol::unipool_v3::pair::U256;
 
@@ -85,7 +86,7 @@ pub struct Bracket {
 }
 
 /// `UniPoolPairPriceEma.Priceability`: how a solve of the curve's balances classified them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Priceability {
     /// D solved inside the domain, the spot is defined.
