@@ -47,7 +47,7 @@ bucket or tick data below its current version, the bitmaps' `mid` and `top` word
 addresses. The transient storage a swap leaves to the next swap of its transaction is never
 emitted: a transaction ends with it empty.
 
-The ETH USDC/USDT pair holds 1 077 attributes after its last transaction of 02/12/2026.
+The ETH USDC/USDT pair holds 1 077 attributes after its last transaction of 04/12/2026.
 
 ## How the state is read
 

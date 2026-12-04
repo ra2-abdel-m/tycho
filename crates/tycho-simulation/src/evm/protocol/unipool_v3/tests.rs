@@ -493,6 +493,7 @@ fn test_real_swaps_are_quoted_as_the_pair_paid_them() {
         assert_eq!(swap.amount.to_string(), amount_out, "{pair} at {block}");
 
         let mut left = swap.new_state;
+        assert!(!left.apply_block(&BlockContext::new(block, after.read_at.timestamp)));
         assert_ne!(
             left.as_any()
                 .downcast_ref::<UniPoolV3State>()
@@ -615,12 +616,12 @@ fn test_swaps_on_states_reached_on_a_fork_match_the_chain() {
     expect_counts(
         &counts,
         &[
-            ("UniPoolPairExcessiveSpread()", 62),
+            ("UniPoolPairExcessiveSpread()", 72),
             ("UniPoolPairFeeCommitUnpriceable()", 3),
-            ("UniPoolPairInsufficientOutput()", 61),
-            ("UniPoolPairInsufficientSwapLiquidity()", 58),
+            ("UniPoolPairInsufficientOutput()", 66),
+            ("UniPoolPairInsufficientSwapLiquidity()", 72),
             ("UniPoolPairLiquidationParked()", 44),
-            ("output", 1044),
+            ("output", 1117),
         ],
     );
 }
@@ -767,6 +768,126 @@ fn test_states_survive_json() {
         let read: Box<dyn ProtocolSim> = serde_json::from_str(&json).unwrap();
         assert!(ProtocolSim::eq(state, read.as_ref()));
     }
+}
+
+/// The recorded state named `name` of `assets/swaps.json`, with its two tokens.
+fn reached(name: &str) -> (State, [Token; 2]) {
+    let swaps: Value = serde_json::from_str(SWAPS).unwrap();
+    let case = swaps["reached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == name)
+        .unwrap();
+    let state = expected_state(&case["state"]);
+    let tokens = [0, 1].map(|side: usize| token(&state.token[side].token_address));
+    (state, tokens)
+}
+
+/// The best order may be one whose maker lends it: with the other orders of the state gone, the
+/// price is still the first order's, the one a small swap pays.
+#[test]
+fn test_spot_price_of_a_lent_order() {
+    let (mut state, tokens) = reached("orders on both sides");
+    for order in state
+        .exec
+        .iter_mut()
+        .flat_map(|grid| &mut grid.ticks)
+    {
+        order.dead.tag = 0;
+    }
+    let state = UniPoolV3State::new(state, simulated_implementation());
+    let [usdt, weth] = tokens;
+    let weth = Token { decimals: 18, ..weth };
+    let spot = state.spot_price(&weth, &usdt).unwrap();
+    let bought = state
+        .get_amount_out(BigUint::from(10_000_000u32), &usdt, &weth)
+        .unwrap()
+        .amount
+        .to_f64()
+        .unwrap();
+    let premium = 10.0 / (bought / 1e18) / spot - 1.0;
+    assert!((-1e-9..1e-4).contains(&premium), "spot {spot}, premium {premium}");
+}
+
+/// The gas of swaps that liquidate loans and that fill lent orders, against the call's own gas on
+/// the fork that reached the state.
+#[rstest]
+#[case::loans("loans due by price", 1796081868, "99999877", 2_207_025)]
+#[case::lent_orders("flipped liquidity cells", 1796082048, "3476560104", 1_205_662)]
+fn test_gas_is_close_to_the_calls(
+    #[case] name: &str,
+    #[case] timestamp: u64,
+    #[case] amount_in: &str,
+    #[case] measured: u64,
+) {
+    let (state, [token0, token1]) = reached(name);
+    let mut state = UniPoolV3State::new(state, simulated_implementation());
+    state.apply_block(&BlockContext::new(0, timestamp));
+    let gas = state
+        .get_amount_out(BigUint::from_str(amount_in).unwrap(), &token1, &token0)
+        .unwrap()
+        .gas
+        .to_f64()
+        .unwrap();
+    let error = gas / measured as f64 - 1.0;
+    assert!(error.abs() < 0.06, "gas {gas}, measured {measured}");
+}
+
+/// A side whose due loans the swap's preamble leaves parked cannot come out: its limits are zero
+/// and its price is the pair's refusal. The other direction trades.
+#[test]
+fn test_a_parked_side_has_no_price() {
+    let (state, [token0, token1]) = reached("a parked side");
+    let mut state = UniPoolV3State::new(state, simulated_implementation());
+    state.apply_block(&BlockContext::new(0, 1796088767));
+    assert_eq!(refusal(state.spot_price(&token0, &token1)), "UniPoolPairLiquidationParked()");
+    let limits = |token_in: &Token, token_out: &Token| {
+        state
+            .get_limits(token_in.address.clone(), token_out.address.clone())
+            .unwrap()
+    };
+    assert_eq!(limits(&token1, &token0), (BigUint::ZERO, BigUint::ZERO));
+    assert_ne!(limits(&token0, &token1).0, BigUint::ZERO);
+    assert!(state
+        .spot_price(&token1, &token0)
+        .is_ok());
+}
+
+/// What the simulator cannot answer is a fatal error of every method, never taken for a refusal of
+/// the pair: here a loan tick whose version the liquidation would move past the 64 bits it holds.
+#[test]
+fn test_a_limit_of_the_simulator_is_fatal() {
+    let (mut state, [token0, token1]) = reached("loans due by price");
+    for loan in state
+        .loans
+        .iter_mut()
+        .flat_map(|grid| &mut grid.ticks)
+    {
+        loan.version = u64::MAX;
+    }
+    let state = UniPoolV3State::new(state, simulated_implementation());
+    let fatal = |error: SimulationError| {
+        assert!(
+            matches!(&error, SimulationError::FatalError(m) if m.contains("a loan tick version past")),
+            "{error:?}"
+        );
+    };
+    fatal(
+        state
+            .get_amount_out(BigUint::from(1_000_000u32), &token0, &token1)
+            .unwrap_err(),
+    );
+    fatal(
+        state
+            .get_limits(token0.address.clone(), token1.address.clone())
+            .unwrap_err(),
+    );
+    fatal(
+        state
+            .spot_price(&token1, &token0)
+            .unwrap_err(),
+    );
 }
 
 /// The Ethereum USDC/USDT pair as the chain held it at `block`, from `assets/states.json`.
@@ -955,15 +1076,23 @@ async fn test_an_incomplete_snapshot_is_refused() {
         .map(|err| err.to_string())
     };
 
-    let mut partial_tick = indexed.snapshot(pair);
-    partial_tick
-        .state
-        .attributes
-        .insert("exec0/5/populated".into(), Bytes::from(vec![1]));
-    let err = decode_err(partial_tick)
-        .await
-        .expect("refused");
-    assert!(err.contains("exec0/5/lent/version"), "{err}");
+    for (present, missing) in [
+        ("exec0/5/populated", "exec0/5/lent/version"),
+        ("exec1/5/populated", "exec1/5/lent/version"),
+        ("loans0/5/populated", "loans0/5/version"),
+        ("loans1/5/populated", "loans1/5/version"),
+        ("cells/5/generation", "cells/5/total_shares"),
+    ] {
+        let mut partial_tick = indexed.snapshot(pair);
+        partial_tick
+            .state
+            .attributes
+            .insert(present.into(), Bytes::from(vec![1]));
+        let err = decode_err(partial_tick)
+            .await
+            .expect("refused");
+        assert!(err.contains(missing), "{present}: {err}");
+    }
 
     let mut no_scalar = indexed.snapshot(pair);
     no_scalar

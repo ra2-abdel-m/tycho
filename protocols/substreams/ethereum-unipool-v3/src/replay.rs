@@ -734,9 +734,9 @@ fn states(file: &str) -> BTreeMap<String, BTreeMap<u64, Value>> {
 }
 
 /// USDC/USDT on Ethereum, 20 transactions from its creation (26527061) to 26553131: the
-/// creation (born paused), the unpause, 10 swaps in both directions, two of them filling orders that
-/// flip to the other side, a limit order, a supply, two mints, a deposit into 15 cells, the fill-tick
-/// bounds and two loan fees. Checked at the end of each of those blocks and at 26531378.
+/// creation (born paused), the unpause, 10 swaps in both directions, two of them filling orders
+/// that flip to the other side, a limit order, a supply, two mints, a deposit into 15 cells, the
+/// fill-tick bounds and two loan fees. Checked at the end of each of those blocks and at 26531378.
 #[test]
 fn ethereum_usdc_usdt_history_matches_the_chain() {
     let engine = replay("history-ethereum.json", &states("states-ethereum.json"));
@@ -751,8 +751,8 @@ fn ethereum_usdc_usdt_history_matches_the_chain() {
 }
 
 /// USD₮0/WETH and EV/WETH on Arbitrum, to 529873165: each created paused (529160823, 529163638),
-/// unpaused, given a token minimum, then swapped once, and given donations that repeg it. Checked at
-/// the end of each of those blocks.
+/// unpaused, given a token minimum, then swapped once, and given donations that repeg it. Checked
+/// at the end of each of those blocks.
 #[test]
 fn arbitrum_pairs_histories_match_the_chain() {
     let engine = replay("history-arbitrum.json", &states("states-arbitrum.json"));
