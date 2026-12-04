@@ -47,6 +47,7 @@ use tycho_simulation::{
 use tycho_test::{
     execution::{
         encoding::{encode_swap, pamm_account_overwrites},
+        executes_in_next_block,
         models::{
             RouterOverwritesData, TychoExecutionInput, TychoExecutionResult, NODE_ERROR_PREFIX,
         },
@@ -2333,27 +2334,6 @@ fn simulates_before_block(protocol_system: &str) -> bool {
     pamm_venue(protocol_system).is_some()
 }
 
-/// Protocol systems whose quotes move with the block they execute in and that the decoder prices
-/// for the block after the update's, via `ProtocolSim::apply_block`. The v4 families whose pools
-/// can carry VM hooks stay out although the `pancakeswap_clalpha` hook implements it: their pools
-/// with VM hooks are priced on the update's block.
-const NEXT_BLOCK_PROTOCOLS: [&str; 5] =
-    ["aerodrome_slipstreams", "biconomy", "etherfi", "lido_v4", "lunarbase"];
-
-/// Protocol systems that execute in the next block on one chain only. `uniswap_v4_hooks` on
-/// Elysium is in, which holds while two facts of `tycho-simulation` do: Elysium is not in its
-/// `GENERIC_VM_HOOK_CHAINS`, and the hooks there are the native handlers registered for Elysium
-/// in `hook_handler_creator.rs`, whose quotes depend on the block timestamp. Revisit the entry
-/// when either changes.
-const NEXT_BLOCK_CHAIN_PROTOCOLS: [(Chain, &str); 1] = [(Chain::Elysium, "uniswap_v4_hooks")];
-
-/// Whether a swap of `protocol_system` from a full block's update is simulated in the next block's
-/// context, the block its quote priced.
-fn executes_in_next_block(chain: Chain, protocol_system: &str) -> bool {
-    NEXT_BLOCK_PROTOCOLS.contains(&protocol_system) ||
-        NEXT_BLOCK_CHAIN_PROTOCOLS.contains(&(chain, protocol_system))
-}
-
 /// The block a Tenderly link replays a swap of `block` in. `None` keeps the link's default, the
 /// block after `block`, which matches a simulation on `block`'s own state. A swap simulated before
 /// `block` replays in `block` itself, on its parent's state.
@@ -2562,6 +2542,7 @@ mod tests {
     #[case::etherfi(Chain::Ethereum, "etherfi", true)]
     #[case::lido_v4(Chain::Ethereum, "lido_v4", true)]
     #[case::lunarbase(Chain::Ethereum, "lunarbase", true)]
+    #[case::unipool_v3(Chain::Arbitrum, "unipool_v3", true)]
     #[case::uniswap_v4_hooks_on_elysium(Chain::Elysium, "uniswap_v4_hooks", true)]
     #[case::uniswap_v4_hooks_on_ethereum(Chain::Ethereum, "uniswap_v4_hooks", false)]
     #[case::uniswap_v4_hooks_on_robinhood(Chain::Robinhood, "uniswap_v4_hooks", false)]
@@ -2583,7 +2564,7 @@ mod tests {
     #[test]
     fn next_block_hook_chains_have_no_generic_vm_hooks() {
         use tycho_simulation::evm::protocol::uniswap_v4::hooks::hook_handler_creator::GENERIC_VM_HOOK_CHAINS;
-        for (chain, protocol_system) in super::NEXT_BLOCK_CHAIN_PROTOCOLS {
+        for (chain, protocol_system) in tycho_test::execution::NEXT_BLOCK_CHAIN_PROTOCOLS {
             assert!(
                 protocol_system != "uniswap_v4_hooks" || !GENERIC_VM_HOOK_CHAINS.contains(&chain),
                 "{chain} serves generic VM hooks, so its uniswap_v4_hooks pools are not all \

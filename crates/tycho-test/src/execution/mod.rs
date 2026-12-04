@@ -14,7 +14,7 @@ use tokio_retry2::{
     strategy::{jitter, ExponentialFactorBackoff},
     Retry, RetryError,
 };
-use tycho_common::Bytes;
+use tycho_common::{models::Chain, Bytes};
 use tycho_execution::encoding::evm::utils::bytes_to_address;
 use tycho_simulation::evm::protocol::u256_num::u256_to_biguint;
 
@@ -42,6 +42,27 @@ mod traces;
 const MAX_CALLS_PER_BATCH: usize = 30;
 /// Keeps the per-block throughput of a single batch without flooding the RPC.
 const MAX_CONCURRENT_BATCHES: usize = 4;
+
+/// Protocol systems whose quotes move with the block they execute in and that the decoder prices
+/// for the block after the update's, via `ProtocolSim::apply_block`. The v4 families whose pools
+/// can carry VM hooks stay out although the `pancakeswap_clalpha` hook implements it: their pools
+/// with VM hooks are priced on the update's block.
+pub const NEXT_BLOCK_PROTOCOLS: [&str; 6] =
+    ["aerodrome_slipstreams", "biconomy", "etherfi", "lido_v4", "lunarbase", "unipool_v3"];
+
+/// Protocol systems that execute in the next block on one chain only. `uniswap_v4_hooks` on
+/// Elysium is in, which holds while two facts of `tycho-simulation` do: Elysium is not in its
+/// `GENERIC_VM_HOOK_CHAINS`, and the hooks there are the native handlers registered for Elysium
+/// in `hook_handler_creator.rs`, whose quotes depend on the block timestamp. Revisit the entry
+/// when either changes.
+pub const NEXT_BLOCK_CHAIN_PROTOCOLS: [(Chain, &str); 1] = [(Chain::Elysium, "uniswap_v4_hooks")];
+
+/// Whether a swap of `protocol_system` from a full block's update is simulated in the next block's
+/// context, the block its quote priced.
+pub fn executes_in_next_block(chain: Chain, protocol_system: &str) -> bool {
+    NEXT_BLOCK_PROTOCOLS.contains(&protocol_system) ||
+        NEXT_BLOCK_CHAIN_PROTOCOLS.contains(&(chain, protocol_system))
+}
 
 /// Simulates every encoded swap in `execution_info` on the state after `block`, in `block`'s own
 /// context, via `debug_traceCall`, and returns one result per simulation id. A pending block, whose
