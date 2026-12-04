@@ -3,8 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use anyhow::{Context, Result};
-use serde::Deserialize;
+use anyhow::Result;
 use substreams::{
     pb::substreams::StoreDeltas,
     store::{StoreGet, StoreGetArray, StoreGetProto, StoreGetRaw},
@@ -34,26 +33,21 @@ pub const PROTOCOL_TYPE: &str = "unipool_v3_pair";
 /// The attribute naming the implementation behind the beacon, 20 bytes.
 pub const IMPLEMENTATION_ATTRIBUTE: &str = "implementation";
 
-#[derive(Deserialize)]
-struct Params {
-    /// The implementation behind the beacon at `initialBlock`, hex without `0x`: what a pair
-    /// created before any `Upgraded` this run sees runs.
-    implementation: String,
-}
-
 /// What `map_protocol_changes` reads from its stores.
 pub trait Reads {
     /// A pair slot as of `ordinal` of this block.
     fn slot_at(&self, ordinal: u64, pair: &[u8], slot: &Word) -> Word;
     /// A list of the tick index.
     fn index_list(&self, key: &str) -> Vec<String>;
-    /// The beacon's implementation as of `ordinal`, if an `Upgraded` was seen.
-    fn implementation_at(&self, ordinal: u64) -> Option<Vec<u8>>;
+    /// The beacon's implementation as of `ordinal`.
+    fn implementation_at(&self, ordinal: u64) -> Vec<u8>;
     /// The pair at a position of the factory's list.
     fn pair_at(&self, index: u64) -> Option<Pair>;
 }
 
 struct StoreReads {
+    /// The implementation behind the beacon at the initial block.
+    initial_implementation: Vec<u8>,
     pairs: StoreGetProto<Pair>,
     implementation: StoreGetRaw,
     slots: StoreGetRaw,
@@ -74,9 +68,10 @@ impl Reads for StoreReads {
             .unwrap_or_default()
     }
 
-    fn implementation_at(&self, ordinal: u64) -> Option<Vec<u8>> {
+    fn implementation_at(&self, ordinal: u64) -> Vec<u8> {
         self.implementation
             .get_at(ordinal, IMPLEMENTATION_KEY)
+            .unwrap_or_else(|| self.initial_implementation.clone())
     }
 
     fn pair_at(&self, index: u64) -> Option<Pair> {
@@ -110,9 +105,8 @@ pub fn map_protocol_changes(
     index: StoreGetArray<String>,
     balances: StoreDeltas,
 ) -> Result<BlockChanges> {
-    let params: Params = serde_qs::from_str(&params).context("map_protocol_changes params")?;
-    let fallback = hex::decode(&params.implementation).context("implementation is not hex")?;
-    let reads = StoreReads { pairs, implementation, slots, index };
+    let initial_implementation = hex::decode(params)?;
+    let reads = StoreReads { initial_implementation, pairs, implementation, slots, index };
     Ok(block_changes(
         &block,
         &pairs_created,
@@ -121,7 +115,6 @@ pub fn map_protocol_changes(
         balance_deltas,
         balances,
         &reads,
-        &fallback,
     ))
 }
 
@@ -135,10 +128,8 @@ pub fn block_changes(
     balance_deltas: BlockBalanceDeltas,
     balance_store_deltas: StoreDeltas,
     reads: &impl Reads,
-    fallback_implementation: &[u8],
 ) -> BlockChanges {
-    let mut builders =
-        state_changes(pairs_created, upgrades, pair_txs, reads, fallback_implementation);
+    let mut builders = state_changes(pairs_created, upgrades, pair_txs, reads);
     for (_, (tx, balances)) in aggregate_balances_changes(balance_store_deltas, balance_deltas) {
         let builder = builders
             .entry(tx.index)
@@ -166,7 +157,6 @@ pub fn state_changes(
     upgrades: &Upgrades,
     pair_txs: &PairTxs,
     reads: &impl Reads,
-    fallback_implementation: &[u8],
 ) -> BTreeMap<u64, TransactionChangesBuilder> {
     let mut builders: BTreeMap<u64, TransactionChangesBuilder> = BTreeMap::new();
 
@@ -183,16 +173,13 @@ pub fn state_changes(
         let component = ProtocolComponent::new(&id)
             .with_tokens(&[&pair.token0, &pair.token1])
             .as_swap_type(PROTOCOL_TYPE, ImplementationType::Custom);
-        let implementation = reads
-            .implementation_at(pair.log_ordinal)
-            .unwrap_or_else(|| fallback_implementation.to_vec());
         let b = builder(&mut builders, &pair.tx);
         b.add_protocol_component(&component);
         b.add_entity_change(&EntityChanges {
             component_id: id,
             attributes: vec![Attribute {
                 name: IMPLEMENTATION_ATTRIBUTE.to_string(),
-                value: implementation,
+                value: reads.implementation_at(pair.log_ordinal),
                 change: ChangeType::Creation.into(),
             }],
         });
@@ -202,11 +189,9 @@ pub fn state_changes(
     let scalars = scalar_slots();
     let mut known: HashMap<Vec<u8>, Vec<i32>> = HashMap::new();
     for pair_tx in &pair_txs.txs {
-        let candidates = known
+        let ticks = known
             .entry(pair_tx.pair.clone())
             .or_insert_with(|| known_ticks(reads, &pair_tx.pair));
-        let mut ticks = candidates.clone();
-        ticks.extend(&pair_tx.ticks);
         // Deployment assumption: the factory deploys and initializes a pair in one transaction
         // (`createPairWithConfig`; 40 pair slots written in each of the three creations so far),
         // so the transaction of its `PairCreated` is the one that creates its scalars. A pair
@@ -220,7 +205,7 @@ pub fn state_changes(
                     .as_ref()
                     .is_some_and(|tx| &tx.hash == hash)
             });
-        let changes = tx_changes(pair_tx, reads, &ticks, &scalars, is_creation);
+        let changes = tx_changes(pair_tx, reads, ticks, &scalars, is_creation);
         let id = component_id(&pair_tx.pair);
         let b = builder(&mut builders, &pair_tx.tx);
         if !changes.attributes.is_empty() {
@@ -301,7 +286,7 @@ fn tx_changes(
     pair_tx_changes(&before, &writes, ticks, scalars, is_creation)
 }
 
-/// Every tick of the pair's index.
+/// Every tick of the pair's index, this block's included.
 fn known_ticks(reads: &impl Reads, pair: &[u8]) -> Vec<i32> {
     let parse = |item: &String| -> i32 {
         item.parse()
@@ -334,7 +319,7 @@ mod tests {
     use super::*;
     use crate::{
         layout::{
-            add, int_key, mapping_slot, tick_id, token_slot, version_word, TOKEN_EXEC_TICK_DEAD,
+            add, int_key, mapping_slot, tick_id, token_slot, uint_key, TOKEN_EXEC_TICK_DEAD,
             TOKEN_EXEC_VERSIONS,
         },
         pb::unipool::v3::{SlotWrite, Upgrade},
@@ -345,7 +330,7 @@ mod tests {
         slots: HashMap<(Vec<u8>, Word), Word>,
         index: HashMap<String, Vec<String>>,
         pairs: Vec<Pair>,
-        implementation: Option<Vec<u8>>,
+        implementation: Vec<u8>,
     }
 
     impl Reads for Mock {
@@ -361,7 +346,7 @@ mod tests {
                 .cloned()
                 .unwrap_or_default()
         }
-        fn implementation_at(&self, _ordinal: u64) -> Option<Vec<u8>> {
+        fn implementation_at(&self, _ordinal: u64) -> Vec<u8> {
             self.implementation.clone()
         }
         fn pair_at(&self, index: u64) -> Option<Pair> {
@@ -409,7 +394,7 @@ mod tests {
         let mut tagged = [0u8; 32];
         tagged[7] = 13; // tick -49 is odd: its dead leg is bits 192-255
         let pot = add(
-            &mapping_slot(&tick_id(-49, &version_word(0)), &token_slot(1, TOKEN_EXEC_TICK_DEAD)),
+            &mapping_slot(&tick_id(-49, &uint_key(0)), &token_slot(1, TOKEN_EXEC_TICK_DEAD)),
             7,
         );
         let mock = Mock {
@@ -436,8 +421,7 @@ mod tests {
             }],
             block_number: 10,
         };
-        let builders =
-            state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock, &[0; 20]);
+        let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
         assert_eq!(
             attributes(builders, 3),
             vec![(
@@ -470,7 +454,7 @@ mod tests {
         };
         let mock = Mock {
             pairs: vec![old.clone(), new.clone()],
-            implementation: Some(vec![0x99; 20]),
+            implementation: vec![0x99; 20],
             ..Default::default()
         };
         let upgrades = Upgrades {
@@ -488,7 +472,7 @@ mod tests {
         };
         let pairs = Pairs { pairs: vec![new.clone()] };
 
-        let fanned = attributes(state_changes(&pairs, &upgrades, &creation, &mock, &[0; 20]), 5);
+        let fanned = attributes(state_changes(&pairs, &upgrades, &creation, &mock), 5);
         assert_eq!(
             fanned,
             vec![(
@@ -498,9 +482,9 @@ mod tests {
             )]
         );
 
-        let created = attributes(state_changes(&pairs, &upgrades, &creation, &mock, &[0; 20]), 7);
-        // 61 pair and 60 token attributes, and the implementation
-        assert_eq!(created.len(), 61 + 60 + 1);
+        let created = attributes(state_changes(&pairs, &upgrades, &creation, &mock), 7);
+        // 46 pair and 28 token attributes a side, and the implementation
+        assert_eq!(created.len(), 46 + 2 * 28 + 1);
         assert!(created
             .iter()
             .all(|(id, _, change)| *id == component_id(&new.address) &&
@@ -523,7 +507,7 @@ mod tests {
         let mock = Mock { pairs: vec![pair.clone()], ..Default::default() };
         let pairs = Pairs { pairs: vec![pair.clone()] };
         let components: Vec<_> =
-            state_changes(&pairs, &Upgrades::default(), &PairTxs::default(), &mock, &[0; 20])
+            state_changes(&pairs, &Upgrades::default(), &PairTxs::default(), &mock)
                 .into_values()
                 .filter_map(|b| b.build())
                 .flat_map(|changes| changes.component_changes)

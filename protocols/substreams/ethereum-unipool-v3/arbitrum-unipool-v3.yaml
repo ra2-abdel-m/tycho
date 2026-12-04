@@ -148,8 +148,8 @@ modules:
 
 params:
   # The factory and the pairs' beacon, the same addresses on Ethereum and Arbitrum.
-  map_pairs_created: "factory=4bd8a625ecf080ba815baec7107ccc0021a25b85"
-  map_upgrades: "beacon=fb483815ce5c3ee47d5c0159c4949cb730db8560"
-  # The implementation behind the beacon at initialBlock, for a run that starts after its
-  # `Upgraded` log.
-  map_protocol_changes: "implementation=e9a6bec51b484f5eb55b0528616e4378fa3080d7"
+  map_pairs_created: "4bd8a625ecf080ba815baec7107ccc0021a25b85"
+  map_upgrades: "fb483815ce5c3ee47d5c0159c4949cb730db8560"
+  # The implementation behind the beacon at the initial block, for a run that starts after the
+  # `Upgraded` that set it.
+  map_protocol_changes: "e9a6bec51b484f5eb55b0528616e4378fa3080d7"

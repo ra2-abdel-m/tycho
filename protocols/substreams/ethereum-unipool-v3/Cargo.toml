@@ -13,15 +13,13 @@ ethabi = "18.0.0"
 hex = "0.4.3"
 hex-literal = "0.4.1"
 prost = "0.11"
-serde = { version = "1.0.204", features = ["derive"] }
-serde_qs = "0.13.0"
 substreams = "0.5.22"
 substreams-ethereum = "0.9.9"
 tiny-keccak = { version = "2", features = ["keccak"] }
 tycho-substreams = "0.8.2"
 
 [dev-dependencies]
-prost-types = "0.11"
+serde = { version = "1.0.204", features = ["derive"] }
 serde_json = "1.0.120"
 
 [target.wasm32-unknown-unknown.dependencies]

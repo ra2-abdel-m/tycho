@@ -10,7 +10,7 @@ use substreams_ethereum::pb::eth::v2 as eth;
 use crate::{
     modules::pair_key,
     pb::unipool::v3::{Pair, PairTx, PairTxs, SlotWrite},
-    ticks::ticks_of_log,
+    ticks::tick_of_log,
 };
 
 #[substreams::handlers::map]
@@ -64,7 +64,7 @@ pub fn pair_txs(block: &eth::Block, mut is_pair: impl FnMut(&[u8]) -> bool) -> P
                         .entry(log.address.clone())
                         .or_default()
                         .1
-                        .extend(ticks_of_log(log));
+                        .extend(tick_of_log(log));
                 }
             }
         }
@@ -92,6 +92,7 @@ mod tests {
     use hex_literal::hex;
 
     use super::*;
+    use crate::layout::int_key;
 
     const PAIR: [u8; 20] = [0x11; 20];
     const OTHER: [u8; 20] = [0x22; 20];
@@ -106,15 +107,14 @@ mod tests {
         }
     }
 
-    /// An `OrderFilled` of the pair naming `tick` (a `TickId`).
-    fn filled(tick_top: [u8; 3]) -> eth::Log {
-        let mut tick_id = vec![0u8; 32];
-        tick_id[..3].copy_from_slice(&tick_top);
+    /// A `LiquidityDeposited` of the pair at `tick`.
+    fn deposited(tick: i32) -> eth::Log {
         eth::Log {
             address: PAIR.to_vec(),
             topics: vec![
-                hex!("ddcf734117ac55fb6c556a9c19b580e8aa8c89be5ad4838462f6965568865e1a").to_vec(),
-                tick_id,
+                hex!("9ebc87034089ff77fb6762f82e2dd4ee9b6d444420098beaee21c64f930d93ad").to_vec(),
+                vec![0; 32],
+                int_key(tick.into()).to_vec(),
             ],
             ..Default::default()
         }
@@ -140,10 +140,10 @@ mod tests {
                     call(
                         false,
                         vec![write(PAIR, 1, 2, 10), write(OTHER, 1, 3, 11)],
-                        vec![filled([0xff, 0xff, 0xcf])],
+                        vec![deposited(-49)],
                     ),
                     call(false, vec![write(PAIR, 1, 1, 5)], vec![]),
-                    call(true, vec![write(PAIR, 2, 9, 7)], vec![filled([0, 0, 7])]),
+                    call(true, vec![write(PAIR, 2, 9, 7)], vec![deposited(7)]),
                 ],
                 ..Default::default()
             }],

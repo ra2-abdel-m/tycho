@@ -21,33 +21,23 @@ Pair creation is gated by the factory's `PAIR_CREATOR_ROLE`.
 
 ## State attributes
 
-Every storage field a swap of the pinned implementation reads or writes, under its Solidity name in
-snake case, holding its bytes as stored: big-endian at the field's own width, two's complement for a
-signed field, one byte for a bool, 20 for an address. This is the state the simulation of a pair
-works on, field for field.
+The storage a swap of the pinned implementation reads or writes, each field under its Solidity name
+in snake case and holding its bytes as stored: big-endian at the field's own width, two's complement
+for a signed field.
 
 | Entity | Attributes |
 | --- | --- |
-| pair | 58 scalars of `IUniPoolPairCore.Storage` (slots 0 to 20, `lockedLiquidity`, `lpSupply`, `surplusAdvance0/1`); `tickGrid` as `tick_grid/{ln_base,min_tick,max_tick,range_size}` |
-| token side `i` | `token{i}/{field}`, the 30 scalars of `TokenStorage` |
-| exec tick | `exec{i}/{tick}/populated` (the `execBitmap` bit), then `lent/` and `dead/` each with `version` (8 bytes, 60 bits), `tag` (1 byte) and the 11 raw words of the `ExecBucket` at that version: 27 |
-| loan tick | `loans{i}/{tick}/populated` (the `tickBitmap` bit), `version` (29 bytes, the `uint232`), the 6 fields of the `TickData` at that version: 8 |
-| cell | `cells/{tick}/{total_shares,generation,idle0,idle1}` |
+| pair | the scalars of `PAIR_FIELDS` (`src/layout.rs`) |
+| token side `i` | `token{i}/{field}`, the scalars of `TOKEN_FIELDS` |
+| order tick | `exec{i}/{tick}/populated` (the `execBitmap` bit), then `lent/` and `dead/` each with `version`, `tag` and the fields of the `ExecBucket` at that version |
+| loan tick | `loans{i}/{tick}/populated` (the `tickBitmap` bit), `version` and the fields of the `TickData` at that version |
+| liquidity cell | `cells/{tick}/{idle0,idle1}` |
 | `implementation` | the implementation behind the beacon, 20 bytes |
-| `paused` | present while `pausedMask` has its `PAUSE_SWAP` bit, which stops every swap entry point |
+| `paused` | present while `pausedMask` has its `PAUSE_SWAP` bit, which stops every swap |
 
-A tick is in a grid, and has attributes, exactly in these cases: an exec tick when its bit is set,
-it is a cell's tick, or a leg or a bucket word at its current version is not zero; a loan tick when
-its bit is set or its version or data is not zero; a cell when a word is not zero.
-Entering a grid creates all of a tick's attributes, leaving it deletes them.
-
-Not emitted, because no swap reads them:
-`orderBatch`, `loanBatch`, `supply0/1`, `nonceBitmap`, `liquidityPosition`, `execScaleAcc`, a
-bucket or tick data below its current version, the bitmaps' `mid` and `top` words, the satellites'
-addresses. The transient storage a swap leaves to the next swap of its transaction is never
-emitted: a transaction ends with it empty.
-
-The ETH USDC/USDT pair holds 1 077 attributes after its last transaction of 04/12/2026.
+A tick or a cell has attributes while it holds something: all of them are created when it starts to
+and deleted when it stops. The transient storage a swap leaves to the next swap of its transaction
+is not emitted: a transaction ends with it empty.
 
 ## How the state is read
 
@@ -60,11 +50,9 @@ storage layout (`src/layout.rs`), as code constants.
 A mapping slot is a hash: a write cannot be read back to its tick. The package keeps an index of
 every tick the pair's logs ever named (`store_tick_index`, three levels of at most 256 entries:
 regions `tick >> 16`, shards `tick >> 8`, ticks) and, after each transaction of the pair,
-recomputes the slots of every indexed tick (its versions word, both buckets at their current
-versions, its version and tick data, its cell, its bitmap words): a tick one of whose slots the
-transaction wrote is read before and after, and its attribute changes emitted. The sixteen events
-the index reads are listed in `ticks.rs`; a tick's storage becomes nonzero only at an action that
-logs one of them (`ticks.rs` names the contract paths).
+recomputes the slots of every indexed tick: a tick one of whose slots the transaction wrote is read
+before and after, and its attribute changes emitted. A tick's storage becomes nonzero only at an
+action that logs one of the four events of `ticks.rs`.
 
 ## Balances
 
@@ -92,7 +80,7 @@ mask is also a state attribute. The factory pauses a pair by writing that pair's
 
 | Dependency | How it is followed | What breaks |
 | --- | --- | --- |
-| The pairs' implementation (beacon `0xFB48…8560`) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table, the field widths and the tick events are those of implementation `0xe9a6…80d7`. A new implementation can move them: the package must be checked against it before release, and the simulation refuses a pair whose `implementation` it does not know |
+| The pairs' implementation (beacon `0xFB48…8560`) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
 | The factory (UUPS proxy `0x4bD8…5b85`) | not followed | `PairCreated`'s signature, the CREATE2 deployment of pairs through the beacon |
 | The tokens | not followed | see Balances |
 
@@ -108,6 +96,5 @@ substreams run ethereum-unipool-v3.yaml map_protocol_changes -e mainnet.eth.stre
 substreams run arbitrum-unipool-v3.yaml map_protocol_changes -e arb-one.streamingfast.io:443 -s 529160823 -t +100
 ```
 
-`cargo test` replays the three pairs' histories (`tests/fixtures/`, fetched by RPC) through every
-module and checks the attributes and balances after each block against the pairs' states read on
-chain (`src/replay.rs`).
+`cargo test` replays the three pairs' histories through every module and checks the attributes and
+balances they end with against the pairs' states read on chain (`src/replay.rs`).

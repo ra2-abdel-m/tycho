@@ -2,8 +2,7 @@
 //! `BeaconProxy` of that one beacon: an upgrade changes the code of every pair at once, without a
 //! log of theirs.
 
-use anyhow::{Context, Result};
-use serde::Deserialize;
+use anyhow::Result;
 use substreams_ethereum::{pb::eth::v2 as eth, Event};
 
 use crate::{
@@ -11,17 +10,9 @@ use crate::{
     pb::unipool::v3::{Upgrade, Upgrades},
 };
 
-#[derive(Deserialize)]
-struct Params {
-    /// The pairs' `UpgradeableBeacon`; hex without `0x`.
-    beacon: String,
-}
-
 #[substreams::handlers::map]
 pub fn map_upgrades(params: String, block: eth::Block) -> Result<Upgrades> {
-    let params: Params = serde_qs::from_str(&params).context("map_upgrades params")?;
-    let beacon = hex::decode(&params.beacon).context("beacon is not hex")?;
-    Ok(upgrades(&block, &beacon))
+    Ok(upgrades(&block, &hex::decode(params)?))
 }
 
 /// Every `Upgraded` the beacon logged in a successful call, in log order.

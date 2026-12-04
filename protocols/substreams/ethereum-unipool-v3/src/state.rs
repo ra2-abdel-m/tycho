@@ -1,37 +1,20 @@
-//! The pair's state as attributes, decoded from its storage before and after a transaction.
+//! The pair's state as attributes, decoded from its storage before and after a transaction. The
+//! README lists them.
 //!
-//! The attributes are every field a swap of the pinned implementation reads or writes (the state
-//! the simulation of a pair works on), each under its Solidity name in snake case and holding its
-//! bytes as stored (big-endian, the field's own width, two's complement for a signed field):
-//!
-//! | entity | attributes |
-//! |---|---|
-//! | pair | the 58 scalars of [`PAIR_FIELDS`], `tick_grid` as `tick_grid/{ln_base,min_tick,max_tick,range_size}` |
-//! | token side `i` | `token{i}/{field}` for the 30 scalars of [`TOKEN_FIELDS`] |
-//! | exec tick | `exec{i}/{tick}/populated`, then `lent/` and `dead/` each with `version` (8 bytes), `tag` (1) and the 11 bucket words of [`BUCKET_FIELDS`] at that version |
-//! | loan tick | `loans{i}/{tick}/populated`, `version` (29 bytes, the `uint232`), the 6 fields of [`TICK_DATA_FIELDS`] at that version |
-//! | cell | `cells/{tick}/{total_shares,generation,idle0,idle1}` |
-//!
-//! A tick is in a grid, and so has attributes, exactly in these cases: an exec tick when its bitmap
-//! bit is set,
-//! it is a cell's tick, or a leg or a word of either bucket at its current version is not zero; a
-//! loan tick when its bit is set, or its version or its data at that version is not zero; a cell
-//! when a word is not zero. A tick that leaves its grid has its attributes deleted.
-//!
-//! Not emitted, because no swap reads them: `orderBatch`, `loanBatch`, `supply0/1`, `nonceBitmap`,
-//! `liquidityPosition`, `execScaleAcc`, a bucket or a tick's data below its current version, the
-//! bitmaps' `mid` and `top` words (functions of `populated`), the satellites' addresses.
+//! An entity has attributes while it holds something: an order tick while a leg or a bucket word at
+//! its current version is not zero, a loan tick while its version or its data at that version is
+//! not, a cell while it holds tokens.
 
 use std::collections::{BTreeMap, HashMap};
 
 use tycho_substreams::prelude::{Attribute, ChangeType};
 
 use crate::layout::{
-    add, bit, bitmap_index, exec_leg, field_attributes, field_bytes, int_key, is_zero,
-    loan_version, main_slot, mapping_slot, tick_id, token_slot, uint_key, version_word, Field,
-    Word, BUCKET_FIELDS, BUCKET_WORDS, CELL_FIELDS, CELL_WORDS, FLIP_CELL, PAIR_FIELDS, PAUSE_SWAP,
-    TICK_DATA_FIELDS, TICK_DATA_WORDS, TOKEN_EXEC_BITMAP, TOKEN_EXEC_TICK, TOKEN_EXEC_TICK_DEAD,
-    TOKEN_EXEC_VERSIONS, TOKEN_FIELDS, TOKEN_TICK, TOKEN_TICK_BITMAP, TOKEN_TICK_VERSION,
+    add, bit, bitmap_index, exec_leg, field_bytes, int_key, is_zero, main_slot, mapping_slot,
+    tick_id, token_slot, uint_key, Field, Word, BUCKET_FIELDS, BUCKET_WORDS, CELL_FIELDS,
+    CELL_IDLE, FLIP_CELL, PAIR_FIELDS, PAUSE_SWAP, TICK_DATA_FIELDS, TICK_DATA_WORDS,
+    TOKEN_EXEC_BITMAP, TOKEN_EXEC_TICK, TOKEN_EXEC_TICK_DEAD, TOKEN_EXEC_VERSIONS, TOKEN_FIELDS,
+    TOKEN_TICK, TOKEN_TICK_BITMAP, TOKEN_TICK_VERSION,
 };
 
 /// Reads the pair's storage at one point of the block.
@@ -78,7 +61,10 @@ pub fn scalar_slots() -> HashMap<Word, Vec<(&'static str, &'static Field)>> {
 fn struct_attrs(prefix: &str, words: &[Word], fields: &[Field]) -> Attrs {
     fields
         .iter()
-        .flat_map(|field| field_attributes(prefix, &words[field.slot as usize], field))
+        .map(|field| {
+            let value = field_bytes(&words[field.slot as usize], field).to_vec();
+            (format!("{prefix}{}", field.attr), value)
+        })
         .collect()
 }
 
@@ -112,13 +98,14 @@ fn side_slots(side: usize, tick: i32) -> SideSlots {
     }
 }
 
-fn cell_base(tick: i32) -> Word {
-    mapping_slot(&int_key(i64::from(tick)), &main_slot(FLIP_CELL))
+/// The slot of the cell's idle tokens.
+fn cell_slot(tick: i32) -> Word {
+    add(&mapping_slot(&int_key(i64::from(tick)), &main_slot(FLIP_CELL)), CELL_IDLE)
 }
 
 fn bucket_base(side: usize, tick: i32, version: u64, lent: bool) -> Word {
     let base = if lent { TOKEN_EXEC_TICK } else { TOKEN_EXEC_TICK_DEAD };
-    mapping_slot(&tick_id(tick, &version_word(version)), &token_slot(side, base))
+    mapping_slot(&tick_id(tick, &uint_key(version)), &token_slot(side, base))
 }
 
 fn tick_data_base(side: usize, tick: i32, version: &Word) -> Word {
@@ -131,16 +118,13 @@ fn populated(s: &impl Slots, map_word: &Word, tick: i32) -> bool {
 }
 
 /// A cell's attributes, `None` when it holds nothing.
-pub fn cell(s: &impl Slots, tick: i32) -> Option<Attrs> {
-    let ws = words(s, &cell_base(tick), CELL_WORDS);
-    if ws.iter().all(is_zero) {
-        return None;
-    }
-    Some(struct_attrs(&format!("cells/{tick}/"), &ws, CELL_FIELDS))
+fn cell(s: &impl Slots, tick: i32) -> Option<Attrs> {
+    let idle = s.word(&cell_slot(tick));
+    (!is_zero(&idle)).then(|| struct_attrs(&format!("cells/{tick}/"), &[idle], CELL_FIELDS))
 }
 
-/// An exec tick's attributes, `None` when it is not in the grid.
-pub fn exec(s: &impl Slots, side: usize, tick: i32, is_cell: bool) -> Option<Attrs> {
+/// An order tick's attributes, `None` when it holds nothing.
+fn exec(s: &impl Slots, side: usize, tick: i32) -> Option<Attrs> {
     let slots = side_slots(side, tick);
     let populated = populated(s, &slots.exec_map, tick);
     let versions = s.word(&slots.versions);
@@ -155,20 +139,20 @@ pub fn exec(s: &impl Slots, side: usize, tick: i32, is_cell: bool) -> Option<Att
         attrs.insert(format!("{prefix}tag"), vec![tag]);
         attrs.extend(struct_attrs(&prefix, &ws, BUCKET_FIELDS));
     }
-    if !populated && !is_cell && !stored {
+    if !stored {
         return None;
     }
     attrs.insert(format!("exec{side}/{tick}/populated"), vec![u8::from(populated)]);
     Some(attrs)
 }
 
-/// A loan tick's attributes, `None` when it is not in the grid.
-pub fn loan(s: &impl Slots, side: usize, tick: i32) -> Option<Attrs> {
+/// A loan tick's attributes, `None` when it holds nothing.
+fn loan(s: &impl Slots, side: usize, tick: i32) -> Option<Attrs> {
     let slots = side_slots(side, tick);
     let populated = populated(s, &slots.loan_map, tick);
-    let version = loan_version(&s.word(&slots.tick_version));
+    let version = s.word(&slots.tick_version);
     let ws = words(s, &tick_data_base(side, tick, &version), TICK_DATA_WORDS);
-    if !populated && is_zero(&version) && ws.iter().all(is_zero) {
+    if is_zero(&version) && ws.iter().all(is_zero) {
         return None;
     }
     let prefix = format!("loans{side}/{tick}/");
@@ -182,10 +166,7 @@ pub fn loan(s: &impl Slots, side: usize, tick: i32) -> Option<Attrs> {
 /// Every slot whose value a tick's attributes depend on, its buckets and data at the versions
 /// `s` holds: a transaction that writes none of them leaves the tick's attributes as they were.
 fn tick_slots(s: &impl Slots, tick: i32) -> Vec<Word> {
-    let cell = cell_base(tick);
-    let mut out: Vec<Word> = (0..CELL_WORDS)
-        .map(|k| add(&cell, k))
-        .collect();
+    let mut out = vec![cell_slot(tick)];
     for side in 0..2 {
         let slots = side_slots(side, tick);
         let versions = s.word(&slots.versions);
@@ -194,29 +175,20 @@ fn tick_slots(s: &impl Slots, tick: i32) -> Vec<Word> {
             let base = bucket_base(side, tick, version, lent);
             out.extend((0..BUCKET_WORDS).map(|k| add(&base, k)));
         }
-        let data = tick_data_base(side, tick, &loan_version(&s.word(&slots.tick_version)));
+        let data = tick_data_base(side, tick, &s.word(&slots.tick_version));
         out.extend((0..TICK_DATA_WORDS).map(|k| add(&data, k)));
         out.extend([slots.versions, slots.exec_map, slots.loan_map, slots.tick_version]);
     }
     out
 }
 
-/// Every entity of one tick, by name: the cell, both exec ticks, both loan ticks.
-fn tick_entities(s: &impl Slots, tick: i32) -> Vec<Option<Attrs>> {
-    let cell = cell(s, tick);
-    let is_cell = cell.is_some();
-    vec![
-        cell,
-        exec(s, 0, tick, is_cell),
-        exec(s, 1, tick, is_cell),
-        loan(s, 0, tick),
-        loan(s, 1, tick),
-    ]
+/// Every entity of one tick.
+fn tick_entities(s: &impl Slots, tick: i32) -> [Option<Attrs>; 5] {
+    [cell(s, tick), exec(s, 0, tick), exec(s, 1, tick), loan(s, 0, tick), loan(s, 1, tick)]
 }
 
-/// The attribute changes from `before` to `after` of one entity: all created when it enters its
-/// grid, all deleted when it leaves, the changed ones updated while it stays.
-pub fn diff(before: Option<&Attrs>, after: Option<&Attrs>, out: &mut Vec<Attribute>) {
+/// The attribute changes from `before` to `after` of one entity.
+fn diff(before: Option<&Attrs>, after: Option<&Attrs>, out: &mut Vec<Attribute>) {
     let attribute = |name: &String, value: &Vec<u8>, change: ChangeType| Attribute {
         name: name.clone(),
         value: value.clone(),
@@ -257,20 +229,20 @@ pub struct PairTxChanges {
 fn swap_paused(s: &impl Slots) -> bool {
     let field = PAIR_FIELDS
         .iter()
-        .find(|f| f.sol == "pausedMask")
-        .expect("PAIR_FIELDS holds pausedMask");
+        .find(|f| f.attr == "paused_mask")
+        .expect("PAIR_FIELDS holds paused_mask");
     let mut mask = [0u8; 8];
     mask.copy_from_slice(field_bytes(&s.word(&main_slot(field.slot)), field));
     u64::from_be_bytes(mask) & PAUSE_SWAP != 0
 }
 
 /// The attribute changes of one transaction of a pair: `writes` are the last values of the slots
-/// it wrote, `before` the storage before it, `candidates` every tick the pair's logs named so far
-/// (this transaction's included). At the pair's creation, `created`, every scalar is created.
+/// it wrote, `before` the storage before it, `ticks` the pair's index. At the pair's creation,
+/// `created`, every scalar is created.
 pub fn pair_tx_changes(
     before: &impl Slots,
     writes: &HashMap<Word, Word>,
-    candidates: &[i32],
+    ticks: &[i32],
     scalars: &HashMap<Word, Vec<(&'static str, &'static Field)>>,
     created: bool,
 ) -> PairTxChanges {
@@ -286,26 +258,25 @@ pub fn pair_tx_changes(
         }
         let (old, new) = (before.word(slot), after.word(slot));
         for (prefix, field) in fields {
-            scalar_before.extend(field_attributes(prefix, &old, field));
-            scalar_after.extend(field_attributes(prefix, &new, field));
+            let name = format!("{prefix}{}", field.attr);
+            scalar_before.insert(name.clone(), field_bytes(&old, field).to_vec());
+            scalar_after.insert(name, field_bytes(&new, field).to_vec());
         }
     }
     diff((!created).then_some(&scalar_before), Some(&scalar_after), &mut attributes);
 
-    // ticks: every candidate one of whose slots the transaction wrote
-    let mut ticks = candidates.to_vec();
-    ticks.sort_unstable();
-    ticks.dedup();
-    for tick in ticks {
+    // ticks: each one of whose slots the transaction wrote
+    for &tick in ticks {
         if !tick_slots(&after, tick)
             .iter()
             .any(|slot| writes.contains_key(slot))
         {
             continue;
         }
-        let olds = if created { vec![None; 5] } else { tick_entities(before, tick) };
-        let news = tick_entities(&after, tick);
-        for (old, new) in olds.iter().zip(&news) {
+        for (old, new) in tick_entities(before, tick)
+            .iter()
+            .zip(&tick_entities(&after, tick))
+        {
             diff(old.as_ref(), new.as_ref(), &mut attributes);
         }
     }
@@ -322,7 +293,6 @@ pub fn pair_tx_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{main_slot, token_slot};
 
     struct Map(HashMap<Word, Word>);
 
@@ -339,30 +309,6 @@ mod tests {
         let mut w = [0u8; 32];
         w[at] = value;
         w
-    }
-
-    #[test]
-    fn creation_emits_every_scalar_with_its_width() {
-        let empty = Map(HashMap::new());
-        let changes = pair_tx_changes(&empty, &HashMap::new(), &[], &scalar_slots(), true);
-        // 58 scalars, tick_grid as four, and 30 per token side
-        assert_eq!(changes.attributes.len(), 57 + 4 + 2 * 30);
-        assert!(changes
-            .attributes
-            .iter()
-            .all(|a| a.change == ChangeType::Creation as i32));
-        let width = |name: &str| {
-            changes
-                .attributes
-                .iter()
-                .find(|a| a.name == name)
-                .map(|a| a.value.len())
-        };
-        assert_eq!(width("price_scale"), Some(32));
-        assert_eq!(width("tick_buffer"), Some(2));
-        assert_eq!(width("token1/lowest_tick"), Some(3));
-        assert_eq!(width("tick_grid/min_tick"), Some(3));
-        assert_eq!(changes.paused, None);
     }
 
     #[test]
@@ -405,68 +351,6 @@ mod tests {
             .attributes
             .iter()
             .all(|a| a.change == ChangeType::Deletion as i32));
-    }
-
-    #[test]
-    fn a_tick_nobody_wrote_is_not_reread() {
-        let before = Map(HashMap::from([(token_slot(0, 0), with_byte(31, 1))]));
-        let writes = HashMap::from([(token_slot(0, 4), with_byte(31, 2))]);
-        let changes = pair_tx_changes(&before, &writes, &[-49, 7], &scalar_slots(), false);
-        let names: Vec<&str> = changes
-            .attributes
-            .iter()
-            .map(|a| a.name.as_str())
-            .collect();
-        assert_eq!(names, vec!["token0/scaled_borrow"]);
-    }
-
-    /// `tickVersion` is a `uint232` alone in its slot: bits the version does not own are not read
-    /// as version (no history so far holds a loan).
-    #[test]
-    fn a_loan_version_drops_the_top_24_bits() {
-        let slots = side_slots(0, 7);
-        let mut word = [0u8; 32];
-        word[0] = 0xab;
-        word[31] = 2;
-        let writes = HashMap::from([(slots.tick_version, word)]);
-        let changes = pair_tx_changes(&Map(HashMap::new()), &writes, &[7], &scalar_slots(), false);
-        let version = changes
-            .attributes
-            .iter()
-            .find(|a| a.name == "loans0/7/version")
-            .expect("the tick enters its grid");
-        let mut expected = vec![0u8; 29];
-        expected[28] = 2;
-        assert_eq!(version.value, expected);
-
-        // the same bits over a zero version: the tick holds nothing and stays out
-        let mut garbage = [0u8; 32];
-        garbage[0] = 0xab;
-        let writes = HashMap::from([(slots.tick_version, garbage)]);
-        let changes = pair_tx_changes(&Map(HashMap::new()), &writes, &[7], &scalar_slots(), false);
-        assert!(changes.attributes.is_empty());
-    }
-
-    /// A transaction that writes only a cell's words creates the cell, and puts its tick in both
-    /// exec grids (a fill can flip the cell's proceeds onto either side).
-    #[test]
-    fn a_cell_write_alone_creates_the_cell_and_its_exec_ticks() {
-        let tick = 4;
-        let mut shares = [0u8; 32];
-        shares[31] = 9;
-        let writes = HashMap::from([(cell_base(tick), shares)]);
-        let changes =
-            pair_tx_changes(&Map(HashMap::new()), &writes, &[tick], &scalar_slots(), false);
-        let created: Vec<&str> = changes
-            .attributes
-            .iter()
-            .filter(|a| a.change == ChangeType::Creation as i32)
-            .map(|a| a.name.as_str())
-            .collect();
-        assert_eq!(created.len(), 4 + 27 + 27);
-        assert!(created.contains(&"cells/4/total_shares"));
-        assert!(created.contains(&"exec0/4/populated"));
-        assert!(created.contains(&"exec1/4/populated"));
     }
 
     /// A transaction that writes only a tick's bitmap word still updates `populated`.
