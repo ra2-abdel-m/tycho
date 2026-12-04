@@ -1,0 +1,14 @@
+{"function": "SafeCastLib.toUint24", "vectors": [
+{"in": {"x": "0"}, "out": {"result": "0"}},
+{"in": {"x": "16777215"}, "out": {"result": "16777215"}},
+{"in": {"x": "16777216"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "16777217"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "296228151086511644488063993941358246599454545203370116016022207"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "87218096508176435615949337"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "39025536704014502"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "5564770651665632594249874625450289219742764404945876197178"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "26946117639724"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "8449530145"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "1617148590881850154500764973086896627725"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}},
+{"in": {"x": "3532217963006061168302305663948276545841662080255983910"}, "revert": {"name": "Overflow", "selector": "0x35278d12", "data": "0x35278d12"}}
+]}

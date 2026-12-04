@@ -1,0 +1,14 @@
+{"function": "UniPoolPairPriceEma._walkedAnchor", "vectors": [
+{"in": {"anchor": "1005573000000000859", "walkEnd": "0", "spot": "992606136165000857", "isToken0Out": true}, "out": {"anchor": "1005573000000000859"}},
+{"in": {"anchor": "1006235000000000755", "walkEnd": "1006235000000000754", "spot": "989311133535000906", "isToken0Out": true}, "out": {"anchor": "1006235000000000755"}},
+{"in": {"anchor": "999668000000000981", "walkEnd": "0", "spot": "1008380106620001930", "isToken0Out": false}, "out": {"anchor": "999668000000000981"}},
+{"in": {"anchor": "1007843000000000619", "walkEnd": "1007843000000000618", "spot": "999649236410000752", "isToken0Out": false}, "out": {"anchor": "1007843000000000619"}},
+{"in": {"anchor": "997262000000000125", "walkEnd": "0", "spot": "992182944634000493", "isToken0Out": true}, "out": {"anchor": "997262000000000125"}},
+{"in": {"anchor": "996243000000000700", "walkEnd": "996243000000000699", "spot": "996873621819000956", "isToken0Out": true}, "out": {"anchor": "996243000000000699"}},
+{"in": {"anchor": "1004499000000000840", "walkEnd": "0", "spot": "1012518920016001562", "isToken0Out": false}, "out": {"anchor": "1004499000000000840"}},
+{"in": {"anchor": "1008887000000000048", "walkEnd": "1008887000000000047", "spot": "1001683546820000057", "isToken0Out": false}, "out": {"anchor": "1008887000000000048"}},
+{"in": {"anchor": "1004336000000000684", "walkEnd": "0", "spot": "1023071888080001048", "isToken0Out": true}, "out": {"anchor": "1004336000000000684"}},
+{"in": {"anchor": "991351000000000904", "walkEnd": "991351000000000903", "spot": "976999211573001791", "isToken0Out": true}, "out": {"anchor": "991351000000000904"}},
+{"in": {"anchor": "196010030710727", "walkEnd": "194416839337811", "spot": "197443295607852", "isToken0Out": true}, "out": {"anchor": "194416839337811"}},
+{"in": {"anchor": "124571640", "walkEnd": "124875374", "spot": "123977057", "isToken0Out": true}, "out": {"anchor": "124571640"}}
+]}

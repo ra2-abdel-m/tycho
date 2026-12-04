@@ -38,6 +38,7 @@ use tycho_simulation::{
             ring_swap_v2::state::RingSwapV2State,
             rocketpool::state::RocketpoolState,
             sky::state::SkyState,
+            unipool_v3::state::UniPoolV3State,
             uniswap_v2::state::UniswapV2State,
             uniswap_v3::state::UniswapV3State,
             uniswap_v4::state::UniswapV4State,
@@ -294,6 +295,7 @@ impl ProtocolStreamProcessor {
                 "vm:balancer_v3".to_string(),
                 "aero_cl".to_string(),
                 "aero_basic".to_string(),
+                "unipool_v3".to_string(),
             ],
             Chain::Base => vec![
                 "uniswap_v2".to_string(),
@@ -367,6 +369,7 @@ impl ProtocolStreamProcessor {
                     "pancakeswap_v3".to_string(),
                     "aero_cl".to_string(),
                     "aero_basic".to_string(),
+                    "unipool_v3".to_string(),
                 ]
             }
             Chain::Starknet | Chain::ZkSync | Chain::Plasma | Chain::Arc | Chain::Custom(_) | _ => {
@@ -485,6 +488,9 @@ impl ProtocolStreamProcessor {
             "ramses_v3" => {
                 stream = stream.exchange::<RamsesV3State>("ramses_v3", tvl_filter.clone(), None);
             }
+            "unipool_v3" => {
+                stream = stream.exchange::<UniPoolV3State>("unipool_v3", tvl_filter.clone(), None);
+            }
             "rocketpool" => {
                 stream = stream.exchange::<RocketpoolState>("rocketpool", tvl_filter.clone(), None);
             }
@@ -594,6 +600,26 @@ mod tests {
             defaults.contains(&"lunarbase".to_string()),
             "BSC defaults must include lunarbase: {defaults:?}"
         );
+    }
+
+    /// UniPool V3 pairs run on Ethereum and Arbitrum, and the default protocols of each chain
+    /// are ones `add_protocol_to_stream` knows.
+    #[rstest::rstest]
+    #[case::ethereum(Chain::Ethereum)]
+    #[case::arbitrum(Chain::Arbitrum)]
+    fn defaults_include_unipool_v3(#[case] chain: Chain) {
+        let defaults = processor(chain).get_default_protocols_for_chain();
+        assert!(
+            defaults.contains(&"unipool_v3".to_string()),
+            "{chain} defaults must include unipool_v3: {defaults:?}"
+        );
+        let filter = ComponentFilter::with_tvl_range(0.0, 1.0);
+        ProtocolStreamProcessor::add_protocol_to_stream(
+            ProtocolStreamBuilder::new("localhost:4242", chain),
+            "unipool_v3",
+            &filter,
+        )
+        .unwrap();
     }
 
     fn threshold(protocol: &str, threshold: f64) -> ProtocolTvlThreshold {

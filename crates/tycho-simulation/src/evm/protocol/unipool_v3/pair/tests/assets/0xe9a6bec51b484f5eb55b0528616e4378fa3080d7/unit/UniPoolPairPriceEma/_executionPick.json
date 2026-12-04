@@ -1,0 +1,14 @@
+{"function": "UniPoolPairPriceEma._executionPick", "vectors": [
+{"in": {"getP": "3528471000000000000189", "priceScale": "3126023064000000000189", "isToken0Out": true, "anchor": "11030081726655144001257699"}, "out": {"pick": "0"}},
+{"in": {"getP": "2484357000000000000207", "priceScale": "999450174339027296", "isToken0Out": true, "anchor": "2482991036770382836215"}, "out": {"pick": "0"}},
+{"in": {"getP": "1153382000000000414", "priceScale": "3123687060000000000462", "isToken0Out": true, "anchor": "3602804428636921293739"}, "out": {"pick": "0"}},
+{"in": {"getP": "1113501000000528", "priceScale": "601393028846291", "isToken0Out": true, "anchor": "669651739013"}, "out": {"pick": "0"}},
+{"in": {"getP": "861138000000000329", "priceScale": "3125142378000000000322", "isToken0Out": true, "anchor": "2691178857106165028449"}, "out": {"pick": "0"}},
+{"in": {"getP": "1144487000000476", "priceScale": "999181422486571091", "isToken0Out": true, "anchor": "1143550148677863"}, "out": {"pick": "0"}},
+{"in": {"getP": "1101985000000911", "priceScale": "601140625000104", "isToken0Out": true, "anchor": "662447951641"}, "out": {"pick": "0"}},
+{"in": {"getP": "700639000000948", "priceScale": "999410211238290552", "isToken0Out": true, "anchor": "700225770992732"}, "out": {"pick": "0"}},
+{"in": {"getP": "1206428000000131", "priceScale": "600708533654076", "isToken0Out": true, "anchor": "724711594839"}, "out": {"pick": "0"}},
+{"in": {"getP": "1119936000000000261", "priceScale": "999058535951804519", "isToken0Out": true, "anchor": "1118881620519720406"}, "out": {"pick": "0"}},
+{"in": {"getP": "125890926311260", "priceScale": "526908929481327558545208931", "isToken0Out": true, "anchor": "66187601267409408177779"}, "out": {"pick": "66187601267409408177779"}},
+{"in": {"getP": "115792089237316195423570985008687907853269984665640564039457584007913129639935", "priceScale": "3126023064000000000189", "isToken0Out": true, "anchor": "11030081726655144001257699"}, "revert": {"name": "FullMulDivFailed", "selector": "0xae47f702", "data": "0xae47f702"}}
+]}
