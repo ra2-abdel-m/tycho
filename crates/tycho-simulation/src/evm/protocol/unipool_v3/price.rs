@@ -8,7 +8,7 @@ use super::pair::{
     swap::PAUSE_SWAP,
     sweep::{Ctx, OrderFill, Pass},
     tickmath::price_at_tick,
-    Block, Call, Result, Side, State, U256,
+    Block, Call, Result, Revert, Side, State, U256,
 };
 use crate::evm::protocol::u256_num::u256_to_f64;
 
@@ -43,13 +43,21 @@ impl MarginalPrice {
 ///
 /// # Errors
 ///
-/// The pair's revert when it refuses to trade this way.
+/// The pair's revert when it refuses to trade this way, [`Revert::OutputNotHeld`] when it holds
+/// nothing to pay out.
 pub fn marginal_price(state: &State, is_token0_out: bool, block: Block) -> Result<MarginalPrice> {
     let ((price, fee_pips), _) = state.call(block.timestamp, block.number, |x| {
         x.require_not_paused(PAUSE_SWAP)?;
         x.stabilize_entry_fenced_out(is_token0_out)?;
         let fee_pips = x.swap_fee_pips(is_token0_out, 1)?;
-        Ok((first_fill_price(x, is_token0_out)?, fee_pips))
+        let price = first_fill_price(x, is_token0_out)?;
+        if x.token(Side::of(is_token0_out))
+            .balance_of
+            .is_zero()
+        {
+            return Err(Revert::OutputNotHeld);
+        }
+        Ok((price, fee_pips))
     })?;
     Ok(MarginalPrice { is_token0_out, price, fee_pips })
 }

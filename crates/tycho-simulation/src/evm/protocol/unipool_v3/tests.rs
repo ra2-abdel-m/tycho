@@ -961,6 +961,51 @@ fn test_a_parked_side_has_no_price() {
         .is_ok());
 }
 
+/// A pair can hold less of a token than it accounts for, once the token's issuer destroyed some of
+/// it. A swap is refused when the pair holds one unit less than its output, and pays it when the
+/// pair holds exactly that: both as the deployed pair answers at 26553131 (`eth_call`, its balance
+/// of the output token overridden). The limits end at what the pair holds; holding nothing, it has
+/// no limits and no price.
+#[test]
+fn test_an_output_the_pair_does_not_hold_is_refused() {
+    let (live, usdc, usdt) = usdc_usdt_at(26553131);
+    let amount_in = BigUint::from(1_000_000_007u32);
+    for (side_out, token_in, token_out, output) in
+        [(0, &usdt, &usdc, 992_751_611u32), (1, &usdc, &usdt, 1_001_090_322)]
+    {
+        let holding = |balance: u32| {
+            let mut state = live.state().clone();
+            state.token[side_out].balance_of = U256::from(balance);
+            UniPoolV3State::new(USDC_USDT.into(), state, simulated_implementation())
+        };
+        let exact = holding(output);
+        let swap = exact
+            .get_amount_out(amount_in.clone(), token_in, token_out)
+            .unwrap();
+        assert_eq!(swap.amount, BigUint::from(output));
+
+        let short = holding(output - 1);
+        let quote = |amount: BigUint| short.get_amount_out(amount, token_in, token_out);
+        assert_eq!(refusal(quote(amount_in.clone())), "OutputNotHeld()");
+        let limits = |state: &UniPoolV3State| {
+            state
+                .get_limits(token_in.address.clone(), token_out.address.clone())
+                .unwrap()
+        };
+        let (max_in, max_out) = limits(&short);
+        assert_eq!(quote(max_in.clone()).unwrap().amount, max_out);
+        quote(&max_in + 1u8).unwrap();
+        assert_eq!(refusal(quote(max_in + 2u8)), "OutputNotHeld()");
+        short
+            .spot_price(token_out, token_in)
+            .unwrap();
+
+        let empty = holding(0);
+        assert_eq!(limits(&empty), (BigUint::ZERO, BigUint::ZERO));
+        assert_eq!(refusal(empty.spot_price(token_out, token_in)), "OutputNotHeld()");
+    }
+}
+
 /// What the simulator cannot answer is a fatal error of every method, never taken for a refusal of
 /// the pair: here a loan tick whose version the liquidation would move past the 64 bits it holds.
 #[test]

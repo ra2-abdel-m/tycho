@@ -55,7 +55,8 @@ pub fn simulated_implementation() -> Address {
     out
 }
 
-/// A revert of the pair refuses the input; an internal error is a limit of the simulator.
+/// A revert of the pair, or an output past what it holds ([`Revert::OutputNotHeld`]), refuses the
+/// input; an internal error is a limit of the simulator.
 fn refusal(revert: Revert) -> SimulationError {
     if matches!(revert, Revert::Internal(_)) {
         SimulationError::FatalError(revert.to_string())
