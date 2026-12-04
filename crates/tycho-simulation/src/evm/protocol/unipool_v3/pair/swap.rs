@@ -220,7 +220,8 @@ impl Call<'_> {
 
         // data.tokenOut.safeTransfer(params.to, amountOut_): the pair's balance of the output falls
         // by amountOut_. The pair's ledger backs it (the sweep's delivery budgets, the free-reserve
-        // gate), so the token's own subtraction never underflows on a state the pair reached
+        // gate), so the token's own subtraction never underflows outside the pair's own flash loan
+        // callback, where no quote runs
         let token_out = self
             .s
             .token_mut(Side::of(req.is_token0_out));
