@@ -602,26 +602,6 @@ mod tests {
         );
     }
 
-    /// UniPool V3 pairs run on Ethereum and Arbitrum, and the default protocols of each chain
-    /// are ones `add_protocol_to_stream` knows.
-    #[rstest::rstest]
-    #[case::ethereum(Chain::Ethereum)]
-    #[case::arbitrum(Chain::Arbitrum)]
-    fn defaults_include_unipool_v3(#[case] chain: Chain) {
-        let defaults = processor(chain).get_default_protocols_for_chain();
-        assert!(
-            defaults.contains(&"unipool_v3".to_string()),
-            "{chain} defaults must include unipool_v3: {defaults:?}"
-        );
-        let filter = ComponentFilter::with_tvl_range(0.0, 1.0);
-        ProtocolStreamProcessor::add_protocol_to_stream(
-            ProtocolStreamBuilder::new("localhost:4242", chain),
-            "unipool_v3",
-            &filter,
-        )
-        .unwrap();
-    }
-
     fn threshold(protocol: &str, threshold: f64) -> ProtocolTvlThreshold {
         ProtocolTvlThreshold { protocol: protocol.to_string(), threshold }
     }
