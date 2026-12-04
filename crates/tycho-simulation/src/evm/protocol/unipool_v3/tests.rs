@@ -549,8 +549,9 @@ fn test_zero_amount_is_refused_after_the_pause_check() {
 
 /// `SwapParams.amountIn` is a `uint128` and the executor narrows the router's amount with
 /// `SafeCast.toUint128` before it calls the pair, so 2^128 is refused by that bound on the paused
-/// pair as on the live one, before the pause check. 2^128 - 1 passes the bound: the paused pair
-/// answers its pause, the live one reaches the swap, refused as not ported.
+/// pair as on the live one, before the pause check; so are 2^192, set only in the fourth 64-bit
+/// limb, and 2^256, wider than any uint256. 2^128 - 1 passes the bound: the paused pair answers
+/// its pause, the live one reaches the swap, refused as not ported.
 #[test]
 fn test_input_past_uint128_is_refused_before_the_pause_check() {
     let past: BigUint = BigUint::from(1u8) << 128;
@@ -564,6 +565,15 @@ fn test_input_past_uint128_is_refused_before_the_pause_check() {
                  SwapParams.amountIn",
                 "{name} pair"
             );
+            for bits in [192u32, 256] {
+                let far = BigUint::from(1u8) << bits;
+                let result = state.get_amount_out(far.clone(), token_in, token_out);
+                assert_eq!(
+                    refusal(result),
+                    format!("amount {far} exceeds the uint128 SwapParams.amountIn"),
+                    "{name} pair, 2^{bits}"
+                );
+            }
             let result = state.get_amount_out(max.clone(), token_in, token_out);
             match (name, result) {
                 ("paused", Err(SimulationError::InvalidInput(msg, None))) => {
