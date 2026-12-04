@@ -2,21 +2,28 @@
 //!
 //! - `assets/deltas.json`: per block and pair, what the indexer streams for the pair from the
 //!   `ethereum-unipool-v3` package (its replay of every transaction of the three pairs, from their
-//!   creation to 26541583 on Ethereum and 529164429 on Arbitrum; the package's own test checks
-//!   those blocks against an end-to-end `substreams run`, change for change).
+//!   creation to 26553131 on Ethereum and 529873165 on Arbitrum; the package's own test checks the
+//!   indexed state after each of them against the chain's).
 //! - `assets/states.json`: the pairs' states at the end of each of those blocks (and Ethereum
 //!   26531378), read from the chain (storage, logs and `balanceOf` by RPC, every field checked
 //!   against the pair's getters), each field under its Solidity name.
 //! - `assets/curve_params.json`: `getCurveParams()` answered by each pair at those blocks.
-//! - `assets/case_first_swaps.json`: 1295 swaps (a direction and an amount each) on the Ethereum
-//!   pair's states, and the pair's answer to each.
+//! - `assets/swaps.json`: swaps of the deployed pair, and its answer to each: the output or the
+//!   revert. `live` holds swaps on the three pairs' states of `assets/states.json`, `reached` swaps
+//!   on states reached by real calls on a fork (loans due, orders filled, a ramp, ...), each with
+//!   its state. A sequence is one transaction: its swaps run one after the other at its timestamp.
 //!
 //! The expected states are parsed from `assets/states.json` by `expected_state`, with the file's
 //! own names, independently of the attribute names the decoder reads.
 
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::{BTreeMap, HashMap},
+    str::FromStr,
+};
 
 use num_bigint::BigUint;
+use num_traits::ToPrimitive;
+use rstest::rstest;
 use serde_json::Value;
 use tycho_client::feed::{synchronizer::ComponentWithState, BlockHeader};
 use tycho_common::{
@@ -28,23 +35,24 @@ use tycho_common::{
     },
     simulation::{
         errors::SimulationError,
-        protocol_sim::{Balances, BlockContext, GetAmountOutResult, ProtocolSim},
+        protocol_sim::{Balances, BlockContext, ProtocolSim},
     },
     Bytes,
 };
 
 use super::{
-    state::UniPoolV3State,
-    storage::{
-        BlockRef, ExecBucket, ExecTick, FlipCell, LoanTick, State, SubBucket, TickData, U256,
+    pair::{
+        self, Block, CellAt, ExecBucket, ExecTick, FlipCell, LoanTick, Revert, State, SubBucket,
+        TickData, U256,
     },
+    state::{simulated_implementation, UniPoolV3State},
 };
-use crate::protocol::models::TryFromWithBlock;
+use crate::{protocol::models::TryFromWithBlock, utils::decimals_scale};
 
 const DELTAS: &str = include_str!("assets/deltas.json");
 const STATES: &str = include_str!("assets/states.json");
 const CURVE_PARAMS: &str = include_str!("assets/curve_params.json");
-const CASE_FIRST_SWAPS: &str = include_str!("assets/case_first_swaps.json");
+const SWAPS: &str = include_str!("assets/swaps.json");
 
 fn dec(value: &Value) -> U256 {
     U256::from_str(
@@ -116,7 +124,7 @@ fn bucket(b: &Value) -> ExecBucket {
 fn expected_state(doc: &Value) -> State {
     let p = &doc["pair"];
     let mut s = State {
-        read_at: BlockRef {
+        read_at: Block {
             number: u64_of(&doc["readAt"]["number"]),
             timestamp: u64_of(&doc["readAt"]["timestamp"]),
         },
@@ -229,48 +237,51 @@ fn expected_state(doc: &Value) -> State {
                 tag: n(&leg["tag"]),
                 bucket: bucket(&leg["bucket"]),
             };
-            s.exec[side].insert(
-                tick.parse().unwrap(),
-                ExecTick {
-                    populated: e["populated"].as_bool().unwrap(),
-                    lent: sub(&e["lent"]),
-                    dead: sub(&e["dead"]),
-                },
-            );
+            s.exec[side].ticks.push(ExecTick {
+                tick: tick.parse().unwrap(),
+                populated: e["populated"].as_bool().unwrap(),
+                lent: sub(&e["lent"]),
+                dead: sub(&e["dead"]),
+            });
         }
+        s.exec[side]
+            .ticks
+            .sort_by_key(|t| t.tick);
         for (tick, l) in doc["loans"][format!("token{side}")]
             .as_object()
             .unwrap()
         {
             let d = &l["data"];
-            s.loans[side].insert(
-                tick.parse().unwrap(),
-                LoanTick {
-                    populated: l["populated"].as_bool().unwrap(),
-                    version: u64_of(&l["version"]),
-                    data: TickData {
-                        loans: u64_of(&d["loans"]),
-                        scaled_debt: dec(&d["scaledDebt"]),
-                        amount: dec(&d["amount"]),
-                        collateral: dec(&d["collateral"]),
-                        lent_collateral: dec(&d["lentCollateral"]),
-                        collateral_shares: dec(&d["collateralShares"]),
-                    },
+            s.loans[side].ticks.push(LoanTick {
+                tick: tick.parse().unwrap(),
+                populated: l["populated"].as_bool().unwrap(),
+                version: u64_of(&l["version"]),
+                data: TickData {
+                    loans: u64_of(&d["loans"]),
+                    scaled_debt: dec(&d["scaledDebt"]),
+                    amount: dec(&d["amount"]),
+                    collateral: dec(&d["collateral"]),
+                    lent_collateral: dec(&d["lentCollateral"]),
+                    collateral_shares: dec(&d["collateralShares"]),
                 },
-            );
+            });
         }
+        s.loans[side]
+            .ticks
+            .sort_by_key(|t| t.tick);
     }
     for (tick, c) in doc["cells"].as_object().unwrap() {
-        s.cells.insert(
-            tick.parse().unwrap(),
-            FlipCell {
+        s.cells.push(CellAt {
+            tick: tick.parse().unwrap(),
+            cell: FlipCell {
                 total_shares: dec(&c["totalShares"]),
                 generation: u64_of(&c["generation"]),
                 idle0: dec(&c["idle0"]),
                 idle1: dec(&c["idle1"]),
             },
-        );
+        });
     }
+    s.cells.sort_by_key(|c| c.tick);
     s
 }
 
@@ -416,9 +427,7 @@ async fn test_history_decodes_and_transitions_to_the_chain_states() {
             assert_eq!(via_deltas, expected, "{pair} transitioned to {block}");
 
             let chain = &curve[pair][block.to_string()];
-            let (ann, gamma, d) = decoded
-                .curve_at(read_at.timestamp)
-                .unwrap();
+            let (ann, gamma, d) = curve_at(decoded.state(), read_at.timestamp).unwrap();
             assert_eq!(
                 (ann, gamma, d),
                 (dec(&chain["ann"]), dec(&chain["gamma"]), dec(&chain["invariantD"])),
@@ -427,89 +436,344 @@ async fn test_history_decodes_and_transitions_to_the_chain_states() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 24);
+    assert_eq!(checked, 32);
+}
+
+/// Every swap of the three pairs to 04/12/2026, from the pairs' `Swap` logs: the pair, the block,
+/// whether token0 came out, the input and the output.
+const REAL_SWAPS: [(&str, u64, bool, &str, &str); 12] = [
+    (USDC_USDT, 26528358, true, "1000000", "999060"),
+    (USDC_USDT, 26528427, true, "1000000", "999059"),
+    (USDC_USDT, 26528434, false, "999059", "999964"),
+    (USDC_USDT, 26528459, true, "324903", "324597"),
+    (USDC_USDT, 26528692, true, "1000000", "999059"),
+    (USDC_USDT, 26541366, true, "500000", "499528"),
+    (USDC_USDT, 26541583, false, "499528", "499981"),
+    (USDC_USDT, 26553105, true, "5315542667", "5310423371"),
+    (USDC_USDT, 26553108, true, "5315542667", "5309386937"),
+    (USDC_USDT, 26553131, false, "672576004", "673892168"),
+    (USDT0_WETH, 529785089, true, "1135653853290645", "1863606"),
+    (EV_WETH, 529785040, true, "2176636084050389", "23729880376188708887489"),
+];
+const USDC_USDT: &str = "0x61e35fabdd47d136d8684aa7886c435979c5a5f9";
+const USDT0_WETH: &str = "0xd3c4fb4c2e5d7b833d1cdd13414bc9ee8b0e2341";
+const EV_WETH: &str = "0x701733b745c5313512331cb5dc42da3db657e625";
+
+/// Each real swap, quoted on the pair's state before it at its block: the output is the amount the
+/// pair paid, and the returned state, once its transaction has ended, is the pair's state after it,
+/// field for field.
+#[test]
+fn test_real_swaps_are_quoted_as_the_pair_paid_them() {
+    let states: Value = serde_json::from_str(STATES).unwrap();
+    for (pair, block, is_token0_out, amount_in, amount_out) in REAL_SWAPS {
+        let by_block = states["states"][pair]
+            .as_object()
+            .unwrap();
+        let before = by_block
+            .keys()
+            .map(|b| b.parse::<u64>().unwrap())
+            .filter(|b| *b < block)
+            .max()
+            .unwrap();
+        let before = expected_state(&by_block[&before.to_string()]);
+        let after = expected_state(&by_block[&block.to_string()]);
+        let mut state = UniPoolV3State::new(before, simulated_implementation());
+        assert!(state.apply_block(&BlockContext::new(block, after.read_at.timestamp)));
+
+        let [token0, token1] = state
+            .state()
+            .token
+            .map(|t| token(&t.token_address));
+        let (token_in, token_out) =
+            if is_token0_out { (&token1, &token0) } else { (&token0, &token1) };
+        let amount_in = BigUint::from_str(amount_in).unwrap();
+        let swap = state
+            .get_amount_out(amount_in, token_in, token_out)
+            .unwrap();
+        assert_eq!(swap.amount.to_string(), amount_out, "{pair} at {block}");
+
+        let mut left = swap.new_state;
+        assert_ne!(
+            left.as_any()
+                .downcast_ref::<UniPoolV3State>()
+                .unwrap()
+                .state(),
+            &after
+        );
+        left.delta_transition(
+            ProtocolStateDelta { component_id: pair.to_string(), ..Default::default() },
+            &HashMap::new(),
+            &Balances::default(),
+        )
+        .unwrap();
+        let left = left
+            .as_any()
+            .downcast_ref::<UniPoolV3State>()
+            .unwrap();
+        assert_eq!(left.state(), &after, "{pair} after {block}");
+    }
+}
+
+/// What the pair's `getCurveParams()` answers at `timestamp`: the curve's `(ann, gamma, D)`.
+fn curve_at(state: &State, timestamp: u64) -> pair::Result<(U256, U256, U256)> {
+    state
+        .call(timestamp, state.read_at.number, |call| call.current_a_gamma_and_d())
+        .map(|(curve, _)| curve)
 }
 
 fn token(address: &[u8; 20]) -> Token {
     Token::new(&Bytes::from(address.to_vec()), "T", 6, 0, &[Some(0)], Chain::Ethereum, 100)
 }
 
-/// Each recorded swap: the entry's own refusals (`UniPoolPairPaused`, `UniPoolPairInvalidAmount`)
-/// come out as the chain's, and every swap the chain accepted or refused further on is refused for
-/// the swap's preamble and commit: never a number. Each chain answer has its one expected refusal,
-/// so a swap the entry refuses on chain is never let through to the not-ported refusal.
-#[tokio::test]
-async fn test_swaps_refuse_as_the_entry_does_and_never_estimate() {
-    let states: Value = serde_json::from_str(STATES).unwrap();
-    let pair = "0x61e35fabdd47d136d8684aa7886c435979c5a5f9";
-    let cases: Value = serde_json::from_str(CASE_FIRST_SWAPS).unwrap();
-    let mut decoded: HashMap<u64, UniPoolV3State> = HashMap::new();
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for row in cases["rows"].as_array().unwrap() {
-        let block = row[0].as_u64().unwrap();
-        let state = match decoded.get(&block) {
-            Some(state) => state.clone(),
-            None => {
-                // the chain's state at the block (the decoding test proves the decoder gives it)
-                let doc = &states["states"][pair][block.to_string()];
-                let expected = expected_state(doc);
-                let state = UniPoolV3State::new(expected, super::state::simulated_implementation());
-                decoded.insert(block, state.clone());
-                state
-            }
-        };
-        let [token0, token1] =
-            [&state.state().token[0], &state.state().token[1]].map(|t| token(&t.token_address));
-        let (token_in, token_out) =
-            if row[1].as_u64().unwrap() == 1 { (&token1, &token0) } else { (&token0, &token1) };
-        let amount_in = BigUint::from_str(row[2].as_str().unwrap()).unwrap();
-        let chain = row[3].as_str().unwrap();
-        let result = state.get_amount_out(amount_in, token_in, token_out);
-        match (chain, &result) {
-            ("UniPoolPairPaused", Err(SimulationError::InvalidInput(msg, None))) => {
-                assert_eq!(msg, "UniPoolPairPaused(1)")
-            }
-            ("UniPoolPairInvalidAmount", Err(SimulationError::InvalidInput(msg, None))) => {
-                assert_eq!(msg, "UniPoolPairInvalidAmount()")
-            }
-            (
-                "ok" |
-                "UniPoolPairInsufficientSwapLiquidity" |
-                "UniPoolPairExcessiveSpread" |
-                "UniPoolPairInsufficientOutput",
-                Err(SimulationError::FatalError(msg)),
-            ) => assert_eq!(msg, SWAP_NOT_PORTED, "block {block} {row}"),
-            _ => panic!("block {block} {row}: chain {chain}, simulator {result:?}"),
+/// Runs every sequence of `swaps` on `state` through `get_amount_out`, each swap on the state the
+/// one before it returned, and holds each answer to the pair's: the output to the wei, or the
+/// revert. Counts the answers: the outputs under "output", a revert under its name.
+fn check_swaps(
+    state: &UniPoolV3State,
+    swaps: &Value,
+    what: &str,
+    counts: &mut BTreeMap<String, usize>,
+) {
+    let tokens = [0, 1].map(|side: usize| token(&state.state().token[side].token_address));
+    for sequence in swaps.as_array().unwrap() {
+        let mut state: Box<dyn ProtocolSim> = Box::new(state.clone());
+        state.apply_block(&BlockContext::new(0, sequence[0].as_u64().unwrap()));
+        for (i, swap) in sequence[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let token_out = usize::from(swap[0].as_u64().unwrap() == 0);
+            let amount_in = BigUint::from_str(swap[1].as_str().unwrap()).unwrap();
+            let expected = swap[2].as_str().unwrap();
+            let got = state.get_amount_out(amount_in, &tokens[1 - token_out], &tokens[token_out]);
+            let at = format!("{what}, swap {i} of {sequence}");
+            let answer = match got {
+                Ok(result) => {
+                    assert_eq!(result.amount.to_string(), expected, "{at}");
+                    state = result.new_state;
+                    "output".to_string()
+                }
+                Err(SimulationError::InvalidInput(revert, None)) => {
+                    assert_eq!(revert, expected, "{at}");
+                    revert
+                }
+                Err(other) => panic!("{at}: {other:?}"),
+            };
+            *counts.entry(answer).or_default() += 1;
         }
-        *counts
-            .entry(chain.to_string())
-            .or_default() += 1;
     }
-    let expected: HashMap<String, usize> = [
-        ("ok", 601),
-        ("UniPoolPairInsufficientSwapLiquidity", 398),
-        ("UniPoolPairExcessiveSpread", 188),
-        ("UniPoolPairInsufficientOutput", 72),
-        ("UniPoolPairInvalidAmount", 24),
-        ("UniPoolPairPaused", 12),
-    ]
-    .into_iter()
-    .map(|(answer, count)| (answer.to_string(), count))
-    .collect();
-    assert_eq!(counts, expected);
 }
 
-/// The refusal of a swap that passes the entry's checks: no swap runs without its preamble and
-/// commit, which `pair` does not port yet.
-const SWAP_NOT_PORTED: &str = "UniPool V3 swap refused: a swap runs a preamble (interest accrual, \
-                               liquidations, the parked fence) and a commit (fee split, reserves, \
-                               repeg) the simulator does not port yet";
+fn expect_counts(counts: &BTreeMap<String, usize>, expected: &[(&str, usize)]) {
+    let expected: BTreeMap<String, usize> = expected
+        .iter()
+        .map(|(answer, count)| (answer.to_string(), *count))
+        .collect();
+    assert_eq!(counts, &expected);
+}
+
+/// Swaps on the three pairs' own states, from dust to past the pair's depth, alone and several in
+/// one transaction: each answered as the deployed pair answered it.
+#[test]
+fn test_swaps_on_the_pairs_states_match_the_chain() {
+    let swaps: Value = serde_json::from_str(SWAPS).unwrap();
+    let states: Value = serde_json::from_str(STATES).unwrap();
+    let mut counts = BTreeMap::new();
+    for case in swaps["live"].as_array().unwrap() {
+        let (pair, block) = (case["pair"].as_str().unwrap(), case["block"].as_str().unwrap());
+        // the chain's state at the block (the decoding test proves the decoder gives it)
+        let state = expected_state(&states["states"][pair][block]);
+        let state = UniPoolV3State::new(state, simulated_implementation());
+        check_swaps(&state, &case["swaps"], &format!("{pair} at {block}"), &mut counts);
+    }
+    expect_counts(
+        &counts,
+        &[
+            ("UniPoolPairExcessiveSpread()", 198),
+            ("UniPoolPairInsufficientOutput()", 95),
+            ("UniPoolPairInsufficientSwapLiquidity()", 277),
+            ("UniPoolPairInvalidAmount()", 50),
+            ("UniPoolPairPaused(1)", 70),
+            ("output", 801),
+        ],
+    );
+}
+
+/// Swaps on states the three pairs have not reached yet (loans to liquidate, orders filled and
+/// flipped, a parked side, a ramp, a repeg at its cap, ...), each state left by real calls of the
+/// deployed implementation on a fork: each answered as the pair answered it there.
+#[test]
+fn test_swaps_on_states_reached_on_a_fork_match_the_chain() {
+    let swaps: Value = serde_json::from_str(SWAPS).unwrap();
+    let mut counts = BTreeMap::new();
+    for case in swaps["reached"].as_array().unwrap() {
+        let state = UniPoolV3State::new(expected_state(&case["state"]), simulated_implementation());
+        check_swaps(&state, &case["swaps"], case["name"].as_str().unwrap(), &mut counts);
+    }
+    expect_counts(
+        &counts,
+        &[
+            ("UniPoolPairExcessiveSpread()", 62),
+            ("UniPoolPairFeeCommitUnpriceable()", 3),
+            ("UniPoolPairInsufficientOutput()", 61),
+            ("UniPoolPairInsufficientSwapLiquidity()", 58),
+            ("UniPoolPairLiquidationParked()", 44),
+            ("output", 1044),
+        ],
+    );
+}
+
+/// The limits and the spot price on the three pairs' states, both directions. The limit is an input
+/// the pair accepts, its successor is accepted too, and its output is the second number. The spot
+/// price is the price of a small swap (a thousandth of the limit) to 0.1%, and no more than it: no
+/// swap buys cheaper. The numbers are the search's on the pair's own acceptance: EV/WETH selling EV
+/// has the ragged edge `limits` describes.
+#[rstest]
+#[case::usdc_usdt(
+    USDC_USDT,
+    26553131,
+    [("48502789316", "48538572186"), ("1523844688", "1503057341")]
+)]
+#[case::usdc_usdt_filling_orders_first(
+    USDC_USDT,
+    26553105,
+    [("44013720839", "44026300444"), ("6129381627", "6118364960")]
+)]
+#[case::usdt0_weth(
+    USDT0_WETH,
+    529161352,
+    [("1951805", "1096367204279117"), ("1142141190196222", "1873583")]
+)]
+#[case::ev_weth(
+    EV_WETH,
+    529164429,
+    [
+        ("29820195981163480216141", "2559081265624453"),
+        ("2661614445109340", "28671434742498945615740"),
+    ]
+)]
+fn test_limits_and_spot_price(
+    #[case] pair: &str,
+    #[case] block: u64,
+    #[case] expected: [(&str, &str); 2],
+) {
+    let states: Value = serde_json::from_str(STATES).unwrap();
+    let state = expected_state(&states["states"][pair][block.to_string()]);
+    let decimals = [state.pair.precision0, state.pair.precision1].map(|p| 18 - p.ilog10());
+    let tokens = [0, 1]
+        .map(|side| Token { decimals: decimals[side], ..token(&state.token[side].token_address) });
+    let state = UniPoolV3State::new(state, simulated_implementation());
+    for (side_in, limits) in expected.into_iter().enumerate() {
+        let (token_in, token_out) = (&tokens[side_in], &tokens[1 - side_in]);
+        let quote = |amount: &BigUint| {
+            state
+                .get_amount_out(amount.clone(), token_in, token_out)
+                .unwrap()
+                .amount
+        };
+        let (max_in, max_out) = state
+            .get_limits(token_in.address.clone(), token_out.address.clone())
+            .unwrap();
+        assert_eq!((max_in.to_string().as_str(), max_out.to_string().as_str()), limits);
+        assert_eq!(quote(&max_in), max_out);
+        quote(&(&max_in + 1u8));
+
+        let small = &max_in / 1000u32;
+        let paid = small.to_f64().unwrap() / decimals_scale(token_in.decimals);
+        let bought = quote(&small).to_f64().unwrap() / decimals_scale(token_out.decimals);
+        let spot = state
+            .spot_price(token_out, token_in)
+            .unwrap();
+        let premium = paid / bought / spot - 1.0;
+        assert!((-1e-9..1e-3).contains(&premium), "{pair}: spot {spot}, premium {premium}");
+    }
+}
+
+/// A paused pair refuses every input, so its limits are zero and it has no spot price; its static
+/// fee fields still read. A `pausedMask` bit other than the swap's does not pause swaps.
+#[test]
+fn test_paused_pair_has_zero_limits() {
+    let [(_, (paused, token0, token1)), (_, (live, ..))] = paused_and_live();
+    for (token_in, token_out) in [(&token0, &token1), (&token1, &token0)] {
+        let limits = |state: &UniPoolV3State| {
+            state
+                .get_limits(token_in.address.clone(), token_out.address.clone())
+                .unwrap()
+        };
+        assert_eq!(limits(&paused), (BigUint::ZERO, BigUint::ZERO));
+        assert_eq!(refusal(paused.spot_price(token_out, token_in)), "UniPoolPairPaused(1)");
+
+        let mut others_paused = live.state().clone();
+        others_paused.pair.paused_mask = u64::MAX - 1;
+        let others_paused = UniPoolV3State::new(others_paused, simulated_implementation());
+        assert_eq!(limits(&others_paused), limits(&live));
+        assert_ne!(limits(&live).0, BigUint::ZERO);
+    }
+    assert_eq!(paused.fee(), 0.000017);
+}
+
+/// The fee is the two static fee fields.
+#[test]
+fn test_fee_is_the_static_fee_fields() {
+    let mut state = State::default();
+    state.pair.lp_swap_fee_pips = 1000;
+    state.pair.protocol_swap_fee_pips = 500;
+    assert_eq!(UniPoolV3State::new(state, simulated_implementation()).fee(), 0.0015);
+}
+
+/// The gas of swaps of USDC/USDT at Ethereum 26541365, against the node's `eth_estimateGas` of each
+/// (net of the intrinsic and calldata gas): curve alone, one tick of orders, then eleven.
+#[rstest]
+#[case::curve(1, "92975957", 355_722)]
+#[case::one_tick_of_orders(1, "844643646", 721_528)]
+#[case::curve_other_way(0, "46951688", 368_638)]
+#[case::five_ticks_of_orders(0, "25147442845", 1_641_721)]
+fn test_gas_is_close_to_the_nodes_estimate(
+    #[case] side_in: usize,
+    #[case] amount_in: &str,
+    #[case] estimate: u64,
+) {
+    let (mut state, token0, token1) = usdc_usdt_at(26535749);
+    state.apply_block(&BlockContext::new(26541365, 1796201651));
+    let tokens = [&token0, &token1];
+    let gas = state
+        .get_amount_out(BigUint::from_str(amount_in).unwrap(), tokens[side_in], tokens[1 - side_in])
+        .unwrap()
+        .gas
+        .to_f64()
+        .unwrap();
+    let error = gas / estimate as f64 - 1.0;
+    assert!(error.abs() < 0.06, "gas {gas}, estimate {estimate}");
+}
+
+/// A quoted state and the state a quote returns, its transaction's scratch included, read back from
+/// JSON as they were.
+#[test]
+fn test_states_survive_json() {
+    let (state, token0, token1) = usdc_usdt_at(26553131);
+    let swap = state
+        .get_amount_out(BigUint::from(1_000_000u32), &token0, &token1)
+        .unwrap();
+    let after = swap
+        .new_state
+        .as_any()
+        .downcast_ref::<UniPoolV3State>()
+        .unwrap();
+    assert!(after.state().tx.spot_cache.is_some());
+    for state in [&state, after] {
+        let json = serde_json::to_string(state as &dyn ProtocolSim).unwrap();
+        let read: Box<dyn ProtocolSim> = serde_json::from_str(&json).unwrap();
+        assert!(ProtocolSim::eq(state, read.as_ref()));
+    }
+}
 
 /// The Ethereum USDC/USDT pair as the chain held it at `block`, from `assets/states.json`.
 fn usdc_usdt_at(block: u64) -> (UniPoolV3State, Token, Token) {
     let states: Value = serde_json::from_str(STATES).unwrap();
-    let doc = &states["states"]["0x61e35fabdd47d136d8684aa7886c435979c5a5f9"][block.to_string()];
-    let state = UniPoolV3State::new(expected_state(doc), super::state::simulated_implementation());
+    let doc = &states["states"][USDC_USDT][block.to_string()];
+    let state = UniPoolV3State::new(expected_state(doc), simulated_implementation());
     let [token0, token1] =
         [&state.state().token[0], &state.state().token[1]].map(|t| token(&t.token_address));
     (state, token0, token1)
@@ -525,10 +789,10 @@ fn paused_and_live() -> [(&'static str, (UniPoolV3State, Token, Token)); 2] {
     [("paused", paused), ("live", live)]
 }
 
-fn refusal(result: Result<GetAmountOutResult, SimulationError>) -> String {
+fn refusal<T: std::fmt::Debug>(result: Result<T, SimulationError>) -> String {
     match result {
         Err(SimulationError::InvalidInput(msg, None)) => msg,
-        other => panic!("not an entry refusal: {other:?}"),
+        other => panic!("not a refusal: {other:?}"),
     }
 }
 
@@ -551,7 +815,8 @@ fn test_zero_amount_is_refused_after_the_pause_check() {
 /// `SafeCast.toUint128` before it calls the pair, so 2^128 is refused by that bound on the paused
 /// pair as on the live one, before the pause check; so are 2^192, set only in the fourth 64-bit
 /// limb, and 2^256, wider than any uint256. 2^128 - 1 passes the bound: the paused pair answers
-/// its pause, the live one reaches the swap, refused as not ported.
+/// its pause, the live one that no curve prices it, as the pair does (`eth_call` of `swapWithHint`
+/// at block 26528434, both directions: `0xdca9e934`).
 #[test]
 fn test_input_past_uint128_is_refused_before_the_pause_check() {
     let past: BigUint = BigUint::from(1u8) << 128;
@@ -575,33 +840,79 @@ fn test_input_past_uint128_is_refused_before_the_pause_check() {
                 );
             }
             let result = state.get_amount_out(max.clone(), token_in, token_out);
-            match (name, result) {
-                ("paused", Err(SimulationError::InvalidInput(msg, None))) => {
-                    assert_eq!(msg, "UniPoolPairPaused(1)")
-                }
-                ("live", Err(SimulationError::FatalError(msg))) => {
-                    assert_eq!(msg, SWAP_NOT_PORTED)
-                }
-                (_, other) => panic!("{name} pair, 2^128 - 1: {other:?}"),
-            }
+            let expected = if name == "paused" {
+                "UniPoolPairPaused(1)"
+            } else {
+                "UniPoolPairInsufficientSwapLiquidity()"
+            };
+            assert_eq!(refusal(result), expected, "{name} pair, 2^128 - 1");
         }
     }
 }
 
-/// A new timestamp changes the quotes, the same one does not; a transition clears the scratch.
+/// A token the pair does not trade, on either side, and the same token on both sides are refused
+/// before the pair's own checks, on the paused pair as on the live one, by every method that takes
+/// the tokens.
+#[test]
+fn test_tokens_the_pair_does_not_trade_are_refused() {
+    let foreign = token(&[0x0c; 20]);
+    for (name, (state, token0, token1)) in paused_and_live() {
+        let not_traded = |token_in: &Token, token_out: &Token| {
+            format!("the pair does not trade {} for {}", token_in.address, token_out.address)
+        };
+        let same = "token in is token out".to_string();
+        for (token_in, token_out, expected) in [
+            (&foreign, &token0, not_traded(&foreign, &token0)),
+            (&foreign, &token1, not_traded(&foreign, &token1)),
+            (&token0, &foreign, not_traded(&token0, &foreign)),
+            (&token1, &foreign, not_traded(&token1, &foreign)),
+            (&foreign, &foreign, not_traded(&foreign, &foreign)),
+            (&token0, &token0, same.clone()),
+            (&token1, &token1, same),
+        ] {
+            let at = format!("{name} pair, {} for {}", token_in.address, token_out.address);
+            let quote = state.get_amount_out(BigUint::from(1_000_000u32), token_in, token_out);
+            assert_eq!(refusal(quote), expected, "{at}");
+            let limits = state.get_limits(token_in.address.clone(), token_out.address.clone());
+            assert_eq!(refusal(limits), expected, "{at}");
+            assert_eq!(refusal(state.spot_price(token_out, token_in)), expected, "{at}");
+        }
+    }
+}
+
+/// A new timestamp changes the quotes, the same one does not.
 #[test]
 fn test_apply_block_reports_a_new_timestamp() {
-    let mut state = UniPoolV3State::new(State::default(), super::state::simulated_implementation());
+    let mut state = UniPoolV3State::new(State::default(), simulated_implementation());
     assert!(state.apply_block(&BlockContext::new(10, 100)));
     assert!(!state.apply_block(&BlockContext::new(11, 100)));
     assert!(state.apply_block(&BlockContext::new(12, 112)));
-    assert_eq!(state.quote_timestamp(), 112);
+    assert_eq!(state.quote_block(), Block { number: 12, timestamp: 112 });
+}
+
+/// A quote runs in the announced block, else in the one the state was read at, and never before the
+/// pair's last write: a delta newer than the announced block moves the quote to its write.
+#[test]
+fn test_quotes_never_run_before_the_pairs_last_write() {
+    let mut state = State { read_at: Block { number: 9, timestamp: 90 }, ..Default::default() };
+    state.pair.last_update_timestamp = 80;
+    let mut state = UniPoolV3State::new(state, simulated_implementation());
+    assert_eq!(state.quote_block(), Block { number: 9, timestamp: 90 });
+    state.apply_block(&BlockContext::new(10, 100));
+    let mut delta = ProtocolStateDelta { component_id: "0x01".into(), ..Default::default() };
+    delta
+        .updated_attributes
+        .insert("last_update_timestamp".into(), Bytes::from(vec![104]));
+    state
+        .delta_transition(delta, &HashMap::new(), &Balances::default())
+        .unwrap();
+    assert_eq!(state.quote_block(), Block { number: 10, timestamp: 104 });
 }
 
 /// An unknown attribute is ignored; a new implementation stops the quotes.
 #[test]
 fn test_transition_ignores_unknown_attributes_and_follows_the_implementation() {
-    let mut state = UniPoolV3State::new(State::default(), super::state::simulated_implementation());
+    let mut state = UniPoolV3State::new(State::default(), simulated_implementation());
     let mut delta = ProtocolStateDelta { component_id: "0x01".into(), ..Default::default() };
     delta
         .updated_attributes
@@ -700,8 +1011,7 @@ fn test_curve_mid_ramp_matches_the_pair() {
         if let Some(d) = probe.get("invariantD") {
             state.pair.invariant_d = dec(d);
         }
-        let sim = UniPoolV3State::new(state, super::state::simulated_implementation());
-        let got = sim.curve_at(probe["timestamp"].as_u64().unwrap());
+        let got = curve_at(&state, probe["timestamp"].as_u64().unwrap());
         match (&probe["getCurveParams"], &probe["revert"]) {
             (Value::Object(chain), Value::Null) => assert_eq!(
                 got.unwrap(),
@@ -712,10 +1022,7 @@ fn test_curve_mid_ramp_matches_the_pair() {
             (Value::Null, Value::String(selector)) => {
                 // 0x06add2ea is CryptoSwapInvalidInput()
                 assert_eq!(selector, "0x06add2ea");
-                assert!(matches!(
-                    got,
-                    Err(SimulationError::InvalidInput(ref msg, None)) if msg == "CryptoSwapInvalidInput()"
-                ));
+                assert_eq!(got, Err(Revert::CryptoSwapInvalidInput));
             }
             other => panic!("malformed probe {other:?}"),
         }

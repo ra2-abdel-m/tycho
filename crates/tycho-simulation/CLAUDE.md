@@ -27,8 +27,7 @@ for any protocol indexed by Tycho.
     `pancakeswap_v2/`,
     `ramses_v3/`, `ring_swap_v2/`, `lunarbase/`, `native_wrapper/`, `sky/`, `etherfi/`,
     `erc4626/`, `rocketpool/`, `pancakeswap_infinity_bin/`, `unipool_v3/`): Pure Rust math, no EVM
-    execution. `unipool_v3/` simulates through its vendored port of the pair (`unipool_v3/pair/`)
-    and refuses quotes until it ports the whole swap.
+    execution. `unipool_v3/` simulates through its vendored port of the pair (`unipool_v3/pair/`).
     `aerodrome_slipstreams/` also serves Robinhood `up_v3` and AERO v1.1 `aero_cl` pools; for
     `aero_cl` the fee comes from the pool's swap hook (`utils/slipstreams/aero_hook_fee.rs`)
     instead of a dynamic fee module.

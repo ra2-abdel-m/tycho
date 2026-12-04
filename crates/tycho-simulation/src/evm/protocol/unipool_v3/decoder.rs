@@ -7,8 +7,8 @@ use super::{
     attributes::{
         apply, exec_attributes, CELL_ATTRIBUTES, LOAN_ATTRIBUTES, PAIR_ATTRIBUTES, TOKEN_ATTRIBUTES,
     },
+    pair::{Block, State, U256},
     state::{simulated_implementation, UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
-    storage::{BlockRef, State, U256},
 };
 use crate::protocol::{
     errors::InvalidSnapshotError,
@@ -51,7 +51,7 @@ impl TryFromWithBlock<ComponentWithState, BlockHeader> for UniPoolV3State {
         }
 
         let mut state = State {
-            read_at: BlockRef { number: block.number, timestamp: block.timestamp },
+            read_at: Block { number: block.number, timestamp: block.timestamp },
             ..Default::default()
         };
         for (name, value) in attributes {
@@ -92,18 +92,26 @@ fn require_complete(
         for name in TOKEN_ATTRIBUTES {
             missing(format!("token{side}/{name}"))?;
         }
-        for tick in state.exec[side].keys() {
+        for tick in state.exec[side]
+            .ticks
+            .iter()
+            .map(|t| t.tick)
+        {
             for name in exec_attributes() {
                 missing(format!("exec{side}/{tick}/{name}"))?;
             }
         }
-        for tick in state.loans[side].keys() {
+        for tick in state.loans[side]
+            .ticks
+            .iter()
+            .map(|t| t.tick)
+        {
             for name in LOAN_ATTRIBUTES {
                 missing(format!("loans{side}/{tick}/{name}"))?;
             }
         }
     }
-    for tick in state.cells.keys() {
+    for tick in state.cells.iter().map(|c| c.tick) {
         for name in CELL_ATTRIBUTES {
             missing(format!("cells/{tick}/{name}"))?;
         }

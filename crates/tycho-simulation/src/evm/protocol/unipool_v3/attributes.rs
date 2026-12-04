@@ -19,9 +19,9 @@
 
 use tycho_common::simulation::errors::TransitionError;
 
-use super::storage::{
-    Address, ExecBucket, ExecTick, FlipCell, LoanTick, Pair, State, SubBucket, TickData, Token,
-    U256,
+use super::pair::{
+    Address, CellAt, ExecBucket, ExecTick, FlipCell, LoanTick, Pair, State, SubBucket, TickData,
+    Token, U256,
 };
 use crate::protocol::errors::InvalidSnapshotError;
 
@@ -310,22 +310,80 @@ pub fn target(name: &str) -> Result<Target<'_>, AttributeError> {
     Ok(Target::Other)
 }
 
+/// An entry of one of the state's grids, which keep their entries ascending by tick.
+trait AtTick: Default {
+    fn tick(&self) -> i32;
+    fn zero_at(tick: i32) -> Self;
+}
+
+impl AtTick for ExecTick {
+    fn tick(&self) -> i32 {
+        self.tick
+    }
+
+    fn zero_at(tick: i32) -> Self {
+        Self { tick, ..Default::default() }
+    }
+}
+
+impl AtTick for LoanTick {
+    fn tick(&self) -> i32 {
+        self.tick
+    }
+
+    fn zero_at(tick: i32) -> Self {
+        Self { tick, ..Default::default() }
+    }
+}
+
+impl AtTick for CellAt {
+    fn tick(&self) -> i32 {
+        self.tick
+    }
+
+    fn zero_at(tick: i32) -> Self {
+        Self { tick, ..Default::default() }
+    }
+}
+
+fn position<T: AtTick>(grid: &[T], tick: i32) -> Result<usize, usize> {
+    grid.binary_search_by_key(&tick, AtTick::tick)
+}
+
+fn get<T: AtTick>(grid: &mut [T], tick: i32) -> Option<&mut T> {
+    position(grid, tick)
+        .ok()
+        .and_then(|i| grid.get_mut(i))
+}
+
+/// The grid's entry at `tick`, inserted all zero when absent.
+fn entry<T: AtTick>(grid: &mut Vec<T>, tick: i32) -> &mut T {
+    let i = position(grid, tick).unwrap_or_else(|i| {
+        grid.insert(i, T::zero_at(tick));
+        i
+    });
+    &mut grid[i]
+}
+
+fn remove<T: AtTick>(grid: &mut Vec<T>, tick: i32) {
+    if let Ok(i) = position(grid, tick) {
+        grid.remove(i);
+    }
+}
+
 /// Sets the field an attribute names. Returns `false` for an attribute that is not a state field.
 pub fn apply(state: &mut State, name: &str, value: &[u8]) -> Result<bool, AttributeError> {
     match target(name)? {
         Target::Pair(field) => set_pair(&mut state.pair, field, name, value),
         Target::Token(s, field) => set_token(&mut state.token[s], field, name, value),
         Target::Exec(s, t, field) => {
-            let tick = state.exec[s].entry(t).or_default();
-            set_exec(tick, field, name, value)
+            set_exec(entry(&mut state.exec[s].ticks, t), field, name, value)
         }
         Target::Loan(s, t, field) => {
-            let tick = state.loans[s].entry(t).or_default();
-            set_loan(tick, field, name, value)
+            set_loan(entry(&mut state.loans[s].ticks, t), field, name, value)
         }
         Target::Cell(t, field) => {
-            let cell = state.cells.entry(t).or_default();
-            set_cell(cell, field, name, value)
+            set_cell(&mut entry(&mut state.cells, t).cell, field, name, value)
         }
         Target::Other => Ok(false),
     }
@@ -336,27 +394,27 @@ pub fn apply(state: &mut State, name: &str, value: &[u8]) -> Result<bool, Attrib
 pub fn delete(state: &mut State, name: &str) -> Result<(), AttributeError> {
     match target(name)? {
         Target::Exec(s, t, "populated") => {
-            state.exec[s].remove(&t);
+            remove(&mut state.exec[s].ticks, t);
         }
         Target::Loan(s, t, "populated") => {
-            state.loans[s].remove(&t);
+            remove(&mut state.loans[s].ticks, t);
         }
         Target::Cell(t, "total_shares") => {
-            state.cells.remove(&t);
+            remove(&mut state.cells, t);
         }
         Target::Exec(s, t, field) => {
-            if let Some(tick) = state.exec[s].get_mut(&t) {
+            if let Some(tick) = get(&mut state.exec[s].ticks, t) {
                 set_exec(tick, field, name, &[])?;
             }
         }
         Target::Loan(s, t, field) => {
-            if let Some(tick) = state.loans[s].get_mut(&t) {
+            if let Some(tick) = get(&mut state.loans[s].ticks, t) {
                 set_loan(tick, field, name, &[])?;
             }
         }
         Target::Cell(t, field) => {
-            if let Some(cell) = state.cells.get_mut(&t) {
-                set_cell(cell, field, name, &[])?;
+            if let Some(at) = get(&mut state.cells, t) {
+                set_cell(&mut at.cell, field, name, &[])?;
             }
         }
         Target::Pair(field) => {
@@ -645,14 +703,45 @@ mod tests {
         assert!(apply(&mut State::default(), name, &value).is_err());
     }
 
+    /// The simulator searches the grids by bisection, so attributes arriving in any order keep them
+    /// ascending by tick.
+    #[test]
+    fn test_grids_stay_ascending() {
+        let mut state = State::default();
+        for tick in [7, -49, 0, 12, -50] {
+            apply(&mut state, &format!("exec0/{tick}/populated"), &[1]).unwrap();
+            apply(&mut state, &format!("loans1/{tick}/version"), &[3]).unwrap();
+            apply(&mut state, &format!("cells/{tick}/idle1"), &[5]).unwrap();
+        }
+        delete(&mut state, "cells/0/total_shares").unwrap();
+        let exec: Vec<i32> = state.exec[0]
+            .ticks
+            .iter()
+            .map(|t| t.tick)
+            .collect();
+        let loans: Vec<i32> = state.loans[1]
+            .ticks
+            .iter()
+            .map(|t| t.tick)
+            .collect();
+        let cells: Vec<i32> = state
+            .cells
+            .iter()
+            .map(|c| c.tick)
+            .collect();
+        assert_eq!(exec, [-50, -49, 0, 7, 12]);
+        assert_eq!(loans, exec);
+        assert_eq!(cells, [-50, -49, 7, 12]);
+    }
+
     #[test]
     fn test_deleting_populated_removes_the_tick() {
         let mut state = State::default();
         apply(&mut state, "exec1/-49/populated", &[1]).unwrap();
         apply(&mut state, "exec1/-49/dead/tag", &[13]).unwrap();
         delete(&mut state, "exec1/-49/dead/tag").unwrap();
-        assert_eq!(state.exec[1][&-49].dead.tag, 0);
+        assert_eq!(state.exec[1].ticks[0].dead.tag, 0);
         delete(&mut state, "exec1/-49/populated").unwrap();
-        assert!(state.exec[1].is_empty());
+        assert!(state.exec[1].ticks.is_empty());
     }
 }

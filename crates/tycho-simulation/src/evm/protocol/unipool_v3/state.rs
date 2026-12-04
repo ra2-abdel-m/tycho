@@ -7,41 +7,35 @@ use tycho_common::{
     models::token::Token,
     simulation::{
         errors::{SimulationError, TransitionError},
-        protocol_sim::{Balances, BlockContext, GetAmountOutResult, ProtocolSim},
+        protocol_sim::{
+            Balances, BlockContext, GetAmountOutResult, PoolSwap, ProtocolSim, QueryPoolSwapParams,
+        },
     },
     Bytes,
 };
 
 use super::{
     attributes::{apply, delete, AttributeError},
+    gas::swap_gas,
     limits::max_input,
-    pair::curve::{current_a_gamma_and_d, Checkpoint, CommittedReserves, Ramp},
-    storage::{Address, BlockRef, State, TxScratch, U256},
+    pair::{Address, Block, Entry, Revert, State, SwapRequest, SwapResult, TxScratch, U256},
+    price::marginal_price,
 };
-
-/// `UniPoolPairConstants.PAUSE_SWAP`: the `pausedMask` bit of every swap entry point.
-pub const PAUSE_SWAP: u64 = 1;
+use crate::evm::{protocol::u256_num::u256_to_biguint, query_pool_swap::query_pool_swap};
 
 /// The attribute naming the implementation behind the pairs' beacon.
 pub const IMPLEMENTATION_ATTRIBUTE: &str = "implementation";
 
 /// A UniPool V3 pair: its [`State`], the implementation it runs, and the block a quote is for.
 ///
-/// What runs: decoding, transitions, the swap entry's own checks (`UniPoolPairPaused`,
-/// `UniPoolPairInvalidAmount`, an input no `SwapParams` encodes) and the curve's `(ann, gamma, D)`
-/// at the quote's timestamp (`pair::curve`). Every swap runs, in this order, a preamble
-/// (`UniPoolPairSwap.sol:112`: interest accrual, liquidations, the parked fence), the walls and the
-/// curve (`:135`), and a commit (`:154`: fee split, reserves, repeg), each of which can revert or
-/// write the state; `pair` ports the walls and the curve but not the preamble and the commit
-/// yet, so the swap and its price refuse with a [`SimulationError::FatalError`] that says so,
-/// never with an estimate, and the search of the limits stops at that refusal (a paused pair,
-/// which refuses every input at the entry, has zero limits).
+/// Every quote is the pair's whole swap (`UniPoolPairSwap.swapWithHint`, run by `pair`) on that
+/// state at that block: the output to the wei, or the pair's own revert.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UniPoolV3State {
     state: State,
     implementation: Address,
-    /// The block `apply_block` last announced: the time a quote is for.
-    execution: Option<BlockRef>,
+    /// The block `apply_block` last announced: the one a quote executes in.
+    execution: Option<Block>,
 }
 
 /// The implementation `pair` simulates, as an address.
@@ -59,6 +53,15 @@ pub fn simulated_implementation() -> Address {
     out
 }
 
+/// A revert of the pair refuses the input; an internal error is a limit of the simulator.
+fn refusal(revert: Revert) -> SimulationError {
+    if matches!(revert, Revert::Internal(_)) {
+        SimulationError::FatalError(revert.to_string())
+    } else {
+        SimulationError::InvalidInput(revert.to_string(), None)
+    }
+}
+
 impl UniPoolV3State {
     pub fn new(state: State, implementation: Address) -> Self {
         Self { state, implementation, execution: None }
@@ -72,39 +75,17 @@ impl UniPoolV3State {
         &self.implementation
     }
 
-    /// The timestamp a quote is for: the announced execution block's, else the state's own.
-    pub fn quote_timestamp(&self) -> u64 {
-        self.execution
-            .map_or(self.state.read_at.timestamp, |block| block.timestamp)
-    }
-
-    /// The curve's `(ann, gamma, D)` at `timestamp`, as `UniPoolPairRamp.currentAGammaAndD`
-    /// (`UniPoolPairRamp.sol:72`) computes it from the state's ramp, checkpoint and committed
-    /// reserves: the value `getCurveParams()` returns on chain.
-    pub fn curve_at(&self, timestamp: u64) -> Result<(U256, U256, U256), SimulationError> {
-        let pair = &self.state.pair;
-        let ramp = Ramp {
-            initial_ann: pair.initial_ann,
-            initial_gamma: pair.initial_gamma,
-            initial_time: pair.initial_a_gamma_time,
-            future_ann: pair.future_ann,
-            future_gamma: pair.future_gamma,
-            future_time: pair.future_a_gamma_time,
-        };
-        let checkpoint = Checkpoint {
-            d: pair.invariant_d,
-            ann: pair.invariant_d_ann,
-            gamma: pair.invariant_d_gamma,
-        };
-        let reserves = CommittedReserves {
-            reserve0: self.state.token[0].pricing_reserve,
-            reserve1: self.state.token[1].pricing_reserve,
-            precision0: pair.precision0,
-            precision1: pair.precision1,
-            price_scale: pair.price_scale,
-        };
-        current_a_gamma_and_d(&ramp, timestamp, &checkpoint, &reserves)
-            .map_err(|revert| SimulationError::InvalidInput(revert.to_string(), None))
+    /// The block a quote runs in: the announced execution block, else the one the state was read
+    /// at. Never before the pair's last write, which no block of the chain precedes: a state a
+    /// delta has moved past the announced block is quoted at that write.
+    pub fn quote_block(&self) -> Block {
+        let mut block = self
+            .execution
+            .unwrap_or(self.state.read_at);
+        block.timestamp = block
+            .timestamp
+            .max(self.state.pair.last_update_timestamp);
+        block
     }
 
     fn side_of(&self, token: &Bytes) -> Option<usize> {
@@ -114,60 +95,48 @@ impl UniPoolV3State {
             .position(|t| t.token_address.as_slice() == token.as_ref())
     }
 
-    /// The sides of `token_in` and `token_out`, refused unless the pair trades one for the other.
-    fn sides(
-        &self,
-        token_in: &Bytes,
-        token_out: &Bytes,
-    ) -> Result<(usize, usize), SimulationError> {
-        let (Some(side_in), Some(side_out)) = (self.side_of(token_in), self.side_of(token_out))
-        else {
-            return Err(SimulationError::InvalidInput(
+    /// Whether buying `token_out` with `token_in` takes token0 out; refused unless the pair trades
+    /// one for the other.
+    fn is_token0_out(&self, token_in: &Bytes, token_out: &Bytes) -> Result<bool, SimulationError> {
+        match (self.side_of(token_in), self.side_of(token_out)) {
+            (Some(1), Some(0)) => Ok(true),
+            (Some(0), Some(1)) => Ok(false),
+            (Some(_), Some(_)) => {
+                Err(SimulationError::InvalidInput("token in is token out".to_string(), None))
+            }
+            _ => Err(SimulationError::InvalidInput(
                 format!("the pair does not trade {token_in} for {token_out}"),
                 None,
-            ));
-        };
-        if side_in == side_out {
-            return Err(SimulationError::InvalidInput("token in is token out".to_string(), None));
+            )),
         }
-        Ok((side_in, side_out))
     }
 
-    /// The swap entry's own checks in their order, then the swap, not ported yet:
-    /// `UniPoolPairSwap.swapWithHint` (`UniPoolPairSwap.sol:84-87`) first requires the swap
-    /// unpaused (`UniPoolPairUtils.sol:74`, `UniPoolPairPaused(PAUSE_SWAP)`), then `_swap`
-    /// requires a nonzero input (`:106`, `UniPoolPairInvalidAmount()`). Every input that passes
-    /// them reaches the preamble (`:112`) before the walls, and the commit (`:154`) after them, so
-    /// it is refused here rather than quoted on the walls and the curve alone. A revert of the
-    /// pair is an [`SimulationError::InvalidInput`] naming its error.
-    fn quote(
+    /// The pair's swap of `amount_in`, as the executor calls it: `swapWithHint` without a hint,
+    /// which changes the gas, never the output.
+    fn swap(
         &self,
         amount_in: &BigUint,
         token_in: &Bytes,
         token_out: &Bytes,
-    ) -> Result<GetAmountOutResult, SimulationError> {
+    ) -> Result<SwapResult, SimulationError> {
         self.require_known_implementation()?;
-        self.sides(token_in, token_out)?;
+        let is_token0_out = self.is_token0_out(token_in, token_out)?;
         // SwapParams.amountIn is a uint128
-        if amount_in.bits() > 128 {
-            return Err(SimulationError::InvalidInput(
+        let amount_in = u128::try_from(amount_in).map_err(|_too_wide| {
+            SimulationError::InvalidInput(
                 format!("amount {amount_in} exceeds the uint128 SwapParams.amountIn"),
                 None,
-            ));
-        }
-        if self.state.pair.paused_mask & PAUSE_SWAP != 0 {
-            return Err(SimulationError::InvalidInput(
-                format!("UniPoolPairPaused({PAUSE_SWAP})"),
-                None,
-            ));
-        }
-        if amount_in == &BigUint::ZERO {
-            return Err(SimulationError::InvalidInput(
-                "UniPoolPairInvalidAmount()".to_string(),
-                None,
-            ));
-        }
-        Err(Self::not_ported("swap"))
+            )
+        })?;
+        self.state
+            .swap_exact_in(&SwapRequest {
+                is_token0_out,
+                amount_in,
+                amount_out_min: 0,
+                entry: Entry::SwapWithHint { k_star: 0 },
+                block: self.quote_block(),
+            })
+            .map_err(refusal)
     }
 
     /// Refuses a state this crate cannot simulate exactly.
@@ -181,42 +150,48 @@ impl UniPoolV3State {
             super::pair::IMPLEMENTATION
         )))
     }
-
-    /// The refusal of every method that needs a whole swap: `pair` does not port the swap's
-    /// preamble (`UniPoolPairLiquidate.stabilizeEntryFencedOut`) and commit
-    /// (`UniPoolPairSwap._applyFeesAndResidual`) yet, and no swap runs without them.
-    fn not_ported(what: &str) -> SimulationError {
-        SimulationError::FatalError(format!(
-            "UniPool V3 {what} refused: a swap runs a preamble (interest accrual, liquidations, the \
-             parked fence) and a commit (fee split, reserves, repeg) the simulator does not port yet"
-        ))
-    }
 }
 
 #[typetag::serde]
 impl ProtocolSim for UniPoolV3State {
     /// The pair's static swap fee fields, `lpSwapFeePips + protocolSwapFeePips`, as a ratio. A
     /// swap's fee also depends on its direction, its size and the side's utilization (the dynamic
-    /// LP fee and the utilization surcharge), which this number does not model: quotes come from
-    /// `get_amount_out` only.
+    /// LP fee and the utilization surcharge): `get_amount_out` and `spot_price` charge that one.
     fn fee(&self) -> f64 {
         let pips = self.state.pair.lp_swap_fee_pips + self.state.pair.protocol_swap_fee_pips;
         f64::from(pips) / 1_000_000.0
     }
 
-    fn spot_price(&self, _base: &Token, _quote: &Token) -> Result<f64, SimulationError> {
+    /// What one unit of `base` costs in `quote` at the smallest size, fee included
+    /// ([`marginal_price`]). A pair that refuses to trade this way has no price in it.
+    fn spot_price(&self, base: &Token, quote: &Token) -> Result<f64, SimulationError> {
         self.require_known_implementation()?;
-        Err(Self::not_ported("spot_price"))
+        let is_token0_out = self.is_token0_out(&quote.address, &base.address)?;
+        marginal_price(&self.state, is_token0_out, self.quote_block())
+            .map_err(refusal)?
+            .in_token_in()
     }
 
-    /// The swap of `amount_in`, as `UniPoolV3State::quote` runs it.
+    /// The swap of `amount_in`, with the state the pair is left in: its storage and the
+    /// transaction's transient storage, so that another swap on this pair in the same route is
+    /// quoted as the pair executes it.
     fn get_amount_out(
         &self,
         amount_in: BigUint,
         token_in: &Token,
         token_out: &Token,
     ) -> Result<GetAmountOutResult, SimulationError> {
-        self.quote(&amount_in, &token_in.address, &token_out.address)
+        let swap = self.swap(&amount_in, &token_in.address, &token_out.address)?;
+        let gas = swap_gas(&self.state, &swap);
+        Ok(GetAmountOutResult::new(
+            u256_to_biguint(swap.amount_out),
+            BigUint::from(gas),
+            Box::new(Self {
+                state: swap.post,
+                implementation: self.implementation,
+                execution: self.execution,
+            }),
+        ))
     }
 
     /// The input [`max_input`] finds over the swap's own acceptance, and that input's output.
@@ -225,17 +200,16 @@ impl ProtocolSim for UniPoolV3State {
     /// whose successor is accepted too, at most a ragged edge's few wei below the largest
     /// accepted input; below the limit the pair can still refuse an input (a hole at the bottom
     /// of its depth). An input the pair refuses is one the swap answers with
-    /// [`SimulationError::InvalidInput`]; any other error stops the search and is returned, as
-    /// the swap's refusal while it is not ported. `(0, 0)` when the pair refuses every input the
-    /// search asks, as a paused pair does.
+    /// [`SimulationError::InvalidInput`]; any other error stops the search and is returned.
+    /// `(0, 0)` when the pair refuses every input the search asks, as a paused pair does.
     fn get_limits(
         &self,
         sell_token: Bytes,
         buy_token: Bytes,
     ) -> Result<(BigUint, BigUint), SimulationError> {
         self.require_known_implementation()?;
-        self.sides(&sell_token, &buy_token)?;
-        let limit = max_input(|amount| match self.quote(amount, &sell_token, &buy_token) {
+        self.is_token0_out(&sell_token, &buy_token)?;
+        let limit = max_input(|amount| match self.swap(amount, &sell_token, &buy_token) {
             Ok(_) => Ok(true),
             Err(SimulationError::InvalidInput(..)) => Ok(false),
             Err(error) => Err(error),
@@ -244,9 +218,13 @@ impl ProtocolSim for UniPoolV3State {
             return Ok((BigUint::ZERO, BigUint::ZERO));
         };
         let amount_out = self
-            .quote(&amount_in, &sell_token, &buy_token)?
-            .amount;
-        Ok((amount_in, amount_out))
+            .swap(&amount_in, &sell_token, &buy_token)?
+            .amount_out;
+        Ok((amount_in, u256_to_biguint(amount_out)))
+    }
+
+    fn query_pool_swap(&self, params: &QueryPoolSwapParams) -> Result<PoolSwap, SimulationError> {
+        query_pool_swap(self, params)
     }
 
     /// Applies a block's attributes and the pair's balances. An attribute this version does not
@@ -310,101 +288,11 @@ impl ProtocolSim for UniPoolV3State {
     /// (band decay, interest and supply indices, the price oracle, the ramp, liquidations falling
     /// due), so a new timestamp changes the quotes.
     fn apply_block(&mut self, block: &BlockContext) -> bool {
-        let next = BlockRef { number: block.number(), timestamp: block.timestamp() };
+        let next = Block { number: block.number(), timestamp: block.timestamp() };
         let changed = self
             .execution
             .is_none_or(|previous| previous.timestamp != next.timestamp);
         self.execution = Some(next);
         changed
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A new block starts new transactions: the scratch a quote's `new_state` carried is cleared.
-    #[test]
-    fn test_transition_clears_the_transaction_scratch() {
-        let mut state = UniPoolV3State::new(State::default(), simulated_implementation());
-        state.state.tx.parked = [true, false];
-        state.state.tx.debt_booked = [false, true];
-        state
-            .delta_transition(
-                ProtocolStateDelta { component_id: "0x01".into(), ..Default::default() },
-                &HashMap::new(),
-                &Balances::default(),
-            )
-            .unwrap();
-        assert_eq!(state.state.tx, TxScratch::default());
-    }
-
-    const TOKEN0: [u8; 20] = [0x0a; 20];
-    const TOKEN1: [u8; 20] = [0x0b; 20];
-
-    fn pair(paused_mask: u64) -> UniPoolV3State {
-        let mut state = UniPoolV3State::new(State::default(), simulated_implementation());
-        state.state.token[0].token_address = TOKEN0;
-        state.state.token[1].token_address = TOKEN1;
-        state.state.pair.paused_mask = paused_mask;
-        state
-    }
-
-    fn limits(state: &UniPoolV3State, sell: [u8; 20], buy: [u8; 20]) -> LimitsResult {
-        state.get_limits(Bytes::from(sell.to_vec()), Bytes::from(buy.to_vec()))
-    }
-
-    type LimitsResult = Result<(BigUint, BigUint), SimulationError>;
-
-    /// A paused pair refuses every input at the swap entry (`UniPoolPairPaused`), so its limits
-    /// are zero in both directions.
-    #[test]
-    fn test_paused_pair_has_zero_limits() {
-        let state = pair(PAUSE_SWAP);
-        for (sell, buy) in [(TOKEN0, TOKEN1), (TOKEN1, TOKEN0)] {
-            assert_eq!(limits(&state, sell, buy).unwrap(), (BigUint::ZERO, BigUint::ZERO));
-        }
-    }
-
-    /// The search of an unpaused pair stops at the swap's refusal for its preamble and commit,
-    /// and returns it: no limit is reported without a quote behind it. A bit of `pausedMask`
-    /// other than `PAUSE_SWAP` does not pause swaps.
-    #[test]
-    fn test_unpaused_pair_limits_stop_at_the_swap_refusal() {
-        for paused_mask in [0, !PAUSE_SWAP] {
-            match limits(&pair(paused_mask), TOKEN0, TOKEN1) {
-                Err(SimulationError::FatalError(msg)) => {
-                    assert!(msg.contains("preamble") && msg.contains("commit"), "{msg}")
-                }
-                other => panic!("pausedMask {paused_mask}: {other:?}"),
-            }
-        }
-    }
-
-    /// A token the pair does not trade is refused before any search, paused or not.
-    #[test]
-    fn test_limits_refuse_a_token_the_pair_does_not_trade() {
-        for paused_mask in [0, PAUSE_SWAP] {
-            let state = pair(paused_mask);
-            for (sell, buy) in [([0x0c; 20], TOKEN1), (TOKEN0, TOKEN0)] {
-                assert!(
-                    matches!(limits(&state, sell, buy), Err(SimulationError::InvalidInput(..))),
-                    "pausedMask {paused_mask}"
-                );
-            }
-        }
-    }
-
-    /// The static fee fields of the ETH USDC/USDT pair (`lpSwapFeePips` 17,
-    /// `protocolSwapFeePips` 0) and of the Arbitrum USD₮0/WETH pair (1000, 0).
-    #[test]
-    fn test_fee_is_the_static_fee_fields() {
-        let mut state = UniPoolV3State::new(State::default(), simulated_implementation());
-        state.state.pair.lp_swap_fee_pips = 17;
-        assert_eq!(state.fee(), 0.000017);
-        state.state.pair.lp_swap_fee_pips = 1000;
-        assert_eq!(state.fee(), 0.001);
-        state.state.pair.protocol_swap_fee_pips = 500;
-        assert_eq!(state.fee(), 0.0015);
     }
 }
