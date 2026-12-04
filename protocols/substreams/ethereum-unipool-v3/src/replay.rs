@@ -4,8 +4,8 @@
 //! Inputs (`tests/fixtures/`):
 //!
 //! - `history-{ethereum,arbitrum}.json`: every transaction that wrote a pair's storage or moved its
-//!   token balances, from the pair's creation to the head read on 02/12/2026 (Ethereum 26542967,
-//!   Arbitrum 529476092), fetched by RPC: the block header, the transaction, its receipt logs, and
+//!   token balances, from the pair's creation to the head read on 04/12/2026 (Ethereum 26558671,
+//!   Arbitrum 530191047), fetched by RPC: the block header, the transaction, its receipt logs, and
 //!   the pair's storage changes (`debug_traceTransaction`, `prestateTracer` in diff mode). Each
 //!   block is rebuilt as a Firehose block with one call per transaction holding the transaction's
 //!   logs and the pair's net storage changes: the modules read the last value of a slot per
@@ -733,10 +733,10 @@ fn states(file: &str) -> BTreeMap<String, BTreeMap<u64, Value>> {
     }
 }
 
-/// USDC/USDT on Ethereum, 17 transactions from its creation (26527061) to 26541583: the
-/// creation (born paused), the unpause, 7 swaps in both directions, a limit order, a supply, two
-/// mints, a deposit into 15 cells, the fill-tick bounds and two loan fees. Checked at the end of
-/// each of those blocks and at 26531378.
+/// USDC/USDT on Ethereum, 20 transactions from its creation (26527061) to 26553131: the
+/// creation (born paused), the unpause, 10 swaps in both directions, two of them filling orders that
+/// flip to the other side, a limit order, a supply, two mints, a deposit into 15 cells, the fill-tick
+/// bounds and two loan fees. Checked at the end of each of those blocks and at 26531378.
 #[test]
 fn ethereum_usdc_usdt_history_matches_the_chain() {
     let engine = replay("history-ethereum.json", &states("states-ethereum.json"));
@@ -747,14 +747,15 @@ fn ethereum_usdc_usdt_history_matches_the_chain() {
         engine.emitted.len(),
         engine.attributes[&id].len()
     );
-    assert_eq!(engine.emitted.len(), 17);
+    assert_eq!(engine.emitted.len(), 20);
 }
 
-/// USD₮0/WETH and EV/WETH on Arbitrum: each created paused (529160823, 529163638), unpaused,
-/// then given a token minimum. Checked at the end of each of those blocks.
+/// USD₮0/WETH and EV/WETH on Arbitrum, to 529873165: each created paused (529160823, 529163638),
+/// unpaused, given a token minimum, then swapped once, and given donations that repeg it. Checked at
+/// the end of each of those blocks.
 #[test]
 fn arbitrum_pairs_histories_match_the_chain() {
     let engine = replay("history-arbitrum.json", &states("states-arbitrum.json"));
     eprintln!("arbitrum: {} transactions emitted", engine.emitted.len());
-    assert_eq!(engine.emitted.len(), 6);
+    assert_eq!(engine.emitted.len(), 11);
 }
