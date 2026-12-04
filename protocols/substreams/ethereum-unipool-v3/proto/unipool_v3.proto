@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package unipool.v3;
+
+message Transaction {
+  bytes hash = 1;
+  bytes from = 2;
+  bytes to = 3;
+  uint64 index = 4;
+}
+
+// A pair the factory created, from its `PairCreated` log.
+message Pair {
+  bytes address = 1;
+  // In the order the creator gave them, which the factory keeps: not sorted by address.
+  bytes token0 = 2;
+  bytes token1 = 3;
+  // The pair's position in the factory's list, `PairCreated.totalPairs - 1`.
+  uint64 index = 4;
+  Transaction tx = 5;
+  uint64 log_ordinal = 6;
+}
+
+message Pairs {
+  repeated Pair pairs = 1;
+}
+
+// A pair storage slot and the value one transaction left in it.
+message SlotWrite {
+  // The 32-byte slot.
+  bytes slot = 1;
+  // The 32-byte value after the transaction's last write to the slot.
+  bytes value = 2;
+  // Ordinal of that last write.
+  uint64 ordinal = 3;
+}
+
+// What one successful transaction did to one pair: the last value of every slot it wrote in a call
+// that did not revert, and every tick its logs name (`ticks.rs`).
+message PairTx {
+  Transaction tx = 1;
+  bytes pair = 2;
+  repeated SlotWrite writes = 3;
+  repeated sint32 ticks = 4;
+  uint64 begin_ordinal = 5;
+  uint64 end_ordinal = 6;
+}
+
+message PairTxs {
+  repeated PairTx txs = 1;
+  uint64 block_number = 2;
+}
+
+// One entry of the per-pair tick index, appended once (`store_tick_index`).
+message TickIndexEntry {
+  // The list it belongs to: `{pair}:r` (regions), `{pair}:r{region}` (shards), `{pair}:s{shard}`
+  // (ticks).
+  string key = 1;
+  string item = 2;
+  uint64 ordinal = 3;
+}
+
+message TickIndexEntries {
+  repeated TickIndexEntry entries = 1;
+}
+
+// A new implementation behind the pairs' beacon, from its `Upgraded` log.
+message Upgrade {
+  bytes implementation = 1;
+  Transaction tx = 2;
+  uint64 ordinal = 3;
+}
+
+message Upgrades {
+  repeated Upgrade upgrades = 1;
+}

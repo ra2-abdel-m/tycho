@@ -1,0 +1,25 @@
+substreams_yaml_path: ./ethereum-unipool-v3.yaml
+protocol_system: "unipool_v3"
+protocol_type_names:
+  - "unipool_v3_pair"
+module_name: "map_protocol_changes"
+# Native simulation reads no contract storage, so no account is snapshotted (and the suite needs
+# no debug_storageRangeAt). Component balances are the pair's balanceOf, so the balance check runs.
+initialized_accounts:
+tests:
+  # USDC/USDT from its creation to its last transaction on 02/12/2026: created paused, unpaused at
+  # 26528355, seven swaps in both directions, a limit order (26528683), a supply (26529324), two
+  # mints (26529329, 26529646), a deposit into 15 cells (26529683), the fill-tick bounds and two
+  # loan fees. The package's replay test checks the state after each of these blocks against the
+  # chain.
+  - name: test_usdc_usdt_history
+    start_block: 26527061
+    stop_block: 26541600
+    expected_components:
+      - id: "0x61e35fabdd47d136d8684aa7886c435979c5a5f9"
+        tokens:
+          - "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" # USDC
+          - "0xdac17f958d2ee523a2206206994597c13d831ec7" # USDT
+        static_attributes:
+        creation_tx: "0xb9f03053ed1655e0ec5a67598c315a9ebedd6c241a3538ad240bcaa72021dc6d"
+        skip_simulation: "UniPoolV3State refuses every quote: a swap runs a preamble (accrual, liquidations) and a commit (fees, reserves, repeg) the simulator does not port yet"
