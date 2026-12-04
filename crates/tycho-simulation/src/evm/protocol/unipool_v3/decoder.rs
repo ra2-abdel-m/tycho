@@ -69,7 +69,7 @@ impl TryFromWithBlock<ComponentWithState, BlockHeader> for UniPoolV3State {
                 })?;
             }
         }
-        Ok(UniPoolV3State::new(state, implementation))
+        Ok(UniPoolV3State::new(snapshot.component.id, state, implementation))
     }
 }
 

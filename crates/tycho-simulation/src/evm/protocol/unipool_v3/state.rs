@@ -32,6 +32,8 @@ pub const IMPLEMENTATION_ATTRIBUTE: &str = "implementation";
 /// state at that block: the output to the wei, or the pair's own revert.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UniPoolV3State {
+    /// The id a block's token balances are keyed by.
+    component_id: String,
     state: State,
     implementation: Address,
     /// The block `apply_block` last announced: the one a quote executes in.
@@ -63,8 +65,8 @@ fn refusal(revert: Revert) -> SimulationError {
 }
 
 impl UniPoolV3State {
-    pub fn new(state: State, implementation: Address) -> Self {
-        Self { state, implementation, execution: None }
+    pub fn new(component_id: String, state: State, implementation: Address) -> Self {
+        Self { component_id, state, implementation, execution: None }
     }
 
     pub fn state(&self) -> &State {
@@ -187,6 +189,7 @@ impl ProtocolSim for UniPoolV3State {
             u256_to_biguint(swap.amount_out),
             BigUint::from(gas),
             Box::new(Self {
+                component_id: self.component_id.clone(),
                 state: swap.post,
                 implementation: self.implementation,
                 execution: self.execution,
@@ -249,9 +252,10 @@ impl ProtocolSim for UniPoolV3State {
             }
             apply(&mut self.state, name, value)?;
         }
+        // under the state's own id: the delta of a block that changed no attribute carries none
         if let Some(by_token) = balances
             .component_balances
-            .get(&delta.component_id)
+            .get(&self.component_id)
         {
             for token in &mut self.state.token {
                 if let Some(balance) = by_token.get(&Bytes::from(token.token_address.to_vec())) {

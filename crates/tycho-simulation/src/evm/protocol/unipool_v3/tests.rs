@@ -1,4 +1,4 @@
-//! The three pairs' real histories, decoded and transitioned, against their states read on chain.
+//! The three pairs' real histories, streamed and decoded, against their states read on chain.
 //!
 //! - `assets/deltas.json`: per block and pair, what the indexer streams for the pair from the
 //!   `ethereum-unipool-v3` package (its replay of every transaction of the three pairs, from their
@@ -8,6 +8,10 @@
 //!   26531378), read from the chain (storage, logs and `balanceOf` by RPC, every field checked
 //!   against the pair's getters), each field under its Solidity name.
 //! - `assets/curve_params.json`: `getCurveParams()` answered by each pair at those blocks.
+//! - `assets/transfer_deltas.json`: two more blocks of the Ethereum USDC/USDT pair, after its last
+//!   one in `assets/deltas.json`, as the indexer would stream them. They were simulated from that
+//!   block (`eth_simulateV1`): liquidity added, USDT orders that lend, USDT loans and the liquidity
+//!   burned back; then, a month later, only a transfer of 1,000.000007 USDT to the pair.
 //! - `assets/swaps.json`: swaps of the deployed pair, and its answer to each: the output or the
 //!   revert. `live` holds swaps on the three pairs' states of `assets/states.json`, `reached` swaps
 //!   on states reached by real calls on a fork (loans due, orders filled, a ramp, ...), each with
@@ -17,7 +21,7 @@
 //! own names, independently of the attribute names the decoder reads.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     str::FromStr,
 };
 
@@ -25,11 +29,18 @@ use num_bigint::BigUint;
 use num_traits::ToPrimitive;
 use rstest::rstest;
 use serde_json::Value;
-use tycho_client::feed::{synchronizer::ComponentWithState, BlockHeader};
+use tycho_client::feed::{
+    synchronizer::{ComponentWithState, Snapshot, StateSyncMessage},
+    BlockHeader, FeedMessage,
+};
 use tycho_common::{
     dto::ProtocolStateDelta,
     models::{
-        protocol::{ProtocolComponent, ProtocolComponentState},
+        blockchain::BlockAggregatedChanges,
+        protocol::{
+            ComponentBalance, ProtocolComponent, ProtocolComponentState,
+            ProtocolComponentStateDelta,
+        },
         token::Token,
         Chain,
     },
@@ -47,9 +58,12 @@ use super::{
     },
     state::{simulated_implementation, UniPoolV3State},
 };
-use crate::{protocol::models::TryFromWithBlock, utils::decimals_scale};
+use crate::{
+    evm::decoder::TychoStreamDecoder, protocol::models::TryFromWithBlock, utils::decimals_scale,
+};
 
 const DELTAS: &str = include_str!("assets/deltas.json");
+const TRANSFER_DELTAS: &str = include_str!("assets/transfer_deltas.json");
 const STATES: &str = include_str!("assets/states.json");
 const CURVE_PARAMS: &str = include_str!("assets/curve_params.json");
 const SWAPS: &str = include_str!("assets/swaps.json");
@@ -342,36 +356,98 @@ async fn decode(snapshot: ComponentWithState, number: u64, timestamp: u64) -> Un
     .expect("the snapshot decodes")
 }
 
-fn transition(state: &mut UniPoolV3State, id: &str, delta: &Value) {
-    let mut update = ProtocolStateDelta { component_id: id.to_string(), ..Default::default() };
-    for name in delta["deleted"].as_array().unwrap() {
-        update
-            .deleted_attributes
-            .insert(name.as_str().unwrap().to_string());
-    }
-    for (name, value) in delta["updated"].as_object().unwrap() {
-        update
-            .updated_attributes
-            .insert(name.clone(), bytes(value.as_str().unwrap()));
-    }
-    let mut balances = Balances::default();
-    let by_token = balances
-        .component_balances
-        .entry(id.to_string())
-        .or_default();
-    for (token, balance) in delta["balances"].as_object().unwrap() {
-        by_token.insert(bytes(token), bytes(balance.as_str().unwrap()));
-    }
-    state
-        .delta_transition(update, &HashMap::new(), &balances)
-        .expect("the delta applies");
+/// A pair's stream, as the indexer sends it and a consumer decodes it.
+struct PairStream {
+    id: String,
+    decoder: TychoStreamDecoder<BlockHeader>,
 }
 
-/// For each pair: decoded at every expected block from the indexer's view, and transitioned from
-/// its creation block's snapshot through every later delta, the state equals the chain's;
+impl PairStream {
+    /// Starts with the snapshot of the pair at `creation`, the block that creates every attribute.
+    async fn start(creation: &Value) -> (Self, UniPoolV3State) {
+        let chain = Chain::from_str(creation["chain"].as_str().unwrap()).unwrap();
+        let mut decoder = TychoStreamDecoder::new(chain);
+        decoder.register_decoder::<UniPoolV3State>("unipool_v3");
+        let id = creation["component"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut indexed = Indexed::default();
+        indexed.apply(creation);
+        let states = HashMap::from([(id.clone(), indexed.snapshot(&id))]);
+        let stream = Self { id, decoder };
+        let state = stream
+            .decode(creation, Snapshot { states, vm_storage: HashMap::new() }, None)
+            .await;
+        (stream, state)
+    }
+
+    /// The pair's state after the block of `delta`. What the block did not change is not sent: a
+    /// block without an attribute change has no state delta for the pair.
+    async fn next(&self, delta: &Value) -> UniPoolV3State {
+        let mut changes = BlockAggregatedChanges::default();
+        let updated: HashMap<String, Bytes> = delta["updated"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| (name.clone(), bytes(value.as_str().unwrap())))
+            .collect();
+        let deleted: HashSet<String> = delta["deleted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap().to_string())
+            .collect();
+        if !updated.is_empty() || !deleted.is_empty() {
+            changes.state_deltas.insert(
+                self.id.clone(),
+                ProtocolComponentStateDelta::new(&self.id, updated, deleted),
+            );
+        }
+        for (token, balance) in delta["balances"].as_object().unwrap() {
+            let balance = bytes(balance.as_str().unwrap());
+            let balance =
+                ComponentBalance::new(bytes(token), balance, 0.0, Bytes::default(), &self.id);
+            changes
+                .component_balances
+                .entry(self.id.clone())
+                .or_default()
+                .insert(balance.token.clone(), balance);
+        }
+        self.decode(delta, Snapshot::default(), Some(changes))
+            .await
+    }
+
+    async fn decode(
+        &self,
+        delta: &Value,
+        snapshots: Snapshot,
+        deltas: Option<BlockAggregatedChanges>,
+    ) -> UniPoolV3State {
+        let header = header(delta["block"].as_u64().unwrap(), delta["timestamp"].as_u64().unwrap());
+        let message =
+            StateSyncMessage { header, snapshots, deltas, removed_components: HashMap::new() };
+        let update = self
+            .decoder
+            .decode(&FeedMessage {
+                state_msgs: HashMap::from([("unipool_v3".to_string(), message)]),
+                sync_states: HashMap::new(),
+            })
+            .await
+            .expect("the message decodes");
+        update.states[&self.id]
+            .as_any()
+            .downcast_ref::<UniPoolV3State>()
+            .expect("a UniPool V3 state")
+            .clone()
+    }
+}
+
+/// For each pair: decoded at every expected block from the indexer's view, and streamed from its
+/// creation block's snapshot through every later block, the state equals the chain's;
 /// `pair`'s `currentAGammaAndD` on it equals the pair's own `getCurveParams()`.
 #[tokio::test]
-async fn test_history_decodes_and_transitions_to_the_chain_states() {
+async fn test_history_decodes_and_streams_to_the_chain_states() {
     let deltas: Vec<Value> = serde_json::from_str(DELTAS).unwrap();
     let states: Value = serde_json::from_str(STATES).unwrap();
     let curve: Value = serde_json::from_str(CURVE_PARAMS).unwrap();
@@ -390,7 +466,7 @@ async fn test_history_decodes_and_transitions_to_the_chain_states() {
         expected_blocks.sort_by_key(|(b, _)| *b);
 
         let mut indexed = Indexed::default();
-        let mut transitioned: Option<UniPoolV3State> = None;
+        let mut streamed: Option<(PairStream, UniPoolV3State)> = None;
         let mut next = 0;
         for (block, doc) in expected_blocks {
             while next < pair_deltas.len() &&
@@ -401,16 +477,9 @@ async fn test_history_decodes_and_transitions_to_the_chain_states() {
             {
                 let delta = pair_deltas[next];
                 indexed.apply(delta);
-                match transitioned.as_mut() {
-                    // the creation block's delta creates every attribute: the first snapshot
-                    None => {
-                        let (number, ts) = (
-                            delta["block"].as_u64().unwrap(),
-                            delta["timestamp"].as_u64().unwrap(),
-                        );
-                        transitioned = Some(decode(indexed.snapshot(pair), number, ts).await);
-                    }
-                    Some(state) => transition(state, pair, delta),
+                match streamed.as_mut() {
+                    None => streamed = Some(PairStream::start(delta).await),
+                    Some((stream, state)) => *state = stream.next(delta).await,
                 }
                 next += 1;
             }
@@ -419,12 +488,12 @@ async fn test_history_decodes_and_transitions_to_the_chain_states() {
             let decoded = decode(indexed.snapshot(pair), read_at.number, read_at.timestamp).await;
             assert_eq!(*decoded.state(), expected, "{pair} decoded at {block}");
 
-            let transitioned = transitioned
+            let (_, streamed) = streamed
                 .as_ref()
                 .expect("a delta at or before the block");
-            let mut via_deltas = transitioned.state().clone();
+            let mut via_deltas = streamed.state().clone();
             via_deltas.read_at = read_at;
-            assert_eq!(via_deltas, expected, "{pair} transitioned to {block}");
+            assert_eq!(via_deltas, expected, "{pair} streamed to {block}");
 
             let chain = &curve[pair][block.to_string()];
             let (ann, gamma, d) = curve_at(decoded.state(), read_at.timestamp).unwrap();
@@ -437,6 +506,46 @@ async fn test_history_decodes_and_transitions_to_the_chain_states() {
         }
     }
     assert_eq!(checked, 32);
+}
+
+/// A block that only transfers tokens to the pair changes its balance and none of its attributes.
+/// The streamed state follows it: each USDT output is what the pair pays in the next block, first
+/// without the transfer, then after it. The balance sets the budgets the pair fills its orders
+/// from, so the larger swaps buy more after the transfer.
+#[tokio::test]
+async fn test_a_transfer_to_the_pair_reaches_its_quotes() {
+    let deltas: Vec<Value> = serde_json::from_str(DELTAS).unwrap();
+    let mut history = deltas
+        .iter()
+        .filter(|delta| delta["component"] == USDC_USDT);
+    let (stream, _) = PairStream::start(history.next().unwrap()).await;
+    for delta in history {
+        stream.next(delta).await;
+    }
+    let [used, transfer]: [Value; 2] = serde_json::from_str(TRANSFER_DELTAS).unwrap();
+    let mut before = stream.next(&used).await;
+    let after = stream.next(&transfer).await;
+    // the block after the transfer's
+    before.apply_block(&BlockContext::new(26553135, 1798935215));
+    assert_eq!(after.quote_block(), before.quote_block());
+
+    let [usdc, usdt] = before
+        .state()
+        .token
+        .map(|t| token(&t.token_address));
+    for (amount_in, without, with) in [
+        (1_000_000_007_u64, "1001283816", "1001283816"),
+        (9_999_999_967, "10011729172", "10011729518"),
+        (15_000_000_013, "15016473018", "15016473479"),
+        (21_000_000_001, "21021916640", "21021917216"),
+    ] {
+        for (state, expected) in [(&before, without), (&after, with)] {
+            let quote = state
+                .get_amount_out(BigUint::from(amount_in), &usdc, &usdt)
+                .unwrap();
+            assert_eq!(quote.amount.to_string(), expected, "{amount_in} USDC");
+        }
+    }
 }
 
 /// Every swap of the three pairs to 04/12/2026, from the pairs' `Swap` logs: the pair, the block,
@@ -477,8 +586,11 @@ fn test_real_swaps_are_quoted_as_the_pair_paid_them() {
             .unwrap();
         let before = expected_state(&by_block[&before.to_string()]);
         let after = expected_state(&by_block[&block.to_string()]);
-        let mut state = UniPoolV3State::new(before, simulated_implementation());
-        assert!(state.apply_block(&BlockContext::new(block, after.read_at.timestamp)));
+        let execution = BlockContext::new(block, after.read_at.timestamp);
+        let [mut state, mut after] = [before, after]
+            .map(|state| UniPoolV3State::new(pair.into(), state, simulated_implementation()));
+        assert!(state.apply_block(&execution));
+        assert!(after.apply_block(&execution));
 
         let [token0, token1] = state
             .state()
@@ -493,25 +605,15 @@ fn test_real_swaps_are_quoted_as_the_pair_paid_them() {
         assert_eq!(swap.amount.to_string(), amount_out, "{pair} at {block}");
 
         let mut left = swap.new_state;
-        assert!(!left.apply_block(&BlockContext::new(block, after.read_at.timestamp)));
-        assert_ne!(
-            left.as_any()
-                .downcast_ref::<UniPoolV3State>()
-                .unwrap()
-                .state(),
-            &after
-        );
-        left.delta_transition(
-            ProtocolStateDelta { component_id: pair.to_string(), ..Default::default() },
-            &HashMap::new(),
-            &Balances::default(),
-        )
-        .unwrap();
+        assert!(!left.apply_block(&execution));
+        assert!(!ProtocolSim::eq(&after, left.as_ref()));
+        left.delta_transition(ProtocolStateDelta::default(), &HashMap::new(), &Balances::default())
+            .unwrap();
         let left = left
             .as_any()
             .downcast_ref::<UniPoolV3State>()
             .unwrap();
-        assert_eq!(left.state(), &after, "{pair} after {block}");
+        assert_eq!(left, &after, "{pair} after {block}");
     }
 }
 
@@ -586,7 +688,7 @@ fn test_swaps_on_the_pairs_states_match_the_chain() {
         let (pair, block) = (case["pair"].as_str().unwrap(), case["block"].as_str().unwrap());
         // the chain's state at the block (the decoding test proves the decoder gives it)
         let state = expected_state(&states["states"][pair][block]);
-        let state = UniPoolV3State::new(state, simulated_implementation());
+        let state = UniPoolV3State::new(pair.into(), state, simulated_implementation());
         check_swaps(&state, &case["swaps"], &format!("{pair} at {block}"), &mut counts);
     }
     expect_counts(
@@ -610,7 +712,11 @@ fn test_swaps_on_states_reached_on_a_fork_match_the_chain() {
     let swaps: Value = serde_json::from_str(SWAPS).unwrap();
     let mut counts = BTreeMap::new();
     for case in swaps["reached"].as_array().unwrap() {
-        let state = UniPoolV3State::new(expected_state(&case["state"]), simulated_implementation());
+        let state = UniPoolV3State::new(
+            "0x01".into(),
+            expected_state(&case["state"]),
+            simulated_implementation(),
+        );
         check_swaps(&state, &case["swaps"], case["name"].as_str().unwrap(), &mut counts);
     }
     expect_counts(
@@ -665,7 +771,7 @@ fn test_limits_and_spot_price(
     let decimals = [state.pair.precision0, state.pair.precision1].map(|p| 18 - p.ilog10());
     let tokens = [0, 1]
         .map(|side| Token { decimals: decimals[side], ..token(&state.token[side].token_address) });
-    let state = UniPoolV3State::new(state, simulated_implementation());
+    let state = UniPoolV3State::new(pair.into(), state, simulated_implementation());
     for (side_in, limits) in expected.into_iter().enumerate() {
         let (token_in, token_out) = (&tokens[side_in], &tokens[1 - side_in]);
         let quote = |amount: &BigUint| {
@@ -708,7 +814,8 @@ fn test_paused_pair_has_zero_limits() {
 
         let mut others_paused = live.state().clone();
         others_paused.pair.paused_mask = u64::MAX - 1;
-        let others_paused = UniPoolV3State::new(others_paused, simulated_implementation());
+        let others_paused =
+            UniPoolV3State::new(USDC_USDT.into(), others_paused, simulated_implementation());
         assert_eq!(limits(&others_paused), limits(&live));
         assert_ne!(limits(&live).0, BigUint::ZERO);
     }
@@ -721,7 +828,7 @@ fn test_fee_is_the_static_fee_fields() {
     let mut state = State::default();
     state.pair.lp_swap_fee_pips = 1000;
     state.pair.protocol_swap_fee_pips = 500;
-    assert_eq!(UniPoolV3State::new(state, simulated_implementation()).fee(), 0.0015);
+    assert_eq!(UniPoolV3State::new("0x01".into(), state, simulated_implementation()).fee(), 0.0015);
 }
 
 /// The gas of swaps of USDC/USDT at Ethereum 26541365, against the node's `eth_estimateGas` of each
@@ -796,7 +903,7 @@ fn test_spot_price_of_a_lent_order() {
     {
         order.dead.tag = 0;
     }
-    let state = UniPoolV3State::new(state, simulated_implementation());
+    let state = UniPoolV3State::new("0x01".into(), state, simulated_implementation());
     let [usdt, weth] = tokens;
     let weth = Token { decimals: 18, ..weth };
     let spot = state.spot_price(&weth, &usdt).unwrap();
@@ -822,7 +929,7 @@ fn test_gas_is_close_to_the_calls(
     #[case] measured: u64,
 ) {
     let (state, [token0, token1]) = reached(name);
-    let mut state = UniPoolV3State::new(state, simulated_implementation());
+    let mut state = UniPoolV3State::new("0x01".into(), state, simulated_implementation());
     state.apply_block(&BlockContext::new(0, timestamp));
     let gas = state
         .get_amount_out(BigUint::from_str(amount_in).unwrap(), &token1, &token0)
@@ -839,7 +946,7 @@ fn test_gas_is_close_to_the_calls(
 #[test]
 fn test_a_parked_side_has_no_price() {
     let (state, [token0, token1]) = reached("a parked side");
-    let mut state = UniPoolV3State::new(state, simulated_implementation());
+    let mut state = UniPoolV3State::new("0x01".into(), state, simulated_implementation());
     state.apply_block(&BlockContext::new(0, 1796088767));
     assert_eq!(refusal(state.spot_price(&token0, &token1)), "UniPoolPairLiquidationParked()");
     let limits = |token_in: &Token, token_out: &Token| {
@@ -866,7 +973,7 @@ fn test_a_limit_of_the_simulator_is_fatal() {
     {
         loan.version = u64::MAX;
     }
-    let state = UniPoolV3State::new(state, simulated_implementation());
+    let state = UniPoolV3State::new("0x01".into(), state, simulated_implementation());
     let fatal = |error: SimulationError| {
         assert!(
             matches!(&error, SimulationError::FatalError(m) if m.contains("a loan tick version past")),
@@ -894,7 +1001,8 @@ fn test_a_limit_of_the_simulator_is_fatal() {
 fn usdc_usdt_at(block: u64) -> (UniPoolV3State, Token, Token) {
     let states: Value = serde_json::from_str(STATES).unwrap();
     let doc = &states["states"][USDC_USDT][block.to_string()];
-    let state = UniPoolV3State::new(expected_state(doc), simulated_implementation());
+    let state =
+        UniPoolV3State::new(USDC_USDT.into(), expected_state(doc), simulated_implementation());
     let [token0, token1] =
         [&state.state().token[0], &state.state().token[1]].map(|t| token(&t.token_address));
     (state, token0, token1)
@@ -1004,7 +1112,8 @@ fn test_tokens_the_pair_does_not_trade_are_refused() {
 /// A new timestamp changes the quotes, the same one does not.
 #[test]
 fn test_apply_block_reports_a_new_timestamp() {
-    let mut state = UniPoolV3State::new(State::default(), simulated_implementation());
+    let mut state =
+        UniPoolV3State::new("0x01".into(), State::default(), simulated_implementation());
     assert!(state.apply_block(&BlockContext::new(10, 100)));
     assert!(!state.apply_block(&BlockContext::new(11, 100)));
     assert!(state.apply_block(&BlockContext::new(12, 112)));
@@ -1017,7 +1126,7 @@ fn test_apply_block_reports_a_new_timestamp() {
 fn test_quotes_never_run_before_the_pairs_last_write() {
     let mut state = State { read_at: Block { number: 9, timestamp: 90 }, ..Default::default() };
     state.pair.last_update_timestamp = 80;
-    let mut state = UniPoolV3State::new(state, simulated_implementation());
+    let mut state = UniPoolV3State::new("0x01".into(), state, simulated_implementation());
     assert_eq!(state.quote_block(), Block { number: 9, timestamp: 90 });
     state.apply_block(&BlockContext::new(10, 100));
     let mut delta = ProtocolStateDelta { component_id: "0x01".into(), ..Default::default() };
@@ -1033,7 +1142,8 @@ fn test_quotes_never_run_before_the_pairs_last_write() {
 /// An unknown attribute is ignored; a new implementation stops the quotes.
 #[test]
 fn test_transition_ignores_unknown_attributes_and_follows_the_implementation() {
-    let mut state = UniPoolV3State::new(State::default(), simulated_implementation());
+    let mut state =
+        UniPoolV3State::new("0x01".into(), State::default(), simulated_implementation());
     let mut delta = ProtocolStateDelta { component_id: "0x01".into(), ..Default::default() };
     delta
         .updated_attributes
