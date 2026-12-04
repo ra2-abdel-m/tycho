@@ -76,9 +76,11 @@ since a plain transfer to the pair moves its `balanceOf` without calling it; the
 cached per block.
 
 What would move a balance without such a log, not handled: a token that rebases or charges a fee
-on transfer (USDC, USDT, WETH, USD₮0 and EV do neither today); a transfer to the pair's address
-before its creation (the pair is created with CREATE2 at a predictable address). The three pairs
-indexed so far match their `balanceOf` at every block of their histories.
+on transfer (USDC, USDT, WETH, USD₮0 and EV do neither today); Ethereum USDT's `destroyBlackFunds`,
+which empties a blacklisted address without a `Transfer` (USDT then refuses the pair's transfers
+too); a transfer to the pair's address before its creation (the pair is created with CREATE2 at a
+predictable address). The three pairs indexed so far match their `balanceOf` at every block of their
+histories.
 
 ## Pauses
 
