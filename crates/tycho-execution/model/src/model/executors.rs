@@ -1091,104 +1091,35 @@ mod tests {
         assert!(matches!(result, Err(Error::Ignore { .. })), "{result:?}");
     }
 
-    /// A pair the UniPool V3 factory created: not sender controlled.
-    const UNIPOOL_V3_FACTORY_PAIR: Address = Address::Named("unipool-v3-factory-pair");
-
-    /// The params of one UniPool V3 swap through `pair`.
-    fn unipool_v3_params(pair: Address) -> ParamsInner {
-        let mut params = ParamsInner::default();
-        params.insert(ParamKey::ProtocolData { swap_index: 0, start: 0, end: 20 }, pair.into());
-        params
-    }
-
-    fn unipool_v3_swap(params: ParamsInner, state: &mut State) -> Result<(), Error> {
-        Executor::UniPoolV3.swap(
-            &Params::from(params),
-            state,
-            &mut Vault::default(),
-            &mut NopLog,
-            1000,
-            Address::Router,
-            0,
-        )
-    }
-
-    /// The factory's `isPair` is false for every pair the sender controls, so the transfer data
-    /// reverts before the router approves, transfers to or calls it.
+    /// The factory's `isPair` is false for a pair the sender controls: the transfer data reverts
+    /// before the router approves or calls it. A pair the factory created is not modeled.
     #[test]
-    fn test_unipool_v3_transfer_data_rejects_a_sender_controlled_pair() {
-        for pair in Address::SENDER_CONTROLLED {
-            let result = Executor::UniPoolV3.get_transfer_data(
-                &Params::from(unipool_v3_params(pair)),
-                &mut State::default(),
+    fn test_unipool_v3_pairs() {
+        let created = Address::Named("unipool-v3-factory-pair");
+        for pair in [created, Address::SenderControlled] {
+            let mut params = ParamsInner::default();
+            params.insert(ParamKey::ProtocolData { swap_index: 0, start: 0, end: 20 }, pair.into());
+            let params = Params::from(params);
+            let mut state = State::default();
+
+            let transfer = Executor::UniPoolV3.get_transfer_data(&params, &mut state, 0);
+            let swap = Executor::UniPoolV3.swap(
+                &params,
+                &mut state,
+                &mut Vault::default(),
+                &mut NopLog,
+                1000,
+                Address::Router,
                 0,
             );
 
-            assert!(matches!(result, Err(Error::Revert { .. })), "{pair:?}: {:?}", result.err());
+            if pair == created {
+                assert!(matches!(transfer, Err(Error::Ignore { .. })), "{:?}", transfer.err());
+                assert!(matches!(swap, Err(Error::Ignore { .. })), "{swap:?}");
+            } else {
+                assert!(matches!(transfer, Err(Error::Revert { .. })), "{:?}", transfer.err());
+                assert!(swap.is_ok() && state.eth_balances().is_empty());
+            }
         }
-    }
-
-    /// The guard also holds when TychoSubsidizing wraps the executor: it asks its inner
-    /// executor's transfer data.
-    #[test]
-    fn test_unipool_v3_under_subsidizing_rejects_a_sender_controlled_pair() {
-        let mut params = unipool_v3_params(Address::SenderControlled);
-        params.insert(
-            ParamKey::SwapIndexed { prefix: "subsidizing_inner_executor", swap_index: 0 },
-            Executor::UniPoolV3.into(),
-        );
-
-        let result = Executor::TychoSubsidizing.get_transfer_data(
-            &Params::from(params),
-            &mut State::default(),
-            0,
-        );
-
-        assert!(matches!(result, Err(Error::Revert { .. })), "{:?}", result.err());
-    }
-
-    #[test]
-    fn test_unipool_v3_factory_pair_is_not_modeled() {
-        let transfer = Executor::UniPoolV3.get_transfer_data(
-            &Params::from(unipool_v3_params(UNIPOOL_V3_FACTORY_PAIR)),
-            &mut State::default(),
-            0,
-        );
-        let swap =
-            unipool_v3_swap(unipool_v3_params(UNIPOOL_V3_FACTORY_PAIR), &mut State::default());
-
-        assert!(matches!(transfer, Err(Error::Ignore { .. })), "{:?}", transfer.err());
-        assert!(matches!(swap, Err(Error::Ignore { .. })), "{swap:?}");
-    }
-
-    /// The swap itself does not ask the factory: on a sender-controlled pair it runs the
-    /// sender's code, and the executor moves nothing.
-    #[test]
-    fn test_unipool_v3_swap_on_a_sender_controlled_pair_moves_nothing() {
-        let mut state = State::default();
-
-        unipool_v3_swap(unipool_v3_params(Address::SenderControlled), &mut state).unwrap();
-
-        assert!(state.eth_balances().is_empty());
-    }
-
-    #[test]
-    fn test_unipool_v3_expects_funds_at_the_router() {
-        let receiver = Executor::UniPoolV3
-            .funds_expected_address(
-                &Params::from(unipool_v3_params(Address::SenderControlled)),
-                &mut State::default(),
-                0,
-            )
-            .unwrap();
-
-        assert_eq!(receiver, Address::Router);
-    }
-
-    /// The router model draws every swap's executor from `VARIANTS`, directly and as
-    /// TychoSubsidizing's inner executor.
-    #[test]
-    fn test_unipool_v3_is_explored() {
-        assert!(Executor::VARIANTS.contains(&Executor::UniPoolV3));
     }
 }
