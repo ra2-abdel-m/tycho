@@ -1,27 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The swap commit's reserve and fee ledger: `UniPoolPairState`'s reserve outflow fold
-//! (`_debitReserveOutflow`, the dual of [`Call::credit_reserve_inflow`]) and protocol fee credit,
-//! and `UniPoolPairUtils`' collateral-fold domain bound.
-//!
-//! Ported line by line from `UniPoolPairState.sol` and `UniPoolPairUtils.sol`: no `unchecked`
-//! block, every operator checked (a `uint128` subtraction in its own width); an explicit narrowing
-//! cast (`uint128(…)`, `uint160(…)`, `uint96(…)`) keeps the low bits, as the EVM does. A
-//! `TokenStorage storage token` parameter is a [`Side`]; the writes land in the state the call
-//! returns.
+//! `UniPoolPairState`'s reserve outflow and fee pot, and `UniPoolPairUtils`' domain bound.
 
-use crate::evm::protocol::unipool_v3::pair::{
+use super::{
     call::word,
     curve::MAX_D,
-    fixedpoint::{self as fp, WAD},
-    liquidate::{low128, low96},
+    fixedpoint::{self as fp, MAX_UINT128, WAD},
     supplyindex, Call, Result, Side, U256,
 };
-
-/// `type(uint128).max`.
-const MAX_UINT128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
-
-/// `type(uint160).max`, the mask of the explicit `uint160(x)`.
-const MAX_UINT160: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0xffff_ffff, 0]);
 
 impl Call<'_> {
     /// Folds a pricing-reserve outflow out of the side's reserve shares, total supply shares and
@@ -29,11 +14,6 @@ impl Call<'_> {
     /// Every check runs before the writes.
     ///
     /// port of UniPoolPairState._debitReserveOutflow (UniPoolPairState.sol:75).
-    ///
-    /// # Errors
-    ///
-    /// [`supplyindex::fold_reserve_outflow`]'s; the two share subtractions' `Panic(0x11)`; the new
-    /// dust's `SafeCastLib.Overflow`.
     pub fn debit_reserve_outflow(&mut self, side: Side, amount: U256) -> Result<()> {
         let t = self.token(side);
         let reserve_shares = t.reserve_shares;
@@ -55,10 +35,10 @@ impl Call<'_> {
         let t = self.s.token_mut(side);
         // token.reserveShares = uint128(reserveSharesAfter); token.totalSupplyShares =
         // uint160(totalSupplySharesAfter); token.reserveDustFraction = uint96(newFraction)
-        t.reserve_shares = low128(reserve_shares_after);
+        t.reserve_shares = reserve_shares_after;
         t.reserve_dust = reserve_dust_after;
-        t.total_supply_shares = total_supply_shares_after & MAX_UINT160;
-        t.reserve_dust_fraction = low96(new_fraction);
+        t.total_supply_shares = total_supply_shares_after;
+        t.reserve_dust_fraction = new_fraction;
         Ok(())
     }
 
@@ -66,10 +46,6 @@ impl Call<'_> {
     /// held at the cap and the excess taken off the uncashed interest cut.
     ///
     /// port of UniPoolPairState._creditProtocolFee (UniPoolPairState.sol:115).
-    ///
-    /// # Errors
-    ///
-    /// `Panic(0x11)` where the uncashed cut is smaller than the excess.
     pub fn credit_protocol_fee(&mut self, side: Side, fee: U256) -> Result<()> {
         let t = self.s.token_mut(side);
         // uint256 pot = uint256(token.protocolFeesAccumulated) + fee
@@ -78,11 +54,10 @@ impl Call<'_> {
             // token.unrealizedInterestCut -= uint128(pot - type(uint128).max): a checked uint128
             // subtraction
             t.unrealized_interest_cut =
-                fp::sub(t.unrealized_interest_cut, low128(fp::sub(pot, MAX_UINT128)?))?;
+                fp::sub(t.unrealized_interest_cut, fp::sub(pot, MAX_UINT128)?)?;
             pot = MAX_UINT128;
         }
-        // token.protocolFeesAccumulated = uint128(pot)
-        t.protocol_fees_accumulated = low128(pot);
+        t.protocol_fees_accumulated = pot;
         Ok(())
     }
 
@@ -90,10 +65,6 @@ impl Call<'_> {
     /// curve's scale bound, at `price_scale`.
     ///
     /// port of UniPoolPairUtils._collateralFoldWithinDomain (UniPoolPairUtils.sol:225).
-    ///
-    /// # Errors
-    ///
-    /// [`Call::collateral_fold_within_domain_at`]'s.
     pub fn collateral_fold_within_domain(&self, price_scale: U256) -> Result<bool> {
         let [t0, t1] = &self.s.token;
         self.collateral_fold_within_domain_at(price_scale, t0.pricing_reserve, t1.pricing_reserve)
@@ -102,10 +73,6 @@ impl Call<'_> {
     /// [`Call::collateral_fold_within_domain`] on the given pricing reserves.
     ///
     /// port of UniPoolPairUtils._collateralFoldWithinDomainAt (UniPoolPairUtils.sol:240).
-    ///
-    /// # Errors
-    ///
-    /// The sums' and products' `Panic(0x11)`, `Panic(0x12)` on a zero `price_scale`.
     pub fn collateral_fold_within_domain_at(
         &self,
         price_scale: U256,
@@ -114,12 +81,10 @@ impl Call<'_> {
     ) -> Result<bool> {
         let p = &self.s.pair;
         let [t0, t1] = &self.s.token;
-        // uint256 fold0 = (reserve0 + s.token0.collateralBalance) * s.precision0
         let fold0 = fp::mul(fp::add(reserve0, t0.collateral_balance)?, word(p.precision0))?;
         if fold0 > MAX_D {
             return Ok(false);
         }
-        // uint256 fold1 = reserve1 + s.token1.collateralBalance
         let fold1 = fp::add(reserve1, t1.collateral_balance)?;
         if fold1 > MAX_UINT128 {
             return Ok(false);

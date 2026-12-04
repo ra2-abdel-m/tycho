@@ -4,55 +4,42 @@
 //! ones for a negative `sar`), and a comparison is the word 0 or 1. Each function is the opcode it
 //! is named after, operands in the opcode's order (`shl(n, x)` shifts `x` by `n`).
 
-use crate::evm::protocol::unipool_v3::pair::U256;
+use super::super::U256;
 
 /// `2^255`, the sign bit; as an int256 word, `type(int256).min`.
 pub const MIN_INT256: U256 = U256::from_limbs([0, 0, 0, 0x8000_0000_0000_0000]);
 
 /// `ADD`.
-#[inline]
-#[must_use]
 pub const fn add(a: U256, b: U256) -> U256 {
     a.wrapping_add(b)
 }
 
 /// `SUB`.
-#[inline]
-#[must_use]
 pub const fn sub(a: U256, b: U256) -> U256 {
     a.wrapping_sub(b)
 }
 
 /// `MUL`.
-#[inline]
-#[must_use]
 pub const fn mul(a: U256, b: U256) -> U256 {
     a.wrapping_mul(b)
 }
 
 /// `DIV`: zero for a zero divisor.
-#[inline]
-#[must_use]
 pub fn div(a: U256, b: U256) -> U256 {
     a.checked_div(b).unwrap_or(U256::ZERO)
 }
 
 /// `MOD`: zero for a zero modulus.
-#[inline]
-#[must_use]
 pub fn rem(a: U256, b: U256) -> U256 {
     a.checked_rem(b).unwrap_or(U256::ZERO)
 }
 
 /// `MULMOD`: the 512-bit product modulo `n`, zero for a zero `n`.
-#[inline]
-#[must_use]
 pub fn mulmod(a: U256, b: U256, n: U256) -> U256 {
     a.mul_mod(b, n)
 }
 
 /// The shift amount `n` as a `usize` when it is below 256 (a shift of 256 or more clears the word).
-#[inline]
 fn shift_amount(n: U256) -> Option<usize> {
     let [low, ..] = n.into_limbs();
     if n < U256::from_limbs([256, 0, 0, 0]) {
@@ -63,54 +50,31 @@ fn shift_amount(n: U256) -> Option<usize> {
 }
 
 /// `SHL(n, x)`.
-#[inline]
-#[must_use]
 pub fn shl(n: U256, x: U256) -> U256 {
     shift_amount(n).map_or(U256::ZERO, |s| x.wrapping_shl(s))
 }
 
 /// `SHR(n, x)`.
-#[inline]
-#[must_use]
 pub fn shr(n: U256, x: U256) -> U256 {
     shift_amount(n).map_or(U256::ZERO, |s| x.wrapping_shr(s))
 }
 
-/// `SAR(n, x)`: the arithmetic shift of the int256 word `x`.
-#[inline]
-#[must_use]
-pub fn sar(n: U256, x: U256) -> U256 {
-    match shift_amount(n) {
-        Some(s) => x.arithmetic_shr(s),
-        None if is_neg(x) => U256::MAX,
-        None => U256::ZERO,
-    }
-}
-
 /// `SHL(n, x)` by a small shift amount (`n` as a machine integer; 256 or more clears the word).
-#[inline]
-#[must_use]
 pub const fn shl_u(n: usize, x: U256) -> U256 {
     x.wrapping_shl(n)
 }
 
 /// `SHR(n, x)` by a small shift amount.
-#[inline]
-#[must_use]
 pub const fn shr_u(n: usize, x: U256) -> U256 {
     x.wrapping_shr(n)
 }
 
 /// `SAR(n, x)` by a small shift amount.
-#[inline]
-#[must_use]
 pub const fn sar_u(n: usize, x: U256) -> U256 {
     x.arithmetic_shr(n)
 }
 
 /// A boolean as the EVM's word: 1 or 0.
-#[inline]
-#[must_use]
 pub const fn word(b: bool) -> U256 {
     if b {
         U256::ONE
@@ -120,65 +84,42 @@ pub const fn word(b: bool) -> U256 {
 }
 
 /// `LT(a, b)`.
-#[inline]
-#[must_use]
 pub fn lt(a: U256, b: U256) -> U256 {
     word(a < b)
 }
 
 /// `GT(a, b)`.
-#[inline]
-#[must_use]
 pub fn gt(a: U256, b: U256) -> U256 {
     word(a > b)
 }
 
 /// `EQ(a, b)`.
-#[inline]
-#[must_use]
 pub fn eq(a: U256, b: U256) -> U256 {
     word(a == b)
 }
 
 /// `ISZERO(a)`.
-#[inline]
-#[must_use]
 pub fn iszero(a: U256) -> U256 {
     word(a.is_zero())
 }
 
 /// `AND`.
-#[inline]
-#[must_use]
 pub fn and(a: U256, b: U256) -> U256 {
     a & b
 }
 
 /// `OR`.
-#[inline]
-#[must_use]
 pub fn or(a: U256, b: U256) -> U256 {
     a | b
 }
 
 /// `XOR`.
-#[inline]
-#[must_use]
 pub fn xor(a: U256, b: U256) -> U256 {
     a ^ b
 }
 
-/// `NOT`.
-#[inline]
-#[must_use]
-pub fn not(a: U256) -> U256 {
-    !a
-}
-
 /// `BYTE(n, x)`: the `n`-th byte of `x` counting from the most significant, zero for `n` of 32 or
 /// more.
-#[inline]
-#[must_use]
 pub fn byte(n: U256, x: U256) -> U256 {
     match shift_amount(n) {
         Some(i) if i < 32 => and(
@@ -190,15 +131,11 @@ pub fn byte(n: U256, x: U256) -> U256 {
 }
 
 /// Whether the int256 word `x` is negative (its sign bit).
-#[inline]
-#[must_use]
 pub const fn is_neg(x: U256) -> bool {
     x.bit(255)
 }
 
 /// `SLT(a, b)` as a boolean: the signed comparison of two int256 words.
-#[inline]
-#[must_use]
 pub fn slt(a: U256, b: U256) -> bool {
     match (is_neg(a), is_neg(b)) {
         (true, false) => true,
@@ -208,15 +145,11 @@ pub fn slt(a: U256, b: U256) -> bool {
 }
 
 /// `SGT(a, b)` as a boolean.
-#[inline]
-#[must_use]
 pub fn sgt(a: U256, b: U256) -> bool {
     slt(b, a)
 }
 
 /// The magnitude of the int256 word `x` as a uint256 (`type(int256).min` gives 2^255).
-#[inline]
-#[must_use]
 pub const fn abs(x: U256) -> U256 {
     if is_neg(x) {
         x.wrapping_neg()
@@ -226,12 +159,7 @@ pub const fn abs(x: U256) -> U256 {
 }
 
 /// `SDIV(a, b)`: the quotient truncated toward zero, zero for a zero divisor, `min / -1 = min`.
-#[inline]
-#[must_use]
 pub fn sdiv(a: U256, b: U256) -> U256 {
-    if b.is_zero() {
-        return U256::ZERO;
-    }
     let q = div(abs(a), abs(b));
     if is_neg(a) == is_neg(b) {
         q
@@ -242,8 +170,6 @@ pub fn sdiv(a: U256, b: U256) -> U256 {
 
 /// The 512-bit product `a·b` as its high and low words: the `[p1 p0]` an assembly block builds from
 /// `mul(a, b)` and `mulmod(a, b, not(0))`.
-#[inline]
-#[must_use]
 pub fn full_mul(a: U256, b: U256) -> (U256, U256) {
     let p: ruint::Uint<512, 8> = a.widening_mul(b);
     let [l0, l1, l2, l3, h0, h1, h2, h3] = p.into_limbs();
@@ -252,8 +178,6 @@ pub fn full_mul(a: U256, b: U256) -> (U256, U256) {
 
 /// The 512-bit `[hi lo]` divided by `d`, for `hi < d` (so the quotient fits a word): the quotient
 /// and the remainder.
-#[inline]
-#[must_use]
 pub fn div_rem_wide(hi: U256, lo: U256, d: U256) -> (U256, U256) {
     if d <= hi {
         // outside the contract: no caller divides by zero or past a word (they revert first)

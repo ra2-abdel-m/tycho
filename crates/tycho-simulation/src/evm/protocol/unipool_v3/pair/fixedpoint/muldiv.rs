@@ -2,13 +2,10 @@
 //! solady 0.1.17's multiply-divide family and the pair's `MathUtils` (`MathUtils.sol`).
 
 use super::{
+    super::{Result, Revert, U256},
     evm::{self, add, and, div, gt, iszero, mul, mulmod, or, rem, sub, xor},
-    safecast::to_uint128,
+    units::MAX_UINT128,
 };
-use crate::evm::protocol::unipool_v3::pair::{Result, Revert, U256};
-
-/// `2^128 − 1`, the mask of a `uint128`.
-const MASK_128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
 
 /// `floor(x·y/d)` and whether `x·y mod d` is nonzero, on the 512-bit product.
 ///
@@ -18,7 +15,6 @@ const MASK_128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
 /// quotient fits a word") and else computes the floor quotient by an exact division (remainder
 /// subtracted, inverse of `d`'s odd part), the same number a 512-by-256 division gives. The
 /// assembly's overflow test `or(iszero(x), eq(div(z, x), y))` is exactly "x·y fits a word".
-#[inline]
 fn full_mul_div_rem(x: U256, y: U256, d: U256) -> Result<(U256, bool)> {
     let (z, overflow) = x.overflowing_mul(y);
     if !overflow && !d.is_zero() {
@@ -38,7 +34,6 @@ fn full_mul_div_rem(x: U256, y: U256, d: U256) -> Result<(U256, bool)> {
 /// fit a word.
 ///
 /// port of FixedPointMathLib.fullMulDiv (FixedPointMathLib.sol:455).
-#[inline]
 pub fn full_mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
     full_mul_div_rem(x, y, d).map(|(q, _)| q)
 }
@@ -47,7 +42,6 @@ pub fn full_mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
 /// nonzero, `FullMulDivFailed` if that increment wraps.
 ///
 /// port of FixedPointMathLib.fullMulDivUp (FixedPointMathLib.sol:548).
-#[inline]
 pub fn full_mul_div_up(x: U256, y: U256, d: U256) -> Result<U256> {
     let (z, inexact) = full_mul_div_rem(x, y, d)?;
     if inexact {
@@ -66,7 +60,6 @@ pub fn full_mul_div_up(x: U256, y: U256, d: U256) -> Result<U256> {
 ///
 /// port of FixedPointMathLib.fullMulDivUnchecked (FixedPointMathLib.sol:517), its assembly word for
 /// word.
-#[must_use]
 pub fn full_mul_div_unchecked(x: U256, y: U256, d: U256) -> U256 {
     let z = mul(x, y);
     let mm = mulmod(x, y, U256::MAX);
@@ -91,7 +84,6 @@ pub fn full_mul_div_unchecked(x: U256, y: U256, d: U256) -> U256 {
 ///
 /// port of FixedPointMathLib.mulDiv (FixedPointMathLib.sol:595):
 /// `if iszero(mul(or(iszero(x), eq(div(z, x), y)), d)) revert MulDivFailed(); z := div(z, d)`.
-#[inline]
 pub fn mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
     let (z, overflow) = x.overflowing_mul(y);
     if overflow || d.is_zero() {
@@ -104,7 +96,6 @@ pub fn mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
 ///
 /// port of FixedPointMathLib.mulDivUp (FixedPointMathLib.sol:610): `z := add(iszero(iszero(mod(z,
 /// d))), div(z, d))`.
-#[inline]
 pub fn mul_div_up(x: U256, y: U256, d: U256) -> Result<U256> {
     let (z, overflow) = x.overflowing_mul(y);
     if overflow || d.is_zero() {
@@ -117,7 +108,6 @@ pub fn mul_div_up(x: U256, y: U256, d: U256) -> Result<U256> {
 ///
 /// port of FixedPointMathLib.divUp (FixedPointMathLib.sol:645): `z := add(iszero(iszero(mod(x,
 /// d))), div(x, d))`.
-#[inline]
 pub fn div_up(x: U256, d: U256) -> Result<U256> {
     if d.is_zero() {
         return Err(Revert::DivFailed);
@@ -125,36 +115,16 @@ pub fn div_up(x: U256, d: U256) -> Result<U256> {
     Ok(add(iszero(iszero(rem(x, d))), div(x, d)))
 }
 
-/// [`full_mul_div`] on a `uint128` first operand (the caller holds `x` below 2^128: a `uint128`
-/// field).
-///
-/// port of MathUtils.fullMulDiv (MathUtils.sol:17).
-#[inline]
-pub fn math_full_mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
-    full_mul_div(x, y, d)
-}
-
-/// [`mul_div`], then `SafeCastLib.toUint128` of the result (`Overflow()` past 2^128).
-///
-/// port of MathUtils.mulDivChecked (MathUtils.sol:26).
-#[inline]
-pub fn mul_div_checked(x: U256, y: U256, d: U256) -> Result<U256> {
-    to_uint128(mul_div(x, y, d)?)
-}
-
 /// [`mul_div`], then the result truncated to its low 128 bits (`uint128(...)`, no check).
 ///
 /// port of MathUtils.mulDivUnchecked (MathUtils.sol:35).
-#[inline]
 pub fn mul_div_unchecked(x: U256, y: U256, d: U256) -> Result<U256> {
-    Ok(and(mul_div(x, y, d)?, MASK_128))
+    Ok(and(mul_div(x, y, d)?, MAX_UINT128))
 }
 
 /// The `uint128` `x − y` of an `unchecked` block: wrapping modulo 2^128.
 ///
 /// port of MathUtils.rawSub (MathUtils.sol:43).
-#[inline]
-#[must_use]
 pub fn raw_sub128(x: U256, y: U256) -> U256 {
-    and(sub(x, y), MASK_128)
+    and(sub(x, y), MAX_UINT128)
 }

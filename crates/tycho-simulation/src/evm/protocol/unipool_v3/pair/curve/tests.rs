@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
+//! The curve's math against the deployed code's answers, on steps that recorded swaps rarely take.
+
+use super::{
+    super::{
+        fixedpoint::{cbrt_wad, ln_wad, mul_div_up, sqrt_wad, to_uint128, to_uint64},
+        Result, U256,
+    },
+    basis::{solve_d_and_spot, walked_anchor},
+    cryptoswap::{
+        cardano_y_seed, get_fee_rate, get_p, get_y, try_get_y_seeded, try_solve_reserve_d,
+    },
+    cryptoswap_verified::{root_residual, try_get_d_verified},
+    effective_state::{
+        bracket_hi, bracket_lo, canonical_point, solve_positioning, try_fast_canonical,
+        try_fast_reconstruct, try_reconstruct_for_credit, try_reconstruct_for_debt,
+    },
+    Bracket, State,
+};
+
+/// The outputs of a function of the source, every argument and output a word, structs field by
+/// field.
+fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
+    let flag = |i: usize| !a[i].is_zero();
+    let solved = |(x, ok): (U256, bool)| vec![x, U256::from(ok)];
+    let point = |(ok, x0, x1): (bool, U256, U256)| vec![U256::from(ok), x0, x1];
+    Ok(match function {
+        "cbrtWad" => vec![cbrt_wad(a[0])],
+        "lnWad" => vec![ln_wad(a[0])?],
+        "mulDivUp" => vec![mul_div_up(a[0], a[1], a[2])?],
+        "sqrtWad" => vec![sqrt_wad(a[0])],
+        "toUint64" => vec![U256::from(to_uint64(a[0])?)],
+        "toUint128" => vec![to_uint128(a[0])?],
+        "_cardanoYSeed" => vec![cardano_y_seed(a[0], a[1], a[2], a[3])?],
+        "_getFeeRate" => vec![get_fee_rate(a[0], a[1], a[2], a[3], a[4])?],
+        "_getY" => vec![get_y(a[0], a[1], a[2], a[3])?],
+        "_getP" => vec![get_p(a[0], a[1], a[2], a[3], a[4])?],
+        "_rootResidual" => {
+            vec![root_residual(a[0], a[1], a[2], a[3], a[4], flag(5), a[6].to::<u64>())]
+        }
+        "_tryGetDVerified" => solved(try_get_d_verified(a[0], a[1], a[2], a[3], a[4])?),
+        "_tryGetYSeeded" => solved(try_get_y_seeded(a[0], a[1], a[2], a[3], a[4])?),
+        "_trySolveReserveD" => solved(try_solve_reserve_d(&State {
+            ann: a[0],
+            gamma: a[1],
+            price_scale: a[2],
+            d: a[3],
+            precision0: a[4],
+            precision1: a[5],
+            reserve0: a[6],
+            reserve1: a[7],
+        })?),
+        "_solveDAndSpot" => {
+            let (status, d, spot) = solve_d_and_spot(a[0], a[1], a[2], a[3], U256::ZERO)?;
+            vec![U256::from(status as u8), d, spot]
+        }
+        "_walkedAnchor" => vec![walked_anchor(a[0], a[1], a[2], flag(3))],
+        "bracketLo" => {
+            let (lo, y_lo, p_lo) = bracket_lo(a[0], a[1], a[2])?;
+            vec![lo, y_lo, p_lo]
+        }
+        "bracketHi" => {
+            let (hi, y_hi, p_hi) = bracket_hi(a[0], a[1], a[2])?;
+            vec![hi, y_hi, p_hi]
+        }
+        "solvePositioning" => {
+            let b = Bracket {
+                lo: a[4],
+                hi: a[5],
+                p_lo: a[6],
+                p_hi: a[7],
+                f_lo: a[8],
+                f_hi: a[9],
+                side: a[10].to::<u64>(),
+                y_lo: a[11],
+                y_hi: a[12],
+            };
+            let b = solve_positioning(a[0], a[1], a[2], a[3], b)?;
+            let side = U256::from(b.side);
+            vec![b.lo, b.hi, b.p_lo, b.p_hi, b.f_lo, b.f_hi, side, b.y_lo, b.y_hi]
+        }
+        "canonicalPoint" => point(canonical_point(a[0], a[1], a[2], a[3], flag(4), a[5])?),
+        "tryFastCanonical" => point(try_fast_canonical(a[0], a[1], a[2], a[3], flag(4), a[5])?),
+        "tryFastReconstruct" => {
+            let (ok, x0, x1, p) = try_fast_reconstruct(a[0], a[1], a[2], a[3], flag(4), a[5])?;
+            vec![U256::from(ok), x0, x1, p]
+        }
+        "_tryReconstructForCredit" => point(try_reconstruct_for_credit(a[0], a[1], a[2], a[3])?),
+        "_tryReconstructForDebt" => point(try_reconstruct_for_debt(a[0], a[1], a[2], a[3])?),
+        _ => vec![],
+    })
+}
+
+#[test]
+fn test_answers_as_the_deployed_code() {
+    let vectors: Vec<[String; 3]> =
+        serde_json::from_str(include_str!("../../assets/curve.json")).unwrap();
+    for [function, input, expected] in vectors {
+        let words: Vec<U256> = input
+            .split(' ')
+            .map(|word| word.parse().unwrap())
+            .collect();
+        let got = match answer(&function, &words) {
+            Ok(output) => output
+                .iter()
+                .map(U256::to_string)
+                .collect::<Vec<_>>()
+                .join(" "),
+            Err(revert) => revert.to_string(),
+        };
+        assert_eq!(got, expected, "{function}({input})");
+    }
+}

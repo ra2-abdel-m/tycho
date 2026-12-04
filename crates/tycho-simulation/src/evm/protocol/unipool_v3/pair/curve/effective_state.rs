@@ -6,15 +6,15 @@
 use ruint::uint;
 
 use super::{
+    super::{
+        fixedpoint::{self as fp, WAD},
+        Result, U256,
+    },
     cryptoswap::{
         cardano_y_seed, get_p, get_y, get_y_seeded, lim_mul, try_get_y, try_get_y_analytic,
         try_get_y_seeded, FOUR, ONE, THREE_WAD, TWO, WAD_SQ, WAD_SQ_HALF, ZERO,
     },
     types::{Bracket, A_MULTIPLIER, MAX_A, MAX_D, MAX_GAMMA, MIN_A, MIN_D, MIN_GAMMA},
-};
-use crate::evm::protocol::unipool_v3::pair::{
-    fixedpoint::{self as fp, WAD},
-    Result, U256,
 };
 
 /// `BRACKET_LO_DIV` (UniPoolPairEffectiveState.sol:20).
@@ -82,29 +82,6 @@ pub fn try_reconstruct_for_debt(
     target_p: U256,
 ) -> Result<(bool, U256, U256)> {
     try_reconstruct(ann, gamma, d, target_p, false)
-}
-
-/// The `x0` in `[D/64, 4·D]` where both balances clear the bracket floor, with its endpoint `get_y`
-/// and `get_p` on the analytic-seeded solve; the solver weights zero.
-///
-/// port of UniPoolPairEffectiveState.bracket (UniPoolPairEffectiveState.sol:116).
-pub fn bracket(ann: U256, gamma: U256, d: U256) -> Result<Bracket> {
-    let mut b = Bracket::default();
-    let floor = bracket_floor(gamma, d)?;
-    b.lo = fp::max(fp::div(d, BRACKET_LO_DIV)?, floor);
-    b.y_lo = get_y_seeded(ann, gamma, b.lo, d, cardano_y_seed(ann, gamma, b.lo, d)?)?;
-    b.p_lo = get_p(ann, gamma, b.lo, b.y_lo, d)?;
-
-    b.hi = fp::mul(d, BRACKET_HI_MUL)?;
-    let (y_hi, ok) = try_get_y_analytic(ann, gamma, b.hi, d)?;
-    b.y_hi = y_hi;
-    if !ok || b.y_hi < floor {
-        // the invariant is symmetric in (x0, x1): get_y(floor) is the x0 whose get_y is the floor
-        b.hi = get_y_seeded(ann, gamma, floor, d, cardano_y_seed(ann, gamma, floor, d)?)?;
-        b.y_hi = get_y_seeded(ann, gamma, b.hi, d, cardano_y_seed(ann, gamma, b.hi, d)?)?;
-    }
-    b.p_hi = get_p(ann, gamma, b.hi, b.y_hi, d)?;
-    Ok(b)
 }
 
 /// [`bracket`]'s lower end alone, computed as `bracket` computes it: `(lo, y_lo, p_lo)`.
@@ -496,7 +473,6 @@ fn fast_solve(
 }
 
 /// `uint256(h < 0 ? -h : h)` with the checked negation.
-#[inline]
 fn abs_int(h: U256) -> Result<U256> {
     if fp::slt(h, ZERO) {
         fp::neg(h)

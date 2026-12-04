@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! `UniPoolPairExecMath`'s swap-reached part (pure): the exec bucket's factor model (a normalized
-//! share, the resting amount of a bucket, a fill's new remaining factor, the residual a fill keeps)
-//! and the slot tag bits. `_fullFactor`, `_memberAccrual`, `_normAccrual`, `_translate`,
-//! `_untranslate` and `_memberResting` serve the order exits and are not ported.
-//!
-//! Ported line by line from `UniPoolPairExecMath.sol`, each function keeping its rounding and its
-//! revert (`fullMulDiv`'s and `fullMulDivUp`'s `FullMulDivFailed`); every function returns
-//! [`Result`].
+//! `UniPoolPairExecMath`: the factor a bucket's shares rest at, and its tag bits.
 
 use ruint::uint;
 
-use crate::evm::protocol::unipool_v3::pair::{
+use super::{
     fixedpoint::{self, RAY},
     Result, U256,
 };
@@ -41,24 +34,14 @@ pub const SLOT_FRESH: u8 = 8;
 /// factor: `shares·RAY/entryFactor`, rounded down.
 ///
 /// port of UniPoolPairExecMath._normalize (UniPoolPairExecMath.sol:58).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s `FullMulDivFailed`: a zero `entry_factor`, or a quotient past a word.
 pub fn normalize(shares: U256, entry_factor: U256) -> Result<U256> {
-    // normShares_ = shares.fullMulDiv(RAY, entryFactor)
     fixedpoint::full_mul_div(shares, RAY, entry_factor)
 }
 
 /// A bucket's resting quantity: `normShares·remainingFactor/RAY`, rounded down.
 ///
 /// port of UniPoolPairExecMath._bucketResting (UniPoolPairExecMath.sol:117).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s `FullMulDivFailed`: a quotient past a word.
 pub fn bucket_resting(norm_shares: U256, remaining_factor: U256) -> Result<U256> {
-    // resting_ = normShares.fullMulDiv(remainingFactor, RAY)
     fixedpoint::full_mul_div(norm_shares, remaining_factor, RAY)
 }
 
@@ -67,11 +50,6 @@ pub fn bucket_resting(norm_shares: U256, remaining_factor: U256) -> Result<U256>
 /// `(newRemainingFactor, fullyConsumed)`.
 ///
 /// port of UniPoolPairExecMath._applyFill (UniPoolPairExecMath.sol:143).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s `FullMulDivFailed`: a quotient past a word (`resting` is nonzero on that path,
-/// `consume` being below it, and the checked `resting - consume` cannot underflow there).
 pub fn apply_fill(remaining_factor: U256, resting: U256, consume: U256) -> Result<(U256, bool)> {
     if consume >= resting {
         // fully consumed: the caller bumps the tick version (O(1) mass-close)
@@ -89,12 +67,6 @@ pub fn apply_fill(remaining_factor: U256, resting: U256, consume: U256) -> Resul
 /// `resting·floorFactor/remainingFactor`, rounded up.
 ///
 /// port of UniPoolPairExecMath._residualKeep (UniPoolPairExecMath.sol:168).
-///
-/// # Errors
-///
-/// `fullMulDivUp`'s `FullMulDivFailed`: a zero `remaining_factor`, or a quotient (or its ceiling)
-/// past a word.
 pub fn residual_keep(floor_factor: U256, remaining_factor: U256, resting: U256) -> Result<U256> {
-    // keep_ = resting.fullMulDivUp(floorFactor, remainingFactor): round up
     fixedpoint::full_mul_div_up(resting, floor_factor, remaining_factor)
 }

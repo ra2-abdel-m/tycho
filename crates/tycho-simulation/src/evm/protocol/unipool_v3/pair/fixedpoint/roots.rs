@@ -6,10 +6,10 @@
 use ruint::uint;
 
 use super::{
+    super::U256,
     evm::{add, div, gt, iszero, lt, mul, mulmod, or, rem, shl, shl_u, shr, shr_u, sub, xor},
     muldiv::full_mul_div_unchecked,
 };
-use crate::evm::protocol::unipool_v3::pair::U256;
 
 const WAD: U256 = uint!(1000000000000000000_U256);
 const TEN_POW_9: U256 = uint!(1000000000_U256);
@@ -20,7 +20,6 @@ const THREE: U256 = uint!(3_U256);
 /// `floor(√x)`.
 ///
 /// port of FixedPointMathLib.sqrt (FixedPointMathLib.sol:775).
-#[must_use]
 pub fn sqrt(x: U256) -> U256 {
     // z := 181
     let mut z = uint!(181_U256);
@@ -44,7 +43,6 @@ pub fn sqrt(x: U256) -> U256 {
 /// `floor(∛x)`.
 ///
 /// port of FixedPointMathLib.cbrt (FixedPointMathLib.sol:833).
-#[must_use]
 pub fn cbrt(x: U256) -> U256 {
     let mut r = shl_u(7, lt(uint!(0xffffffffffffffffffffffffffffffff_U256), x));
     r = or(r, shl_u(6, lt(uint!(0xffffffffffffffff_U256), shr(r, x))));
@@ -67,7 +65,6 @@ pub fn cbrt(x: U256) -> U256 {
 /// `floor(√x)` denominated in WAD: `floor(√(x·10^18))`.
 ///
 /// port of FixedPointMathLib.sqrtWad (FixedPointMathLib.sol:857).
-#[must_use]
 pub fn sqrt_wad(x: U256) -> U256 {
     // unchecked { if (x <= type(uint256).max / 10 ** 18) return sqrt(x * 10 ** 18);
     if x <= div(U256::MAX, WAD) {
@@ -83,7 +80,6 @@ pub fn sqrt_wad(x: U256) -> U256 {
 /// `floor(∛x)` denominated in WAD: `floor(∛(x·10^36))`.
 ///
 /// port of FixedPointMathLib.cbrtWad (FixedPointMathLib.sol:872).
-#[must_use]
 pub fn cbrt_wad(x: U256) -> U256 {
     // unchecked { if (x <= type(uint256).max / 10 ** 36) return cbrt(x * 10 ** 36);
     if x <= div(U256::MAX, TEN_POW_36) {

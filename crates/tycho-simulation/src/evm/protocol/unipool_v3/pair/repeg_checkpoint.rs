@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The liquidation's checkpoint refresh of `UniPoolPairRepeg`, the part of the library the swap's
-//! preamble reaches; the repeg itself is in [`crate::evm::protocol::unipool_v3::pair::repeg`]. The
-//! `CurveCheckpointRefreshed` event is not modelled.
-//!
-//! Ported line by line from `UniPoolPairRepeg.sol`: no `unchecked` block, every operator checked,
-//! the casts of `_emaOracle` (`int256(…)`, `uint256(expWad(…))`) the reinterpretations of the word
-//! they are; the writes land in the state the call returns.
+//! `UniPoolPairRepeg.refreshCheckpoint`: the invariant and the oracle after a liquidation.
 
-use crate::evm::protocol::unipool_v3::pair::{
+use super::{
     call::word,
     curve::{self, Priceability, MAX_D, MIN_D},
     fixedpoint::{self as fp, WAD},
@@ -22,21 +16,12 @@ impl Call<'_> {
     /// unsolved and returns `false`.
     ///
     /// port of UniPoolPairRepeg.refreshCheckpoint (UniPoolPairRepeg.sol:177).
-    ///
-    /// # Errors
-    ///
-    /// In the source's order: the ramp's; `value0`'s and `value1`'s products' `Panic(0x11)` and
-    /// `value1`'s `FullMulDivFailed`; the solve's; [`Call::checkpoint_d`]'s;
-    /// [`Call::update_oracle`]'s; the spot re-anchor's `FullMulDivFailed`; past a live virtual
-    /// price, `_getXcp`'s, `WAD · xcp`'s `Panic(0x11)`, `/ supply`'s `Panic(0x12)`, `+ 1`'s
-    /// `Panic(0x11)` and the profit's `FullMulDivFailed`.
     pub fn refresh_checkpoint(&mut self, supply: U256) -> Result<bool> {
         let d_given;
         {
             let (ann, gamma) = self.current_a_gamma()?;
             let p = &self.s.pair;
             let [t0, t1] = &self.s.token;
-            // value0 = uint256(s.token0.pricingReserve) * s.precision0
             let value0 = fp::mul(t0.pricing_reserve, word(p.precision0))?;
             // value1 = (uint256(s.token1.pricingReserve) * s.precision1).fullMulDiv(s.priceScale,
             // WAD)
@@ -52,7 +37,7 @@ impl Call<'_> {
             if status != Priceability::Priced || d_given < MIN_D || d_given > MAX_D {
                 // unpriceable domain: the checkpoint keeps its values, flagged as no longer the
                 // reserves' solve
-                self.mark_checkpoint_unsolved()?;
+                self.mark_checkpoint_unsolved();
                 return Ok(false);
             }
             self.checkpoint_d(d_given, ann, gamma)?;
@@ -74,8 +59,7 @@ impl Call<'_> {
         self.s.pair.xcp_profit =
             fp::full_mul_div(self.s.pair.xcp_profit, new_virtual_price, old_virtual_price)?;
         self.s.pair.virtual_price = new_virtual_price;
-        self.discharge_ramp_debt()?;
-        // emit CurveCheckpointRefreshed: not modelled
+        self.discharge_ramp_debt();
         Ok(true)
     }
 
@@ -84,10 +68,6 @@ impl Call<'_> {
     /// oracle.
     ///
     /// port of UniPoolPairRepeg._updateOracle (UniPoolPairRepeg.sol:402).
-    ///
-    /// # Errors
-    ///
-    /// [`Call::ema_oracle`]'s, then `block.timestamp.toUint40()`'s `SafeCastLib.Overflow`.
     pub fn update_oracle(&mut self, price_scale: U256) -> Result<U256> {
         let last_ts = self.s.pair.price_timestamp;
         if last_ts >= self.now {
@@ -95,7 +75,6 @@ impl Call<'_> {
         }
         let oracle = self.ema_oracle(price_scale, last_ts)?;
         self.s.pair.price_oracle = oracle;
-        // s.priceTimestamp = block.timestamp.toUint40()
         self.s.pair.price_timestamp = fp::to_uint40(word(self.now))?;
         Ok(oracle)
     }
@@ -105,12 +84,6 @@ impl Call<'_> {
     /// the source passes as its `uint256`.
     ///
     /// port of UniPoolPairRepeg._emaOracle (UniPoolPairRepeg.sol:423).
-    ///
-    /// # Errors
-    ///
-    /// In the source's order: `block.timestamp − lastTs`'s and `· WAD`'s `Panic(0x11)`, `/
-    /// maTime`'s `Panic(0x12)`, the unary minus's `Panic(0x11)`, `expWad`'s `ExpOverflow`; `2 ·
-    /// priceScale`'s, `WAD − alpha`'s, the two products' and the sum's `Panic(0x11)`.
     pub fn ema_oracle(&self, price_scale: U256, last_ts: u64) -> Result<U256> {
         let p = &self.s.pair;
         // alpha = uint256(expWad(-int256((block.timestamp - lastTs) * WAD / s.maTime))): the int256

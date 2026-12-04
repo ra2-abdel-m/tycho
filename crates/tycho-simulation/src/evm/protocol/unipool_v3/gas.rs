@@ -21,7 +21,7 @@ const LOAN_TICK: u64 = 48_000;
 /// The gas of the pair's `swapWithHint` call that took `pre` to `swap.post`, unhinted and the first
 /// of its transaction on the pair: a later one, its storage warm, costs less.
 pub fn swap_gas(pre: &State, swap: &SwapResult) -> u64 {
-    let split = if swap.k_star == 0 { 0 } else { ORDER_SPLIT };
+    let split = if swap.plan == 0 { 0 } else { ORDER_SPLIT };
     let mut gas = SWAP + split;
     for side in 0..2 {
         gas += ORDER_FILL * orders_filled(&pre.exec[side], &swap.post.exec[side]);
@@ -35,10 +35,8 @@ fn orders_filled(pre: &ExecGrid, post: &ExecGrid) -> u64 {
     post.ticks
         .iter()
         .map(|after| {
-            let before = pre
-                .find(after.tick)
-                .map_or_else(|_absent| Default::default(), |i| pre.ticks[i]);
-            u64::from(before.lent != after.lent) + u64::from(before.dead != after.dead)
+            u64::from(pre.sub(after.tick, true) != after.lent) +
+                u64::from(pre.sub(after.tick, false) != after.dead)
         })
         .sum()
 }

@@ -1,45 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The swap preamble's entry accrual: `UniPoolPairState.updateState` and its closure (the interest
-//! multipliers, the supply indices with their protocol cut and lend-budget cap, the band advance,
-//! `lastUpdateTimestamp`), the reserve inflow fold the cap credits through
-//! (`_creditReserveInflow`), the loan grid's lowest tick and the side's loan test;
-//! `UniPoolPairUtils._lpSupply`; and `UniPoolPairGetters`' interest parameters and multiplier
-//! preview (in `getters.rs`). The `SYNC_DIRTY_TSLOT` tags and `ACCRUAL_SPOT_TSLOT` feed events only
-//! and are not modelled.
-//!
-//! A `TokenStorage storage token` parameter is a [`Side`]; a `UniPoolBitmap.Bitmap storage` of the
-//! loan grid is the side whose grid it is. Ported line by line from `UniPoolPairState.sol` and
-//! `UniPoolPairUtils.sol`: no `unchecked` block, every operator checked (a `uint128` or `uint160`
-//! sum in its own width), a call's arguments evaluated left to right, an explicit narrowing
-//! `uintN(x)` kept as the mask it is (each one keeps its value on every reachable input:
-//! `uint184(mNew)` a multiplier capped at `MAX_INTEREST_MULTIPLIER = 1e54 < 2^184` or a stored
-//! `uint184`, `uint72` a fraction below `CUT_FRACTION_SCALE = 1e21`, `uint128` a pot capped at
-//! `type(uint128).max` or a cut below it, `uint96` a fraction below RAY, `uint160(shares)` a share
-//! count checked below 2^128 the line before). The writes land in the state the call returns. A
-//! view is a `&self` method of [`Call`], a writer `&mut self`; `find_lowest_tick` takes the
-//! source's `grid` argument.
+//! `UniPoolPairState.updateState`, the interest every call of the pair accrues first, and the
+//! ledger functions it and the commits share.
 
-use crate::evm::protocol::unipool_v3::pair::{
-    bitmap,
+use super::{
     call::word,
-    fixedpoint::{self as fp, evm, RAY},
+    fixedpoint::{self as fp, RAY},
     lending_ticks::INT24_MAX,
-    revert::PANIC_OVERFLOW,
-    supplyindex, tickmath, Call, LoanGrid, Result, Revert, Side, TickGrid, U256,
+    supplyindex, Call, Result, Side, U256,
 };
 
-/// `UniPoolPairState.UpdatedState` (UniPoolPairState.sol:41): both interest multipliers and both
-/// loans' yield accumulators (token0 loans read token1's supply index, and the reverse).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+/// `UniPoolPairState.UpdatedState` (UniPoolPairState.sol:41): both interest multipliers.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct UpdatedState {
-    /// `interestMultiplier0`.
     pub interest_multiplier0: U256,
-    /// `interestMultiplier1`.
     pub interest_multiplier1: U256,
-    /// `yieldAccumulator0`.
-    pub yield_accumulator0: U256,
-    /// `yieldAccumulator1`.
-    pub yield_accumulator1: U256,
 }
 
 impl Call<'_> {
@@ -48,13 +22,7 @@ impl Call<'_> {
     /// multiplier reset is pending).
     ///
     /// port of UniPoolPairState.updateState (UniPoolPairState.sol:470).
-    ///
-    /// # Errors
-    ///
-    /// `Panic(0x11)` when `block.timestamp` precedes `lastUpdateTimestamp`; then, in the source's
-    /// order, each side's multiplier preview, each side's accrual, the band advance.
     pub fn update_state(&mut self) -> Result<UpdatedState> {
-        // uint256 elapsed = block.timestamp - s.lastUpdateTimestamp
         let elapsed = fp::sub(word(self.now), word(self.s.pair.last_update_timestamp))?;
         // same-block fast path: an exact no-op unless a multiplier RESET is pending
         if elapsed.is_zero() {
@@ -64,12 +32,7 @@ impl Call<'_> {
             if (m0 == RAY || !t0.total_borrowed.is_zero()) &&
                 (m1 == RAY || !t1.total_borrowed.is_zero())
             {
-                return Ok(UpdatedState {
-                    interest_multiplier0: m0,
-                    interest_multiplier1: m1,
-                    yield_accumulator0: t1.supply_index,
-                    yield_accumulator1: t0.supply_index,
-                });
+                return Ok(UpdatedState { interest_multiplier0: m0, interest_multiplier1: m1 });
             }
         }
         // capture M_old BEFORE _accrueSupplyIndex overwrites it
@@ -85,16 +48,8 @@ impl Call<'_> {
             self.preview_interest_multiplier_elapsed(Side::Token1, elapsed)?;
         self.accrue_supply_index(Side::Token0, m_old0, interest_multiplier0)?;
         self.accrue_supply_index(Side::Token1, m_old1, interest_multiplier1)?;
-        let state = UpdatedState {
-            interest_multiplier0,
-            interest_multiplier1,
-            yield_accumulator0: self.token(Side::Token1).supply_index,
-            yield_accumulator1: self.token(Side::Token0).supply_index,
-        };
-        // (,, uint256 bandSpot) = PriceEma._advanceBand(s, elapsed): the band spot goes to
-        // ACCRUAL_SPOT_TSLOT, read by the events only (module documentation)
+        let state = UpdatedState { interest_multiplier0, interest_multiplier1 };
         self.advance_band(elapsed)?;
-        // _tagSync(SYNC_ACCRUAL): events only; s.lastUpdateTimestamp = block.timestamp.toUint64()
         self.s.pair.last_update_timestamp = fp::to_uint64(word(self.now))?;
         Ok(state)
     }
@@ -104,18 +59,12 @@ impl Call<'_> {
     /// and the protocol cut.
     ///
     /// port of UniPoolPairState._accrueSupplyIndex (UniPoolPairState.sol:760).
-    ///
-    /// # Errors
-    ///
-    /// [`supplyindex::accrue_supply_index`]'s, then [`Call::write_capped_supply_index`]'s, then
-    /// [`supplyindex::book_interest_cut`]'s.
     pub fn accrue_supply_index(&mut self, side: Side, m_old: U256, m_new: U256) -> Result<()> {
         if m_new < m_old {
             // multiplier reset (totalBorrowed == 0): write the tracked unrealized cut off the
             // protocol fee pot
             let t = self.s.token_mut(side);
-            // token.interestMultiplier = uint184(mNew); token.interestCutFraction = 0
-            t.interest_multiplier = narrow(m_new, MASK_184);
+            t.interest_multiplier = m_new;
             t.interest_cut_fraction = U256::ZERO;
             if !t.scaled_borrow.is_zero() || !t.unrealized_interest_cut.is_zero() {
                 // uint128(SupplyIndex._realizedFeeReserve(token.protocolFeesAccumulated,
@@ -123,11 +72,10 @@ impl Call<'_> {
                 let realized = supplyindex::realized_fee_reserve(
                     t.protocol_fees_accumulated,
                     t.unrealized_interest_cut,
-                )?;
-                t.protocol_fees_accumulated = narrow(realized, MASK_128);
+                );
+                t.protocol_fees_accumulated = realized;
                 t.unrealized_interest_cut = U256::ZERO;
                 t.scaled_borrow = U256::ZERO;
-                // _tagSync(SYNC_FEE); _tagDebtSync(isToken0): events only
             }
             return Ok(());
         }
@@ -147,9 +95,8 @@ impl Call<'_> {
         )?;
         self.write_capped_supply_index(side, uncapped_l)?;
         let t = self.s.token_mut(side);
-        // token.interestMultiplier = uint184(mNew); token.interestCutFraction = uint72(cutFraction)
-        t.interest_multiplier = narrow(m_new, MASK_184);
-        t.interest_cut_fraction = narrow(cut_fraction, MASK_72);
+        t.interest_multiplier = m_new;
+        t.interest_cut_fraction = cut_fraction;
         if !protocol_cut.is_zero() {
             let (pot, cut) = supplyindex::book_interest_cut(
                 t.protocol_fees_accumulated,
@@ -158,9 +105,8 @@ impl Call<'_> {
             )?;
             // token.protocolFeesAccumulated = uint128(pot); token.unrealizedInterestCut =
             // uint128(cut)
-            t.protocol_fees_accumulated = narrow(pot, MASK_128);
-            t.unrealized_interest_cut = narrow(cut, MASK_128);
-            // _tagSync(SYNC_FEE): events only
+            t.protocol_fees_accumulated = pot;
+            t.unrealized_interest_cut = cut;
         }
         Ok(())
     }
@@ -169,10 +115,6 @@ impl Call<'_> {
     /// then credits the reserve what the cap takes.
     ///
     /// port of UniPoolPairState._writeCappedSupplyIndex (UniPoolPairState.sol:821).
-    ///
-    /// # Errors
-    ///
-    /// [`Call::cap_lent_accrual`]'s, then [`Call::credit_reserve_inflow`]'s.
     pub fn write_capped_supply_index(&mut self, side: Side, uncapped_l: U256) -> Result<()> {
         let index = self.token(side).supply_index;
         let (new_l, reserve_credit, reserve_credit_fraction) =
@@ -182,7 +124,6 @@ impl Call<'_> {
             // ORDER: after the index write, the fold mints the credit's shares at the index the
             // step leaves
             self.credit_reserve_inflow(side, reserve_credit, reserve_credit_fraction)?;
-            // _tagSharesSync(isToken0): events only
         }
         Ok(())
     }
@@ -191,10 +132,6 @@ impl Call<'_> {
     /// unrealizedCut, cutFraction)`.
     ///
     /// port of UniPoolPairState._previewUncappedAccrual (UniPoolPairState.sol:838).
-    ///
-    /// # Errors
-    ///
-    /// [`supplyindex::accrue_supply_index`]'s, then [`supplyindex::book_interest_cut`]'s.
     pub fn preview_uncapped_accrual(&self, side: Side, m_new: U256) -> Result<(U256, U256, U256)> {
         let t = self.token(side);
         let uncapped_l = t.supply_index;
@@ -226,12 +163,6 @@ impl Call<'_> {
     /// budget.
     ///
     /// port of UniPoolPairState._capLentAccrual (UniPoolPairState.sol:872).
-    ///
-    /// # Errors
-    ///
-    /// The lend budget's `FullMulDivFailed`; `lentOrderTotal + lentCollatTotal + supplyBalance`'s
-    /// and `uncappedL − index`'s `Panic(0x11)`; [`supplyindex::cap_lent_accrual`]'s; `index +
-    /// lentStep`'s `Panic(0x11)`.
     pub fn cap_lent_accrual(
         &self,
         side: Side,
@@ -264,10 +195,6 @@ impl Call<'_> {
     /// reserveCredit, reserveCreditFraction)`.
     ///
     /// port of UniPoolPairState._previewSupplyAccrual (UniPoolPairState.sol:583).
-    ///
-    /// # Errors
-    ///
-    /// [`Call::preview_uncapped_accrual`]'s, then [`Call::cap_lent_accrual`]'s.
     pub fn preview_supply_accrual(
         &self,
         side: Side,
@@ -285,12 +212,6 @@ impl Call<'_> {
     /// the inflow. Every check runs before the writes.
     ///
     /// port of UniPoolPairState._creditReserveInflow (UniPoolPairState.sol:53).
-    ///
-    /// # Errors
-    ///
-    /// [`supplyindex::fold_reserve_inflow`]'s; then the minted shares' `SafeCastLib.Overflow` (past
-    /// 2^128), the `uint128` reserve shares' and the `uint160` total supply shares' checked
-    /// additions' `Panic(0x11)`, the new dust's `SafeCastLib.Overflow`.
     pub fn credit_reserve_inflow(
         &mut self,
         side: Side,
@@ -307,104 +228,42 @@ impl Call<'_> {
         )?;
         // uint128 reserveSharesAfter = token.reserveShares + shares.toUint128(): a checked uint128
         // addition
-        let reserve_shares_after =
-            checked_add_bits(t.reserve_shares, fp::to_uint128(shares)?, 128)?;
+        let reserve_shares_after = fp::add128(t.reserve_shares, fp::to_uint128(shares)?)?;
         // uint160 totalSupplySharesAfter = token.totalSupplyShares + uint160(shares): a checked
         // uint160 addition
-        let total_supply_shares_after =
-            checked_add_bits(t.total_supply_shares, narrow(shares, MASK_160), 160)?;
+        let total_supply_shares_after = fp::add(t.total_supply_shares, shares)?;
         let reserve_dust_after = fp::to_uint128(new_dust)?;
         let t = self.s.token_mut(side);
         t.reserve_shares = reserve_shares_after;
         t.reserve_dust = reserve_dust_after;
         t.total_supply_shares = total_supply_shares_after;
-        // token.reserveDustFraction = uint96(newFraction)
-        t.reserve_dust_fraction = narrow(new_fraction, MASK_96);
+        t.reserve_dust_fraction = new_fraction;
         Ok(())
     }
 
-    /// The lowest populated tick of the side's loan grid at or above `search_start`, bounded by
-    /// `grid`'s `maxTick`; `int24.max` when none. The swap path passes the pair's own grid
-    /// (UniPoolPairLiquidateCommit.sol:118).
+    /// The lowest populated loan tick of the side from `search_start` up; `int24.max` when none.
     ///
-    /// port of UniPoolPairState._findLowestTick (UniPoolPairState.sol:701), its bitmap the side's
-    /// `tickBitmap` (and `call.findLowestTick` on the pair's grid).
-    ///
-    /// # Errors
-    ///
-    /// [`bitmap::find_last_set`]'s (none for an `int24` start: its index is below 2^24).
-    pub fn find_lowest_tick(&self, side: Side, search_start: i32, grid: TickGrid) -> Result<i32> {
-        let floor_index = tickmath::bitmap_index(tickmath::max_tick(grid)?)?;
-        let index = bitmap::find_last_set(
-            self.loan_grid(side),
-            tickmath::bitmap_index(search_start)?,
-            floor_index,
-        )?;
-        if index == bitmap::NOT_FOUND {
-            return Ok(INT24_MAX);
-        }
-        tickmath::tick_from_index(U256::from(index))
+    /// port of UniPoolPairState._findLowestTick (UniPoolPairState.sol:701).
+    pub fn find_lowest_tick(&self, side: Side, search_start: i32) -> i32 {
+        let max_tick = self.s.pair.tick_grid.max_tick;
+        self.s
+            .loans(side)
+            .lowest_populated(search_start, max_tick)
+            .map_or(INT24_MAX, |t| t.tick)
     }
 
     /// Whether the side holds an open loan: `lowestTick` is `int24.max` exactly while its loan
     /// bitmap is empty.
     ///
     /// port of UniPoolPairState._hasLoans (UniPoolPairState.sol:717).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn has_loans(&self, side: Side) -> Result<bool> {
-        Ok(self.token(side).lowest_tick != INT24_MAX)
+    pub fn has_loans(&self, side: Side) -> bool {
+        self.token(side).lowest_tick != INT24_MAX
     }
 
     /// The LP total supply the pair keeps.
     ///
     /// port of UniPoolPairUtils._lpSupply (UniPoolPairUtils.sol:209).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn lp_supply(&self) -> Result<U256> {
-        Ok(self.s.pair.lp_supply)
+    pub fn lp_supply(&self) -> U256 {
+        self.s.pair.lp_supply
     }
-
-    /// The loan grid of `side` (`TokenStorage.tick`, `tickVersion`, `tickBitmap`).
-    const fn loan_grid(&self, side: Side) -> &LoanGrid {
-        let [loans0, loans1] = &self.s.loans;
-        match side {
-            Side::Token0 => loans0,
-            Side::Token1 => loans1,
-        }
-    }
-}
-
-/// Solidity's explicit narrowing `uintN(x)` (N < 256): the bits of `mask` (`2^N − 1`), no check.
-fn narrow(x: U256, mask: U256) -> U256 {
-    evm::and(x, mask)
-}
-
-/// `2^72 − 1`, the mask of a `uint72`.
-const MASK_72: U256 = U256::from_limbs([u64::MAX, 0xff, 0, 0]);
-
-/// `2^96 − 1`, the mask of a `uint96`.
-const MASK_96: U256 = U256::from_limbs([u64::MAX, 0xffff_ffff, 0, 0]);
-
-/// `2^128 − 1`, the mask of a `uint128`.
-const MASK_128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
-
-/// `2^160 − 1`, the mask of a `uint160`.
-const MASK_160: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0xffff_ffff, 0]);
-
-/// `2^184 − 1`, the mask of a `uint184`.
-const MASK_184: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0x00ff_ffff_ffff_ffff, 0]);
-
-/// Solidity 0.8's checked `a + b` in a `uintN` type (N = `bits` < 256, `a` and `b` values of that
-/// type): `Panic(0x11)` when the sum needs more than `bits` bits.
-fn checked_add_bits(a: U256, b: U256, bits: usize) -> Result<U256> {
-    let sum = fp::add(a, b)?;
-    if sum.bit_len() > bits {
-        return Err(Revert::Panic(PANIC_OVERFLOW));
-    }
-    Ok(sum)
 }

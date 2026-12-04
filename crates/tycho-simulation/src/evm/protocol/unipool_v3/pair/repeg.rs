@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The swap's repeg: `UniPoolPairRepeg.tweakPriceGuarded` and its closure (the preamble's solve,
-//! oracle advance and profit accrual, the one optional step of `priceScale` toward the oracle, the
-//! spread guard on the committed spot). The liquidation's checkpoint refresh with the oracle
-//! advance is in `repeg_checkpoint.rs`; `tweakPrice`, `forceRepeg`, `donate`, `previewRepeg` and
-//! `_capVirtualPrice` are reached by no swap. The `RepegCommitted` event (`_emitRepegCommitted`,
-//! which reads `s.priceOracle` and cannot revert) is not modelled.
-//!
-//! Ported line by line from `UniPoolPairRepeg.sol`: no `unchecked` block but `_fullMul`'s, which
-//! wraps on purpose; every other operator is checked. The writes land in the state the call
-//! returns.
+//! `UniPoolPairRepeg.tweakPriceGuarded`: the oracle, the LP profit, and the step of the curve's
+//! price scale toward the oracle once the profit covers it.
 
 use ruint::uint;
 
-use crate::evm::protocol::unipool_v3::pair::{
+use super::{
     call::word,
     curve::{self, Priceability},
     fixedpoint::{self as fp, evm, WAD},
@@ -75,11 +67,6 @@ impl Call<'_> {
     /// committed reserves price.
     ///
     /// port of UniPoolPairRepeg.tweakPriceGuarded (UniPoolPairRepeg.sol:108).
-    ///
-    /// # Errors
-    ///
-    /// The source's: the solves', `UniPoolPairVirtualPriceDecreased` on a decrease with no ramp
-    /// debt open, the spread guard's `UniPoolPairExcessiveSpread`, the checked arithmetic.
     pub fn tweak_price_guarded(&mut self, is_token0_out: bool) -> Result<bool> {
         let (priceable, live_spot_wad, price_scale) = self.tweak_price()?;
         self.validate_spreads(is_token0_out, live_spot_wad, price_scale)?;
@@ -96,12 +83,10 @@ impl Call<'_> {
         if !p.priceable {
             return Ok((false, U256::ZERO, U256::ZERO));
         }
-        // uint256 margin = p.virtualPrice.zeroFloorSub(s.allowedExtraProfit)
         let margin = fp::zero_floor_sub(p.virtual_price, word(self.s.pair.allowed_extra_profit));
         // one step per block, frozen on a parked walk
         if self.s.pair.last_step_timestamp < self.now &&
-            !self.parked(true)? &&
-            !self.parked(false)? &&
+            self.s.tx.parked == [false, false] &&
             profit_gate_passed(margin, p.xcp_profit)
         {
             let (committed, live_spot_wad, price_scale) = self.try_repeg(&p)?;
@@ -123,7 +108,6 @@ impl Call<'_> {
             RepegPreamble { price_scale: self.s.pair.price_scale, ..RepegPreamble::default() };
         (p.ann, p.gamma) = self.current_a_gamma()?;
         let [t0, t1] = &self.s.token;
-        // p_.x0 = uint256(s.token0.pricingReserve) * s.precision0
         p.x0 = fp::mul(t0.pricing_reserve, word(self.s.pair.precision0))?;
         // p_.x1 = (uint256(s.token1.pricingReserve) * s.precision1).fullMulDiv(p_.priceScale, WAD)
         p.x1 = fp::full_mul_div(
@@ -139,14 +123,13 @@ impl Call<'_> {
             return Ok(p);
         }
         p.price_oracle = self.update_oracle(p.price_scale)?;
-        // s.lastPrices = p_.liveSpotWad.fullMulDiv(p_.priceScale, WAD)
         self.s.pair.last_prices = fp::full_mul_div(p.live_spot_wad, p.price_scale, WAD)?;
-        p.supply = self.lp_supply()?;
+        p.supply = self.lp_supply();
         let ramp_debt = self.s.pair.future_a_gamma_time;
         (p.virtual_price, p.xcp_profit) =
             self.accrue_profit(p.d_given, p.supply, ramp_debt != 0)?;
         self.s.pair.xcp_profit = p.xcp_profit;
-        self.discharge_ramp_debt()?;
+        self.discharge_ramp_debt();
         p.priceable = true;
         Ok(p)
     }
@@ -285,7 +268,6 @@ impl Call<'_> {
         self.checkpoint_d(c.new_d, p.ann, p.gamma)?;
         self.s.pair.virtual_price = c.new_virtual_price;
         self.s.pair.price_scale = c.p_new;
-        // s.lastStepTimestamp = block.timestamp.toUint40()
         self.s.pair.last_step_timestamp = fp::to_uint40(word(self.now))?;
         self.cache_solved_values(p.ann, p.gamma, p.x0, c.x1, c.new_d)
     }
@@ -295,11 +277,6 @@ impl Call<'_> {
 /// `(virtualPrice, xcpProfit)`.
 ///
 /// port of UniPoolPairRepeg._accrueProfitFrom (UniPoolPairRepeg.sol:467).
-///
-/// # Errors
-///
-/// `_getXcp`'s, the checked arithmetic's and the profit's `FullMulDivFailed`; then
-/// `UniPoolPairVirtualPriceDecreased` on a decrease while no ramp debt is open.
 fn accrue_profit_from(
     base: &ProfitBaseline,
     price_scale: U256,
@@ -314,7 +291,6 @@ fn accrue_profit_from(
     let xcp = curve::get_xcp(d_given, price_scale)?;
     let virtual_price = fp::add(fp::div(fp::mul(WAD, xcp)?, supply)?, U256::ONE)?;
     let xcp_profit = fp::full_mul_div(base.xcp_profit, virtual_price, old_virtual_price)?;
-    // require(virtualPrice_ >= oldVirtualPrice || rampDebtOpen, UniPoolPairVirtualPriceDecreased())
     if virtual_price < old_virtual_price && !base.ramp_debt_open {
         return Err(Revert::UniPoolPairVirtualPriceDecreased);
     }
@@ -338,9 +314,7 @@ fn profit_gate_passed(value: U256, xcp_profit: U256) -> bool {
 /// limb recovers the high limb, with a borrow when it wrapped.
 ///
 /// port of UniPoolPairRepeg._fullMul (UniPoolPairRepeg.sol:503), an `unchecked` block.
-#[must_use]
 pub fn full_mul(x: U256, y: U256) -> (U256, U256) {
-    // uint256 mm = mulmod(x, y, type(uint256).max)
     let mm = evm::mulmod(x, y, U256::MAX);
     let lo = evm::mul(x, y);
     // hi_ = mm - lo_ - (mm < lo_ ? 1 : 0)

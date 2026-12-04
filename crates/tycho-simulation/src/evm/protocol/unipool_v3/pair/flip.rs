@@ -1,36 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! `UniPoolPairFlip.flipOnFill` and the closure a swap reaches (storage-bound): a dead fill's
-//! reserved output split by norm between the cell's pot and the plain members, the pot's tranche
-//! booked into the cell's leg on the other grid at the same tick; and
-//! `UniPoolPairLimitOrder._minTokenAmount`, which the booking reads. The deposits, redemptions,
-//! transfers and previews are reached by no swap and are not ported; the events (`_emitFreshPot`,
-//! `_emitCell`, `State.emitExecBucket`) are not modelled, `emitExecBucket`'s two revert-capable
-//! reads and `OrderFlipped`'s checked `toUint128` kept. No `unchecked` block: every operator is
-//! checked.
+//! `UniPoolPairFlip.flipOnFill`: the share of a filled order's proceeds that belongs to a liquidity
+//! cell rests again on the other side of the same tick.
 
-use crate::evm::protocol::unipool_v3::pair::{
-    bitmap,
+use super::{
     execmath::{self, SLOT_DRAINED, SLOT_FRESH, SLOT_OPEN, SLOT_POT},
     fixedpoint::{self as fp, RAY},
-    tickmath, Call, ExecBucket, Result, Side, U256,
+    Call, ExecBucket, Result, Side, U256,
 };
 
-/// `UniPoolPairFlip.Leg` (UniPoolPairFlip.sol:48): one cell leg as a flip books into it. Its
-/// `value` stays zero on every swap path (`_readPotLeg`) and its `keepIdle` false (only a deposit
-/// sets it): neither is carried.
+/// `UniPoolPairFlip.Leg` (UniPoolPairFlip.sol:48): one cell leg as a flip books into it.
 #[derive(Clone, Copy, Debug, Default)]
 struct Leg {
-    /// `potNorm`: the leg's pot norm at its version.
     pot_norm: U256,
-    /// `factor`: the factor a booking normalizes at.
+    /// The factor a booking normalizes at.
     factor: U256,
-    /// `version`: the leg's version (a `uint232`, a 60-bit leg).
-    version: u64,
-    /// `freshOpen`: whether the leg opens at RAY.
+    /// Whether the leg opens at RAY.
     fresh_open: bool,
-    /// `tag`: the leg's tag.
     tag: u8,
-    /// `isToken0`: the leg's side.
     is_token0: bool,
 }
 
@@ -41,12 +27,6 @@ impl Call<'_> {
     /// fill. `(flipped, kept)`.
     ///
     /// port of UniPoolPairFlip.flipOnFill (UniPoolPairFlip.sol:323).
-    ///
-    /// # Errors
-    ///
-    /// `FullMulDivFailed` on a zero norm; the booking's checked sums and casts;
-    /// `SafeCastLib.Overflow` on a tranche past `uint128` (the event's cast); `Panic(0x01)` on a
-    /// parked destination slot.
     pub fn flip_on_fill(
         &mut self,
         bucket: &ExecBucket,
@@ -69,12 +49,11 @@ impl Call<'_> {
         if flipped.is_zero() {
             return Ok((U256::ZERO, kept));
         }
-        let leg = self.read_pot_leg(!is_token0_out, tick)?;
+        let leg = self.read_pot_leg(!is_token0_out, tick);
         let norm = self.norm_for(&leg, flipped)?;
         self.book(tick, &leg, flipped, norm)?;
         // uint128 value = flipped_.toUint128(): the OrderFlipped event's, checked
         fp::to_uint128(flipped)?;
-        // _emitCell when norm == 0: events only
         Ok((flipped, kept))
     }
 
@@ -86,7 +65,7 @@ impl Call<'_> {
         // if (leg.keepIdle) return 0: never set on a flip
         // round down: the pot never rests above what entered
         let mut norm = execmath::normalize(amount, leg.factor)?;
-        if leg.pot_norm.is_zero() && amount < self.min_token_amount(leg.is_token0)? {
+        if leg.pot_norm.is_zero() && amount < self.min_token_amount(leg.is_token0) {
             norm = U256::ZERO;
         }
         Ok(norm)
@@ -96,19 +75,18 @@ impl Call<'_> {
     /// factor a booking would normalize at.
     ///
     /// port of UniPoolPairFlip._readPotLeg (UniPoolPairFlip.sol:663).
-    fn read_pot_leg(&self, is_token0: bool, tick: i32) -> Result<Leg> {
+    fn read_pot_leg(&self, is_token0: bool, tick: i32) -> Leg {
         let side = Side::of(is_token0);
         let mut leg = Leg { is_token0, ..Leg::default() };
-        (leg.version, leg.tag) = self.s.exec(side).read(tick, false)?;
+        let sub = self.s.exec(side).sub(tick, false);
+        leg.tag = sub.tag;
         // an untagged slot registered nothing at its version, a drained one holds no member nor
         // pot: both open at RAY
         if leg.tag == 0 || leg.tag & SLOT_DRAINED != 0 {
             (leg.fresh_open, leg.factor) = (true, RAY);
-            return Ok(leg);
+            return leg;
         }
-        let bucket = self
-            .s
-            .slot(side, tick, false, leg.version)?;
+        let bucket = &sub.bucket;
         if leg.tag & SLOT_POT != 0 {
             leg.pot_norm = bucket.pot_norm;
         }
@@ -119,7 +97,7 @@ impl Call<'_> {
         } else {
             leg.factor = bucket.remaining_factor;
         }
-        Ok(leg)
+        leg
     }
 
     /// Books `amount` into the leg's pot (`norm`) on its side's dead sub-bucket, or into the cell's
@@ -133,7 +111,6 @@ impl Call<'_> {
         }
         let side = Side::of(leg.is_token0);
         let t = self.s.token_mut(side);
-        // side.orderBalance = (uint256(side.orderBalance) + amount).toUint128()
         t.order_balance = fp::to_uint128(fp::add(t.order_balance, amount)?)?;
         if norm.is_zero() {
             let cell = self.s.cell_mut(tick);
@@ -147,13 +124,9 @@ impl Call<'_> {
         // an untagged or drained slot opens FRESH and a FRESH one stays so: at RAY the norm booked
         // is `amount`
         let fresh = leg.tag == 0 || leg.tag & (SLOT_DRAINED | SLOT_FRESH) != 0;
-        // the slot at TickId(tick, leg.version): the leg's current version (no write moved it since
-        // the read)
-        let bucket = &mut self
-            .s
-            .exec_mut(side)
-            .sub(tick, false)
-            .bucket;
+        let grid = self.s.exec_mut(side);
+        let sub = grid.sub_mut(tick, false);
+        let bucket = &mut sub.bucket;
         if !fresh && leg.fresh_open {
             bucket.remaining_factor = fp::to_uint128(leg.factor)?;
         }
@@ -166,40 +139,30 @@ impl Call<'_> {
             // a drained slot's stale accumulator and plain norm are zeroed, unless it drained
             // FRESH: both are zero
             if leg.tag == SLOT_DRAINED {
-                bucket.clear_drained()?;
+                bucket.clear_drained();
             }
         } else {
             bucket.join_pot(amount)?;
         }
-        let tag = SLOT_OPEN | SLOT_POT | if fresh { SLOT_FRESH } else { 0 };
-        if leg.tag != tag {
-            self.s
-                .exec_mut(side)
-                .set_tag(tick, false, tag)?;
-        }
-        bitmap::set(self.s.exec_mut(side), tickmath::bitmap_index(tick)?)?;
         if !fresh {
-            // State.emitExecBucket (a public library call): its reads that can revert are
-            // Slot._bucketData's (UniPoolPairSlot.sol:371-379), the live-slot assert and the
-            // checked `orderFixedNorm + potNorm`; the event itself is not modelled
-            let bucket = self
-                .s
-                .slot(side, tick, false, leg.version)?;
+            // State.emitExecBucket's reads that can revert (UniPoolPairSlot._bucketData)
             bucket.assert_live_slot()?;
             fp::add(bucket.order_fixed_norm, bucket.pot_norm)?;
         }
+        sub.tag = SLOT_OPEN | SLOT_POT | if fresh { SLOT_FRESH } else { 0 };
+        grid.set_populated(tick, true);
         Ok(())
     }
 
     /// The side's raw native-unit minimum position size (`minTokenAmount0` or `minTokenAmount1`).
     ///
     /// port of UniPoolPairLimitOrder._minTokenAmount (UniPoolPairLimitOrder.sol:709).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn min_token_amount(&self, input_is_token0: bool) -> Result<U256> {
+    pub fn min_token_amount(&self, input_is_token0: bool) -> U256 {
         let p = &self.s.pair;
-        Ok(if input_is_token0 { p.min_token_amount0 } else { p.min_token_amount1 })
+        if input_is_token0 {
+            p.min_token_amount0
+        } else {
+            p.min_token_amount1
+        }
     }
 }

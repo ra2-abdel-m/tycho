@@ -1,43 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The swap preamble's liquidation: `UniPoolPairLiquidate.stabilizeEntryFencedOut`, the swap's
-//! entry (UniPoolPairSwap.sol:112: the accrual, then `liquidateUntilStable`: the idle check, the
-//! plan, the bounded passes, the park verdict, then the parked fence on the OUT side); the exec
-//! walk (`_processLiquidation` and its tick loop, the domain gate, the per-tick ledger settle) and
-//! its view twin (`_computeStableLiquidation` and the projections); the loss legs; the commit
-//! (`UniPoolPairLiquidateCommit.commit`, in `liquidate_commit.rs`) and the plan
-//! (`UniPoolPairLiquidatePreview.planLiquidation`, in `liquidate_preview.rs`); the commit's
-//! write-down calls `UniPoolPairClaim.clampSurplusAdvance` ([`Call::clamp_surplus_advance`]).
+//! `UniPoolPairLiquidate.stabilizeEntryFencedOut`, which runs before every swap: accrue the
+//! interest, liquidate the loans due, and refuse to take out a side left with loans due.
 //!
-//! Ported line by line from `UniPoolPairLiquidate.sol`: the 55 swap-reached functions of the
-//! library, the source's evaluation order and every check kept. Not ported, reached by no swap:
-//! `liquidateExternal`, `stabilize`, `distributeProtocolFees`, `stabilizeEntry`,
-//! `stabilizeEntryFenced`, `stabilizeEntryWithState`, `_computeFencedOut`. Not modelled:
-//! `_emitLiquidatedTick` (the `LiquidatedTick` event, which cannot revert; the write-off
-//! `_settleTickLedger` returns for it is still computed, its checked subtraction kept) and
-//! `State._tagSync` (the `SYNC_DIRTY` transient slot, events only).
-//!
-//! The Solidity memory structs are Rust structs, passed `&mut` exactly where the function writes
-//! them, `&` where it reads them, and by value across an external library call (`commit`,
-//! `planLiquidation`: the ABI copies the arguments and the returns) and where a callee only rebinds
-//! its parameter (`_liquidate`'s `entry`). A memory struct's fields are written in place, as the
-//! source writes through its memory pointer (the gate context's running sums across a walk, the
-//! cross-pass state's projections). A `uint128` field is a [`U256`] holding a value of that width,
-//! its `+=` checked at 128 bits (`add128`); an `int24` is an `i32`. Every operator is checked but
-//! `_liquidateTicksLoop`'s `rawAdd` and `_computeTicksLoop`'s two `unchecked` increments, which
-//! wrap as on chain; a narrowing cast truncates as the EVM does (`low128`, `low96`, `int128_of`). A
-//! loan tick's `tickVersion` is a `uint232` the state holds as a `u64` (a reader refuses one past
-//! 2^64): a bump past it is [`Internal::Unmodeled`], never a wrong word.
+//! The walk is planned on a projection first (the `compute_*`, `preview_*` and `project_*`
+//! functions, the source's view twins), then settled on the state.
 
-use crate::evm::protocol::unipool_v3::pair::{
-    bitmap::{self, NOT_FOUND},
+use super::{
     call::word,
     curve::{Priceability, MAX_X, MIN_X, MIN_X_RATIO},
     fixedpoint::{self as fp, evm, RAY, WAD},
+    lending_ticks::{INT24_MAX, INT24_MIN},
     price_ema::CurveSolve,
-    revert::{Internal, PANIC_OVERFLOW},
-    state::{LoanGrid, State},
+    revert::PANIC_OVERFLOW,
     state_accrual::UpdatedState,
-    supplyindex, tickmath, Call, Result, Revert, Side, TickData, U256,
+    supplyindex, Call, Result, Revert, Side, TickData, U256,
 };
 
 /// `UniPoolPairConstants.PREAMBLE_LIQUIDATION_ITER` (UniPoolPairConstants.sol:27): the tick budget
@@ -48,330 +24,137 @@ pub const PREAMBLE_LIQUIDATION_ITER: u64 = 64;
 /// the bounded convergence.
 pub const PREAMBLE_LIQUIDATION_PASSES: u64 = 8;
 
-/// `type(int24).max`: "no tick" for a walk's last tick and a resume point, "sweep all" for a
-/// threshold.
-pub(crate) const MAX_INT24: i32 = 8_388_607;
-
-/// `type(int24).min`: the threshold of a side without loans, or one to skip.
-pub(crate) const MIN_INT24: i32 = -8_388_608;
-
-/// `type(uint128).max`.
-const MAX_UINT128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
-
-/// `type(uint96).max`.
-const MAX_UINT96: U256 = U256::from_limbs([u64::MAX, 0xffff_ffff, 0, 0]);
-
 /// `type(int128).min` as an `int256` word.
-pub(crate) const MIN_INT128: U256 =
-    U256::from_limbs([0, 0x8000_0000_0000_0000, u64::MAX, u64::MAX]);
-
-/// A `CurveSolve` no solve set (`known` false, every field zero): a memory struct's zero value.
-const UNKNOWN_SOLVE: CurveSolve = CurveSolve {
-    known: false,
-    reserve0: 0,
-    reserve1: 0,
-    status: Priceability::Priced,
-    d: U256::ZERO,
-    live_spot_wad: U256::ZERO,
-    key: None,
-};
-
-/// The zero `EntryTicks` (`known` false).
-const UNKNOWN_ENTRY: EntryTicks =
-    EntryTicks { known: false, tick0: 0, tick1: 0, priced0: false, priced1: false };
-
-/// The zero `PlanSolves`.
-const UNKNOWN_SOLVES: PlanSolves = PlanSolves {
-    settled: UNKNOWN_SOLVE,
-    rebased: UNKNOWN_ENTRY,
-    rebased_reserve0: U256::ZERO,
-    rebased_reserve1: U256::ZERO,
-};
+pub const MIN_INT128: U256 = U256::from_limbs([0, 0x8000_0000_0000_0000, u64::MAX, u64::MAX]);
 
 /// `UniPoolTypes.LiquidationResult` (UniPoolTypes.sol:696): one liquidation's totals per side, the
 /// reserves it leaves, the debt before it, the front loss and the park verdict.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct LiquidationResult {
-    /// `liquidatedTicks0`.
     pub liquidated_ticks0: U256,
-    /// `liquidatedTicks1`.
     pub liquidated_ticks1: U256,
-    /// `totalPositions0`.
-    pub total_positions0: U256,
-    /// `totalPositions1`.
-    pub total_positions1: U256,
-    /// `totalAmount0` (uint128).
-    pub total_amount0: U256,
-    /// `totalAmount1` (uint128).
-    pub total_amount1: U256,
-    /// `totalCollateral0` (uint128).
-    pub total_collateral0: U256,
-    /// `totalCollateral1` (uint128).
-    pub total_collateral1: U256,
-    /// `totalLentCollateral0` (uint128).
-    pub total_lent_collateral0: U256,
-    /// `totalLentCollateral1` (uint128).
-    pub total_lent_collateral1: U256,
-    /// `collateralShares0` (uint128).
-    pub collateral_shares0: U256,
-    /// `collateralShares1` (uint128).
-    pub collateral_shares1: U256,
-    /// `reserve0` (uint128).
-    pub reserve0: U256,
-    /// `reserve1` (uint128).
-    pub reserve1: U256,
-    /// `debtBefore0`.
+    pub total_amount0: U256,          // uint128
+    pub total_amount1: U256,          // uint128
+    pub total_collateral0: U256,      // uint128
+    pub total_collateral1: U256,      // uint128
+    pub total_lent_collateral0: U256, // uint128
+    pub total_lent_collateral1: U256, // uint128
+    pub collateral_shares0: U256,     // uint128
+    pub collateral_shares1: U256,     // uint128
+    pub reserve0: U256,               // uint128
+    pub reserve1: U256,               // uint128
     pub debt_before0: U256,
-    /// `debtBefore1`.
     pub debt_before1: U256,
-    /// `frontLoss0` (uint128).
-    pub front_loss0: U256,
-    /// `frontLoss1` (uint128).
-    pub front_loss1: U256,
-    /// `parked0`.
     pub parked0: bool,
-    /// `parked1`.
     pub parked1: bool,
 }
 
 /// `UniPoolPairLiquidate.EntryTicks` (UniPoolPairLiquidate.sol:181): both sides' walk-entry
 /// thresholds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct EntryTicks {
-    /// `known`.
     pub known: bool,
-    /// `tick0` (int24).
-    pub tick0: i32,
-    /// `tick1` (int24).
-    pub tick1: i32,
-    /// `priced0`.
+    pub tick0: i32, // int24
+    pub tick1: i32, // int24
     pub priced0: bool,
-    /// `priced1`.
     pub priced1: bool,
 }
 
 /// `UniPoolPairLiquidate.PlanSolves` (UniPoolPairLiquidate.sol:197): what the walk plan solved,
 /// handed to the commit it admits.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct PlanSolves {
-    /// `settled`.
     pub settled: CurveSolve,
-    /// `rebased`.
     pub rebased: EntryTicks,
-    /// `rebasedReserve0` (uint128).
-    pub rebased_reserve0: U256,
-    /// `rebasedReserve1` (uint128).
-    pub rebased_reserve1: U256,
+    pub rebased_reserve0: U256, // uint128
+    pub rebased_reserve1: U256, // uint128
 }
 
 /// `UniPoolPairLiquidate.SideProjection` (UniPoolPairLiquidate.sol:79): one side's projected
 /// post-settle ledger in the view twin, every field a `uint256`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SideProjection {
-    /// `scaledBorrow`.
     pub scaled_borrow: U256,
-    /// `totalBorrowed`.
     pub total_borrowed: U256,
-    /// `reserveShares`.
     pub reserve_shares: U256,
-    /// `totalSupplyShares`.
     pub total_supply_shares: U256,
-    /// `frontedYield`.
     pub fronted_yield: U256,
-    /// `reserveDust`.
     pub reserve_dust: U256,
-    /// `reserveDustFraction`.
     pub reserve_dust_fraction: U256,
-    /// `supplyIndex`.
     pub supply_index: U256,
-    /// `interestMultiplier`.
     pub interest_multiplier: U256,
-    /// `unrealizedInterestCut`.
     pub unrealized_interest_cut: U256,
-    /// `interestCutFraction`.
     pub interest_cut_fraction: U256,
-    /// `seniorPrincipal`.
     pub senior_principal: U256,
-    /// `lentCollatTotal`.
     pub lent_collat_total: U256,
 }
 
 /// `UniPoolPairLiquidate.PreviewPass` (UniPoolPairLiquidate.sol:109): the preview's cross-pass
 /// state.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[expect(clippy::struct_excessive_bools, reason = "the source's memory struct")]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct PreviewPass {
-    /// `p0`.
     pub p0: SideProjection,
-    /// `p1`.
     pub p1: SideProjection,
-    /// `last0` (int24).
-    pub last0: i32,
-    /// `last1` (int24).
-    pub last1: i32,
-    /// `armedWork`.
+    pub last0: i32, // int24
+    pub last1: i32, // int24
     pub armed_work: bool,
-    /// `leftDomain`.
     pub left_domain: bool,
-    /// `liq0`.
     pub liq0: bool,
-    /// `liq1`.
     pub liq1: bool,
-    /// `solves`.
     pub solves: PlanSolves,
 }
 
 /// `UniPoolPairLiquidate.LiquidationEffects` (UniPoolPairLiquidate.sol:47): one walk's accumulator.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 struct LiquidationEffects {
-    /// `totalLoans`.
-    total_loans: U256,
-    /// `decreaseBorrowedReserve` (uint128).
-    decrease_borrowed_reserve: U256,
-    /// `increaseCollateralReserve` (uint128).
-    increase_collateral_reserve: U256,
-    /// `increaseLentCollateralReserve` (uint128).
-    increase_lent_collateral_reserve: U256,
-    /// `seizedCollateralShares` (uint128).
-    seized_collateral_shares: U256,
-    /// `realizedFeeBefore`.
+    decrease_borrowed_reserve: U256,        // uint128
+    increase_collateral_reserve: U256,      // uint128
+    increase_lent_collateral_reserve: U256, // uint128
+    seized_collateral_shares: U256,         // uint128
     realized_fee_before: U256,
-    /// `unrealizedCutBefore`.
     unrealized_cut_before: U256,
-    /// `unpaidBefore`.
     unpaid_before: U256,
-    /// `scaledDebtRemoved`.
     scaled_debt_removed: U256,
-    /// `scaledBorrow`.
     scaled_borrow: U256,
-    /// `totalBorrowedBefore`.
     total_borrowed_before: U256,
-    /// `interestMultiplier`.
     interest_multiplier: U256,
-    /// `protocolFeesAccumulated` (uint128).
-    protocol_fees_accumulated: U256,
+    protocol_fees_accumulated: U256, // uint128
 }
 
 /// `UniPoolPairLiquidate.GateBasis` (UniPoolPairLiquidate.sol:132): the walk-entry ledger the
 /// gate's front-loss projection prices off.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 struct GateBasis {
-    /// `front`.
     front: U256,
-    /// `scaledBorrow`.
     scaled_borrow: U256,
-    /// `totalBorrowed`.
     total_borrowed: U256,
-    /// `interestCut`.
     interest_cut: U256,
-    /// `interestCutFraction`.
     interest_cut_fraction: U256,
-    /// `multiplier`.
     multiplier: U256,
-    /// `seniorBook`.
     senior_book: bool,
 }
 
 /// `UniPoolPairLiquidate.GateContext` (UniPoolPairLiquidate.sol:160): one side's domain-gate
 /// context.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 struct GateContext {
-    /// `armed`.
     armed: bool,
-    /// `isToken0`.
     is_token0: bool,
-    /// `baseBorrowed` (uint128).
-    base_borrowed: U256,
-    /// `baseCollateral` (uint128).
-    base_collateral: U256,
-    /// `precision0`.
+    base_borrowed: U256,   // uint128
+    base_collateral: U256, // uint128
     precision0: U256,
-    /// `precision1`.
     precision1: U256,
-    /// `priceScale`.
     price_scale: U256,
-    /// `seniorBook`.
     senior_book: bool,
-    /// `consumedDead`.
     consumed_dead: U256,
-    /// `consumedScaledDebt`.
     consumed_scaled_debt: U256,
-    /// `basis`.
     basis: GateBasis,
 }
 
-/// Solidity's checked `a + b` on two `uint128` operands: `Panic(0x11)` past `type(uint128).max`.
-pub(crate) fn add128(a: U256, b: U256) -> Result<U256> {
-    let z = fp::add(a, b)?;
-    if z > MAX_UINT128 {
-        return Err(Revert::Panic(PANIC_OVERFLOW));
-    }
-    Ok(z)
-}
-
-/// The explicit `uint128(x)`: the low 128 bits.
-pub(crate) fn low128(x: U256) -> U256 {
-    x & MAX_UINT128
-}
-
-/// The explicit `uint96(x)`: the low 96 bits.
-pub(crate) fn low96(x: U256) -> U256 {
-    x & MAX_UINT96
-}
-
-/// The explicit `int128(x)` of an `int256` or `uint128` word: its low 128 bits, sign-extended to
-/// the `int256` word the state holds an `int128` in.
-pub(crate) fn int128_of(x: U256) -> U256 {
-    let low = x & MAX_UINT128;
-    if x.bit(127) {
-        low | !MAX_UINT128
-    } else {
-        low
-    }
-}
-
 /// Whether the `int256` word `x` is above zero (`frontSigned > 0`).
-pub(crate) fn positive(x: U256) -> bool {
+pub fn positive(x: U256) -> bool {
     !evm::is_neg(x) && !x.is_zero()
-}
-
-/// A `uint128` value as the ABI's `uint128` argument: the identity on a field that holds one (its
-/// low 128 bits).
-pub(crate) fn abi_u128(x: U256) -> u128 {
-    u128::try_from(low128(x)).unwrap_or_default()
-}
-
-/// An `int24` result of unchecked arithmetic: the low 24 bits, sign-extended.
-const fn wrap_int24(v: i32) -> i32 {
-    v.wrapping_shl(8).wrapping_shr(8)
-}
-
-/// `TokenStorage.tick`, `tickVersion` and `tickBitmap` of `side`: its loan grid.
-const fn loan_grid(s: &State, side: Side) -> &LoanGrid {
-    let [loans0, loans1] = &s.loans;
-    match side {
-        Side::Token0 => loans0,
-        Side::Token1 => loans1,
-    }
-}
-
-/// The loan grid of `side`, for a writer.
-const fn loan_grid_mut(s: &mut State, side: Side) -> &mut LoanGrid {
-    let [loans0, loans1] = &mut s.loans;
-    match side {
-        Side::Token0 => loans0,
-        Side::Token1 => loans1,
-    }
-}
-
-/// `token.tick[_calcTickId(tick, token.tickVersion[tick])]`: the tick's `TickData` at its current
-/// version, zero for a tick the grid does not hold (all its storage is zero).
-fn data_at(g: &LoanGrid, tick: i32) -> TickData {
-    g.ticks
-        .binary_search_by(|t| t.tick.cmp(&tick))
-        .ok()
-        .and_then(|i| g.ticks.get(i))
-        .map(|t| t.data)
-        .unwrap_or_default()
 }
 
 impl Call<'_> {
@@ -381,10 +164,6 @@ impl Call<'_> {
     /// side's spend never opens this side's fence.
     ///
     /// port of UniPoolPairLiquidate.stabilizeEntryFencedOut (UniPoolPairLiquidate.sol:286).
-    ///
-    /// # Errors
-    ///
-    /// `UniPoolPairLiquidationParked` on a parked OUT side; the accrual's and the settle's reverts.
     pub fn stabilize_entry_fenced_out(&mut self, is_token0_out: bool) -> Result<()> {
         let state = self.update_state()?;
         let mut res = self.liquidate_until_stable(&state)?;
@@ -395,7 +174,6 @@ impl Call<'_> {
             (res.parked0, res.parked1) = (false, false);
             self.park_ticks_due_at_commit(&mut res, &state)?;
         }
-        // require(!(isToken0Out ? res.parked0 : res.parked1), UniPoolPairLiquidationParked())
         let parked = if is_token0_out { res.parked0 } else { res.parked1 };
         if parked {
             return Err(Revert::UniPoolPairLiquidationParked);
@@ -408,10 +186,6 @@ impl Call<'_> {
     /// checkpoint: `(result, unpriceable)`.
     ///
     /// port of UniPoolPairLiquidate._liquidate (UniPoolPairLiquidate.sol:317).
-    ///
-    /// # Errors
-    ///
-    /// The thresholds', the walks', the commit's and the checkpoint refresh's reverts.
     pub fn liquidate(
         &mut self,
         max_iter: U256,
@@ -434,14 +208,12 @@ impl Call<'_> {
             self.process_liquidation(true, max_iter, entry.tick0, entry.priced0, &mut result)?;
         let last_liq_tick1 =
             self.process_liquidation(false, max_iter, entry.tick1, entry.priced1, &mut result)?;
-        if last_liq_tick0 != MAX_INT24 || last_liq_tick1 != MAX_INT24 {
-            // result_ = LiquidateCommit.commit(lastLiqTick0, lastLiqTick1, result_): the external
-            // call's returned copy
-            result = self.commit_liquidation(last_liq_tick0, last_liq_tick1, result)?;
+        if last_liq_tick0 != INT24_MAX || last_liq_tick1 != INT24_MAX {
+            self.commit_liquidation(last_liq_tick0, last_liq_tick1, &result)?;
             // the plan solved the reserves this commit leaves: its cold solve serves the checkpoint
             // re-solve
-            if self.token(Side::Token0).pricing_reserve == U256::from(settled.reserve0) &&
-                self.token(Side::Token1).pricing_reserve == U256::from(settled.reserve1)
+            if self.token(Side::Token0).pricing_reserve == settled.reserve0 &&
+                self.token(Side::Token1).pricing_reserve == settled.reserve1
             {
                 self.seed_spot_cache(settled);
             }
@@ -452,12 +224,11 @@ impl Call<'_> {
 
     /// Re-baselines `D`, the virtual price, the profit checkpoint and the repeg oracle to the
     /// committed reserves; false when they are outside the priceable domain (the checkpoint kept,
-    /// flagged unsolved). The oracle-group tag it sets on success is `SYNC_DIRTY`'s (events only).
+    /// flagged unsolved).
     ///
     /// port of UniPoolPairLiquidate._refreshCurveCheckpoint (UniPoolPairLiquidate.sol:353).
     fn refresh_curve_checkpoint(&mut self) -> Result<bool> {
-        // ok_ = Repeg.refreshCheckpoint(s, Utils._lpSupply(s))
-        let supply = self.lp_supply()?;
+        let supply = self.lp_supply();
         self.refresh_checkpoint(supply)
     }
 
@@ -466,21 +237,16 @@ impl Call<'_> {
     /// transaction; the aggregated result.
     ///
     /// port of UniPoolPairLiquidate.liquidateUntilStable (UniPoolPairLiquidate.sol:379).
-    ///
-    /// # Errors
-    ///
-    /// `UniPoolPairLiquidationUnpriceable` when an admitted plan's last commit failed the re-solve;
-    /// the due check's, the plan's, the passes' and the commits' reverts.
     pub fn liquidate_until_stable(&mut self, state: &UpdatedState) -> Result<LiquidationResult> {
         let mut result = LiquidationResult::default();
         // with no tick due on either side neither the plan nor the settle previews or settles
         // anything: skip both
         let (status, tick0, tick1) = self.park_ticks_due_at_commit(&mut result, state)?;
         if !result.parked0 && !result.parked1 {
-            self.set_parked(false, false)?;
+            self.s.tx.parked = [false, false];
             return Ok(result);
         }
-        let entry = self.seeded_entry_ticks(status, tick0, tick1)?;
+        let entry = self.seeded_entry_ticks(status, tick0, tick1);
         self.settle_until_stable(state, entry)
     }
 
@@ -495,11 +261,11 @@ impl Call<'_> {
         entry: EntryTicks,
     ) -> Result<LiquidationResult> {
         let budget = U256::from(PREAMBLE_LIQUIDATION_ITER);
-        let (planned, admits, work0, work1, solves) = self.plan(budget, state, true, entry)?;
+        let (planned, admits, work0, work1, solves) = self.plan(budget, state, entry)?;
         if planned && !admits {
             // plan-first park: a walk the reserves cannot absorb without leaving the domain is
             // refused before any tick settles
-            self.set_parked(work0, work1)?;
+            self.s.tx.parked = [work0, work1];
             return Ok(self.parked_result(work0, work1));
         }
         let (mut result, mut unpriceable) =
@@ -540,7 +306,7 @@ impl Call<'_> {
         result.reserve0 = self.token(Side::Token0).pricing_reserve;
         result.reserve1 = self.token(Side::Token1).pricing_reserve;
         // the verdict outlives this frame: the front ceilings and the repeg read it
-        self.set_parked(result.parked0, result.parked1)?;
+        self.s.tx.parked = [result.parked0, result.parked1];
         // require(!planned || !unpriceable, UniPoolPairLiquidationUnpriceable())
         if planned && unpriceable {
             return Err(Revert::UniPoolPairLiquidationUnpriceable);
@@ -562,24 +328,10 @@ impl Call<'_> {
     ) -> Result<bool> {
         // (second, unpriceable_) = _liquidate(maxIter, state, _rebasedEntry(solves),
         // solves.settled): the arguments first, on the committed reserves
-        let entry = self.rebased_entry(solves)?;
+        let entry = self.rebased_entry(solves);
         let (second, unpriceable) = self.liquidate(max_iter, state, entry, &solves.settled)?;
         result.liquidated_ticks0 = fp::add(result.liquidated_ticks0, second.liquidated_ticks0)?;
         result.liquidated_ticks1 = fp::add(result.liquidated_ticks1, second.liquidated_ticks1)?;
-        result.total_positions0 = fp::add(result.total_positions0, second.total_positions0)?;
-        result.total_positions1 = fp::add(result.total_positions1, second.total_positions1)?;
-        result.total_amount0 = add128(result.total_amount0, second.total_amount0)?;
-        result.total_amount1 = add128(result.total_amount1, second.total_amount1)?;
-        result.total_collateral0 = add128(result.total_collateral0, second.total_collateral0)?;
-        result.total_collateral1 = add128(result.total_collateral1, second.total_collateral1)?;
-        result.total_lent_collateral0 =
-            add128(result.total_lent_collateral0, second.total_lent_collateral0)?;
-        result.total_lent_collateral1 =
-            add128(result.total_lent_collateral1, second.total_lent_collateral1)?;
-        result.collateral_shares0 = add128(result.collateral_shares0, second.collateral_shares0)?;
-        result.collateral_shares1 = add128(result.collateral_shares1, second.collateral_shares1)?;
-        result.front_loss0 = add128(result.front_loss0, second.front_loss0)?;
-        result.front_loss1 = add128(result.front_loss1, second.front_loss1)?;
         // the LAST walk's outcome, not the OR
         result.parked0 = second.parked0;
         result.parked1 = second.parked1;
@@ -599,8 +351,8 @@ impl Call<'_> {
     ) -> Result<(Priceability, i32, i32)> {
         result.reserve0 = self.token(Side::Token0).pricing_reserve;
         result.reserve1 = self.token(Side::Token1).pricing_reserve;
-        let loans0 = self.has_loans(Side::Token0)?;
-        let loans1 = self.has_loans(Side::Token1)?;
+        let loans0 = self.has_loans(Side::Token0);
+        let loans1 = self.has_loans(Side::Token1);
         // a pool with no open loan has no tick to find due, so it pays no solve
         if !loans0 && !loans1 {
             return Ok((Priceability::Priced, 0, 0));
@@ -613,12 +365,12 @@ impl Call<'_> {
         if status == Priceability::OutOfRatio {
             (tick0, tick1) = self.out_of_ratio_ticks(result, loans0, loans1)?;
         }
-        let start0 = self.resume_tick(Side::Token0, MAX_INT24)?;
-        if self.tick_due(Side::Token0, start0, tick0)? {
+        let start0 = self.resume_tick(Side::Token0, INT24_MAX)?;
+        if self.tick_due(Side::Token0, start0, tick0) {
             result.parked0 = true;
         }
-        let start1 = self.resume_tick(Side::Token1, MAX_INT24)?;
-        if self.tick_due(Side::Token1, start1, tick1)? {
+        let start1 = self.resume_tick(Side::Token1, INT24_MAX)?;
+        if self.tick_due(Side::Token1, start1, tick1) {
             result.parked1 = true;
         }
         Ok((status, tick0, tick1))
@@ -628,19 +380,14 @@ impl Call<'_> {
     /// side's gate arms only with a loan open and the reserves `Priced`.
     ///
     /// port of UniPoolPairLiquidate._seededEntryTicks (UniPoolPairLiquidate.sol:549).
-    fn seeded_entry_ticks(
-        &self,
-        status: Priceability,
-        tick0: i32,
-        tick1: i32,
-    ) -> Result<EntryTicks> {
-        Ok(EntryTicks {
+    fn seeded_entry_ticks(&self, status: Priceability, tick0: i32, tick1: i32) -> EntryTicks {
+        EntryTicks {
             known: true,
             tick0,
             tick1,
-            priced0: self.has_loans(Side::Token0)? && status == Priceability::Priced,
-            priced1: self.has_loans(Side::Token1)? && status == Priceability::Priced,
-        })
+            priced0: self.has_loans(Side::Token0) && status == Priceability::Priced,
+            priced1: self.has_loans(Side::Token1) && status == Priceability::Priced,
+        }
     }
 
     /// The walk plan's verdict (`planLiquidation`); a pool with no open loan plans nothing.
@@ -651,39 +398,38 @@ impl Call<'_> {
         &self,
         budget: U256,
         state: &UpdatedState,
-        until_stable: bool,
         entry: EntryTicks,
     ) -> Result<(bool, bool, bool, bool, PlanSolves)> {
-        if !self.has_loans(Side::Token0)? && !self.has_loans(Side::Token1)? {
-            return Ok((false, true, false, false, UNKNOWN_SOLVES));
+        if !self.has_loans(Side::Token0) && !self.has_loans(Side::Token1) {
+            return Ok((false, true, false, false, PlanSolves::default()));
         }
-        self.plan_liquidation(budget, state, until_stable, entry)
+        self.plan_liquidation(budget, state, entry)
     }
 
     /// The plan's second-pass thresholds when the commit holds the reserves they priced (a side the
     /// commit emptied prices as `_entryTicks` prices a loan-free side), else unknown ones.
     ///
     /// port of UniPoolPairLiquidate._rebasedEntry (UniPoolPairLiquidate.sol:588).
-    fn rebased_entry(&self, solves: &PlanSolves) -> Result<EntryTicks> {
+    fn rebased_entry(&self, solves: &PlanSolves) -> EntryTicks {
         let rebased = solves.rebased;
         if !rebased.known ||
             self.token(Side::Token0).pricing_reserve != solves.rebased_reserve0 ||
             self.token(Side::Token1).pricing_reserve != solves.rebased_reserve1
         {
-            return Ok(UNKNOWN_ENTRY);
+            return EntryTicks::default();
         }
-        let mut entry = EntryTicks { known: true, ..UNKNOWN_ENTRY };
-        (entry.tick0, entry.priced0) = if self.has_loans(Side::Token0)? {
+        let mut entry = EntryTicks { known: true, ..Default::default() };
+        (entry.tick0, entry.priced0) = if self.has_loans(Side::Token0) {
             (rebased.tick0, rebased.priced0)
         } else {
-            (MIN_INT24, false)
+            (INT24_MIN, false)
         };
-        (entry.tick1, entry.priced1) = if self.has_loans(Side::Token1)? {
+        (entry.tick1, entry.priced1) = if self.has_loans(Side::Token1) {
             (rebased.tick1, rebased.priced1)
         } else {
-            (MIN_INT24, false)
+            (INT24_MIN, false)
         };
-        Ok(entry)
+        entry
     }
 
     /// A refused plan's result: the named sides parked at the untouched committed reserves.
@@ -703,25 +449,21 @@ impl Call<'_> {
     /// `int24.min` for a side without loans: `(entry, solve)`, the raw solve they priced off.
     ///
     /// port of UniPoolPairLiquidate._entryTicks (UniPoolPairLiquidate.sol:625).
-    ///
-    /// # Errors
-    ///
-    /// The lending ticks' and the orientation's reverts.
     pub fn entry_ticks(
         &self,
         state: &UpdatedState,
         result: &LiquidationResult,
     ) -> Result<(EntryTicks, CurveSolve)> {
-        let mut entry = EntryTicks { known: true, ..UNKNOWN_ENTRY };
-        let loans0 = self.has_loans(Side::Token0)?;
-        let loans1 = self.has_loans(Side::Token1)?;
+        let mut entry = EntryTicks { known: true, ..Default::default() };
+        let loans0 = self.has_loans(Side::Token0);
+        let loans1 = self.has_loans(Side::Token1);
         if !loans0 && !loans1 {
-            (entry.tick0, entry.tick1) = (MIN_INT24, MIN_INT24);
-            return Ok((entry, UNKNOWN_SOLVE));
+            (entry.tick0, entry.tick1) = (INT24_MIN, INT24_MIN);
+            return Ok((entry, CurveSolve::default()));
         }
         let (status, tick0, tick1, solve) = self.lending_ticks(
-            abi_u128(result.reserve0),
-            abi_u128(result.reserve1),
+            result.reserve0,
+            result.reserve1,
             if loans0 { state.interest_multiplier0 } else { U256::ZERO },
             if loans1 { state.interest_multiplier1 } else { U256::ZERO },
         )?;
@@ -742,10 +484,6 @@ impl Call<'_> {
     /// none).
     ///
     /// port of UniPoolPairLiquidate._processLiquidation (UniPoolPairLiquidate.sol:877).
-    ///
-    /// # Errors
-    ///
-    /// The debt aggregate's, the walk's and its checked sums' reverts.
     pub fn process_liquidation(
         &mut self,
         is_token0: bool,
@@ -754,9 +492,9 @@ impl Call<'_> {
         armed: bool,
         result: &mut LiquidationResult,
     ) -> Result<i32> {
-        let mut last_liquidated_tick = MAX_INT24;
+        let mut last_liquidated_tick = INT24_MAX;
         let side = Side::of(is_token0);
-        if !self.has_loans(side)? {
+        if !self.has_loans(side) {
             return Ok(last_liquidated_tick);
         }
         let t = *self.token(side);
@@ -778,7 +516,7 @@ impl Call<'_> {
         effects.realized_fee_before = supplyindex::realized_fee_reserve(
             t.protocol_fees_accumulated,
             effects.unrealized_cut_before,
-        )?;
+        );
         effects.unpaid_before = fp::zero_floor_sub(
             if is_token0 { result.debt_before0 } else { result.debt_before1 },
             t.total_borrowed,
@@ -801,7 +539,7 @@ impl Call<'_> {
         )?;
         // token0 loans posted token1 collateral: the walk releases it from the other side's
         // collateralBalance
-        if last_liquidated_tick != MAX_INT24 {
+        if last_liquidated_tick != INT24_MAX {
             self.write_walk_ledger(side, Side::of(!is_token0), &effects);
         }
         Ok(last_liquidated_tick)
@@ -869,34 +607,28 @@ impl Call<'_> {
         effects: &mut LiquidationEffects,
         result: &mut LiquidationResult,
     ) -> Result<i32> {
-        let mut last_liquidated_tick = MAX_INT24;
+        let mut last_liquidated_tick = INT24_MAX;
         let mut parked = false;
         let mut iterations = U256::ZERO;
         let mut i_tick = start_tick;
-        // the threshold bounds the search: no populated tick above it is due
-        let floor_index = tickmath::bitmap_index(current_tick)?;
-        loop {
-            let index = bitmap::find_last_set(
-                loan_grid(self.s, side),
-                tickmath::bitmap_index(i_tick)?,
-                floor_index,
-            )?;
-            // the search's exhaustion means the backlog is DRAINED at this threshold
-            if index == NOT_FOUND {
-                break;
-            }
-            i_tick = tickmath::tick_from_index(U256::from(index))?;
+        // the threshold bounds the search: no populated tick above it is due. Its exhaustion means
+        // the backlog is DRAINED at this threshold
+        while let Some(found) = self
+            .s
+            .loans(side)
+            .lowest_populated(i_tick, current_tick)
+        {
+            i_tick = found.tick;
             // budget checked BEFORE the commit and only once a due tick is in hand
             if !iterations.is_zero() && iterations >= max_iter {
                 parked = true;
                 break;
             }
-            if !self.process_tick_liquidation(side, gate, i_tick, index, effects)? {
+            if !self.process_tick_liquidation(side, gate, i_tick, effects)? {
                 parked = true;
                 break;
             }
             last_liquidated_tick = i_tick;
-            // iterations = iterations.rawAdd(1)
             iterations = evm::add(iterations, U256::ONE);
         }
         if parked {
@@ -915,10 +647,6 @@ impl Call<'_> {
     /// accumulating the walks.
     ///
     /// port of UniPoolPairLiquidate._computeStableLiquidation (UniPoolPairLiquidate.sol:1170).
-    ///
-    /// # Errors
-    ///
-    /// The seeding's, the walks', the projections' and the thresholds' reverts.
     pub fn compute_stable_liquidation(
         &self,
         max_iter: U256,
@@ -928,7 +656,7 @@ impl Call<'_> {
     ) -> Result<PreviewPass> {
         let mut pass = self.seed_preview(state)?;
         self.compute_preview_pass(max_iter, &entry, result, &mut pass)?;
-        if pass.last0 == MAX_INT24 && pass.last1 == MAX_INT24 {
+        if pass.last0 == INT24_MAX && pass.last1 == INT24_MAX {
             return Ok(pass);
         }
         let mut spent = fp::add(result.liquidated_ticks0, result.liquidated_ticks1)?;
@@ -990,47 +718,14 @@ impl Call<'_> {
         Ok(entry)
     }
 
-    /// The view twin of the keeper's single pass; `result` pre-seeded with the storage reserves.
-    ///
-    /// port of UniPoolPairLiquidate._computeSinglePass (UniPoolPairLiquidate.sol:1237).
-    ///
-    /// # Errors
-    ///
-    /// The seeding's, the walks' and the projections' reverts.
-    pub fn compute_single_pass(
-        &self,
-        max_iter: U256,
-        state: &UpdatedState,
-        result: &mut LiquidationResult,
-        entry: EntryTicks,
-    ) -> Result<PreviewPass> {
-        let mut pass = self.seed_preview(state)?;
-        self.compute_preview_pass(max_iter, &entry, result, &mut pass)?;
-        Ok(pass)
-    }
-
     /// Both sides' storage-seeded projections, each walk starting at its `lowestTick`
     /// (`int24.max`): the first pass's walk entry.
     ///
     /// port of UniPoolPairLiquidate._seedPreview (UniPoolPairLiquidate.sol:1271).
-    ///
-    /// # Errors
-    ///
-    /// The accrual preview's and the reserve fold's reverts.
     pub fn seed_preview(&self, state: &UpdatedState) -> Result<PreviewPass> {
         let p0 = self.seed_projection(Side::Token0, state.interest_multiplier0)?;
         let p1 = self.seed_projection(Side::Token1, state.interest_multiplier1)?;
-        Ok(PreviewPass {
-            p0,
-            p1,
-            last0: MAX_INT24,
-            last1: MAX_INT24,
-            armed_work: false,
-            left_domain: false,
-            liq0: false,
-            liq1: false,
-            solves: UNKNOWN_SOLVES,
-        })
+        Ok(PreviewPass { p0, p1, last0: INT24_MAX, last1: INT24_MAX, ..Default::default() })
     }
 
     /// One previewed pass: both walks, then the commit's twin (seizure credits, then junior
@@ -1071,8 +766,8 @@ impl Call<'_> {
         let (last1, effects1) =
             self.compute_liquidation(false, max_iter, entry.tick1, entry.priced1, result, pass)?;
         // per-pass, never the carried resume point
-        pass.liq0 = last0 != MAX_INT24;
-        pass.liq1 = last1 != MAX_INT24;
+        pass.liq0 = last0 != INT24_MAX;
+        pass.liq1 = last1 != INT24_MAX;
         if pass.liq0 {
             pass.last0 = last0;
         }
@@ -1142,14 +837,14 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairLiquidate._resumeTick (UniPoolPairLiquidate.sol:1568).
     fn resume_tick(&self, side: Side, last_tick: i32) -> Result<i32> {
-        if last_tick == MAX_INT24 {
+        if last_tick == INT24_MAX {
             return Ok(self.token(side).lowest_tick);
         }
         // lastTick + 1: a checked int24 addition
         let next = last_tick
             .checked_add(1)
             .ok_or(Revert::Panic(PANIC_OVERFLOW))?;
-        if next > MAX_INT24 {
+        if next > INT24_MAX {
             return Err(Revert::Panic(PANIC_OVERFLOW));
         }
         Ok(next)
@@ -1160,10 +855,6 @@ impl Call<'_> {
     /// `result`; the raw solve the thresholds priced off.
     ///
     /// port of UniPoolPairLiquidate._parkTicksDue (UniPoolPairLiquidate.sol:1581).
-    ///
-    /// # Errors
-    ///
-    /// The thresholds' reverts; `Panic(0x11)` from a resume point past `int24`.
     pub fn park_ticks_due(
         &self,
         state: &UpdatedState,
@@ -1173,11 +864,11 @@ impl Call<'_> {
     ) -> Result<CurveSolve> {
         let (entry, solve) = self.entry_ticks(state, result)?;
         let start0 = self.resume_tick(Side::Token0, last0)?;
-        if self.tick_due(Side::Token0, start0, entry.tick0)? {
+        if self.tick_due(Side::Token0, start0, entry.tick0) {
             result.parked0 = true;
         }
         let start1 = self.resume_tick(Side::Token1, last1)?;
-        if self.tick_due(Side::Token1, start1, entry.tick1)? {
+        if self.tick_due(Side::Token1, start1, entry.tick1) {
             result.parked1 = true;
         }
         Ok(solve)
@@ -1187,16 +878,15 @@ impl Call<'_> {
     /// `current_tick`.
     ///
     /// port of UniPoolPairLiquidate._tickDue (UniPoolPairLiquidate.sol:1598).
-    fn tick_due(&self, side: Side, start_tick: i32, current_tick: i32) -> Result<bool> {
-        if !self.has_loans(side)? || start_tick > current_tick {
-            return Ok(false);
+    fn tick_due(&self, side: Side, start_tick: i32, current_tick: i32) -> bool {
+        if !self.has_loans(side) || start_tick > current_tick {
+            return false;
         }
         // the threshold bounds the search: a populated tick above it is not due
-        Ok(bitmap::find_last_set(
-            loan_grid(self.s, side),
-            tickmath::bitmap_index(start_tick)?,
-            tickmath::bitmap_index(current_tick)?,
-        )? != NOT_FOUND)
+        self.s
+            .loans(side)
+            .lowest_populated(start_tick, current_tick)
+            .is_some()
     }
 
     /// The view twin of [`Call::process_liquidation`]: one side's previewed walk from its resume
@@ -1212,10 +902,10 @@ impl Call<'_> {
         result: &mut LiquidationResult,
         pass: &PreviewPass,
     ) -> Result<(i32, LiquidationEffects)> {
-        let mut last_tick = MAX_INT24;
+        let mut last_tick = INT24_MAX;
         let mut effects = LiquidationEffects::default();
         let side = Side::of(is_token0);
-        if !self.has_loans(side)? {
+        if !self.has_loans(side) {
             return Ok((last_tick, effects));
         }
         let i_tick = self.resume_tick(side, if is_token0 { pass.last0 } else { pass.last1 })?;
@@ -1251,30 +941,27 @@ impl Call<'_> {
         effects: &mut LiquidationEffects,
         result: &mut LiquidationResult,
     ) -> Result<i32> {
-        let mut last_tick = MAX_INT24;
+        let mut last_tick = INT24_MAX;
         let mut parked = false;
         let mut iterations = U256::ZERO;
         let mut i_tick = start_tick;
-        let grid = loan_grid(self.s, side);
-        let floor_index = tickmath::bitmap_index(current_tick)?;
-        loop {
-            let index = bitmap::find_last_set(grid, tickmath::bitmap_index(i_tick)?, floor_index)?;
-            if index == NOT_FOUND {
-                break;
-            }
-            i_tick = tickmath::tick_from_index(U256::from(index))?;
+        while let Some(found) = self
+            .s
+            .loans(side)
+            .lowest_populated(i_tick, current_tick)
+        {
+            i_tick = found.tick;
             if !iterations.is_zero() && iterations >= max_iter {
                 parked = true;
                 break;
             }
-            if !compute_tick_liquidation(grid, gate, i_tick, effects)? {
+            if !compute_tick_liquidation(&found.data, gate, effects)? {
                 parked = true;
                 break;
             }
             last_tick = i_tick;
-            // unchecked { iterations++; iTick++; }: both wrap
             iterations = evm::add(iterations, U256::ONE);
-            i_tick = wrap_int24(i_tick.wrapping_add(1));
+            i_tick += 1;
         }
         if parked {
             if gate.is_token0 {
@@ -1298,9 +985,9 @@ impl Call<'_> {
         loans1: bool,
     ) -> Result<(i32, i32)> {
         let tick0 =
-            if loans0 { self.out_of_ratio_orientation_tick(true, result)? } else { MIN_INT24 };
+            if loans0 { self.out_of_ratio_orientation_tick(true, result)? } else { INT24_MIN };
         let tick1 =
-            if loans1 { self.out_of_ratio_orientation_tick(false, result)? } else { MIN_INT24 };
+            if loans1 { self.out_of_ratio_orientation_tick(false, result)? } else { INT24_MIN };
         Ok((tick0, tick1))
     }
 
@@ -1319,7 +1006,7 @@ impl Call<'_> {
             fp::full_mul_div(fp::mul(result.reserve1, word(p.precision1))?, p.price_scale, WAD)?;
         let (value_borrowed, value_collateral) =
             if is_token0 { (value0, value1) } else { (value1, value0) };
-        Ok(if value_borrowed < value_collateral { MAX_INT24 } else { MIN_INT24 })
+        Ok(if value_borrowed < value_collateral { INT24_MAX } else { INT24_MIN })
     }
 
     /// Settles one tick once the gate admits it: its version bumped (its `TickData` orphaned, the
@@ -1332,47 +1019,27 @@ impl Call<'_> {
         side: Side,
         gate: &mut GateContext,
         tick: i32,
-        index: u64,
         effects: &mut LiquidationEffects,
     ) -> Result<bool> {
-        // ONE storage->memory copy of the closing tick: a tick the bitmap search returned is
-        // populated, so the grid holds it
-        let grid = loan_grid(self.s, side);
-        let found = grid
-            .ticks
-            .binary_search_by(|t| t.tick.cmp(&tick))
-            .ok();
-        let Some((i, lt)) = found.and_then(|i| grid.ticks.get(i).map(|lt| (i, *lt))) else {
-            return Err(Revert::Internal(Internal::Unmodeled(
-                "UniPoolPairLiquidate._processTickLiquidation: a populated loan tick missing from the grid",
-            )));
-        };
-        let td = lt.data;
+        let loan = self.s.loans_mut(side).tick_mut(tick);
+        // ONE storage->memory copy of the closing tick
+        let td = loan.data;
         // check-then-process: the refused tick's storage is untouched
         if gate.armed && !gate_admits_tick(gate, effects, &td)? {
             return Ok(false);
         }
-        // token.tickVersion[tick] = tickVersion + 1: a uint232 the state holds as a u64
-        let next = lt
-            .version
-            .checked_add(1)
-            .ok_or(Revert::Internal(Internal::Unmodeled(
-                "UniPoolPairLiquidate._processTickLiquidation: a loan tick version past 2^64 - 1",
-            )))?;
-        let g = loan_grid_mut(self.s, side);
-        if let Some(t) = g.ticks.get_mut(i) {
-            t.version = next;
-            t.data = TickData::default();
-        }
-        bitmap::unset(g, index)?;
-        effects.total_loans = fp::add(effects.total_loans, word(td.loans))?;
-        effects.decrease_borrowed_reserve = add128(effects.decrease_borrowed_reserve, td.amount)?;
+        // the next version, whose data no one wrote yet
+        loan.version = fp::add(loan.version, U256::ONE)?;
+        loan.data = TickData::default();
+        loan.populated = false;
+        effects.decrease_borrowed_reserve =
+            fp::add128(effects.decrease_borrowed_reserve, td.amount)?;
         effects.increase_collateral_reserve =
-            add128(effects.increase_collateral_reserve, td.collateral)?;
+            fp::add128(effects.increase_collateral_reserve, td.collateral)?;
         effects.increase_lent_collateral_reserve =
-            add128(effects.increase_lent_collateral_reserve, td.lent_collateral)?;
+            fp::add128(effects.increase_lent_collateral_reserve, td.lent_collateral)?;
         effects.seized_collateral_shares =
-            add128(effects.seized_collateral_shares, td.collateral_shares)?;
+            fp::add128(effects.seized_collateral_shares, td.collateral_shares)?;
         // STEP 1: the scaled-debt removal and the phantom-fee write-off; its return is the
         // LiquidatedTick event's
         settle_tick_ledger(td.scaled_debt, effects)?;
@@ -1394,7 +1061,7 @@ impl Call<'_> {
         t.protocol_fees_accumulated = effects.protocol_fees_accumulated;
         let c = self.s.token_mut(collateral_side);
         c.collateral_balance =
-            low128(fp::zero_floor_sub(c.collateral_balance, effects.increase_collateral_reserve));
+            fp::zero_floor_sub(c.collateral_balance, effects.increase_collateral_reserve);
     }
 }
 
@@ -1402,10 +1069,6 @@ impl Call<'_> {
 /// post-loss claim: `(absorbed, reserveDust, reserveDustFraction, pricingReserve)`.
 ///
 /// port of UniPoolPairLiquidate._juniorLoss (UniPoolPairLiquidate.sol:669).
-///
-/// # Errors
-///
-/// The LP basis' and the outflow fold's reverts.
 pub fn junior_loss(
     reserve_shares: U256,
     total_supply_shares: U256,
@@ -1443,10 +1106,6 @@ pub fn junior_loss(
 /// basis rounded up.
 ///
 /// port of UniPoolPairLiquidate._retainableFront (UniPoolPairLiquidate.sol:707).
-///
-/// # Errors
-///
-/// The supplier receivable's reverts.
 pub fn retainable_front(
     surviving_supplier_interest: U256,
     scaled_borrow: U256,
@@ -1471,32 +1130,24 @@ pub fn retainable_front(
 /// back.
 ///
 /// port of UniPoolPairLiquidate._survivingSupplierInterest (UniPoolPairLiquidate.sol:728).
-///
-/// # Errors
-///
-/// None: always `Ok`.
 pub fn surviving_supplier_interest(
     debt_after: U256,
     total_borrowed: U256,
     surviving_cut: U256,
-) -> Result<U256> {
+) -> U256 {
     // surviving interest backs the reserve only while debt is open
     let surviving_interest = if total_borrowed.is_zero() {
         U256::ZERO
     } else {
         fp::zero_floor_sub(debt_after, total_borrowed)
     };
-    Ok(fp::zero_floor_sub(surviving_interest, surviving_cut))
+    fp::zero_floor_sub(surviving_interest, surviving_cut)
 }
 
 /// The value a pass takes out of one side's claims: the receivable it removes, net of the fee pot's
 /// own dead cut.
 ///
 /// port of UniPoolPairLiquidate._passLoss (UniPoolPairLiquidate.sol:757).
-///
-/// # Errors
-///
-/// `Panic(0x11)` on the sum past 2^256.
 pub fn pass_loss(
     debt_before: U256,
     debt_after: U256,
@@ -1519,10 +1170,6 @@ pub fn pass_loss(
 /// A pass's split of one side's tracked unrealized cut: `(cutAfter, deadCut)`.
 ///
 /// port of UniPoolPairLiquidate._splitPassCut (UniPoolPairLiquidate.sol:783).
-///
-/// # Errors
-///
-/// `Panic(0x11)` on `totalBorrowed + principalRemoved` past 2^256; the split's reverts.
 pub fn split_pass_cut(
     cut_before: U256,
     debt_after: U256,
@@ -1549,10 +1196,6 @@ pub fn split_pass_cut(
 /// capped at what the front write-off left of it.
 ///
 /// port of UniPoolPairLiquidate._deadSupplierCharge (UniPoolPairLiquidate.sol:812).
-///
-/// # Errors
-///
-/// The senior slice's reverts.
 pub fn dead_supplier_charge(
     debt_before: U256,
     debt_after: U256,
@@ -1586,10 +1229,6 @@ pub fn dead_supplier_charge(
 /// The senior slice of a pass's written-off dead interest, rounded down.
 ///
 /// port of UniPoolPairLiquidate._seniorDeadSlice (UniPoolPairLiquidate.sol:844).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s `FullMulDivFailed`.
 pub fn senior_dead_slice(
     dead_interest: U256,
     dead_cut: U256,
@@ -1603,10 +1242,6 @@ pub fn senior_dead_slice(
 /// The senior book's growth over its principal at the supply index, rounded down.
 ///
 /// port of UniPoolPairLiquidate._seniorGrowth (UniPoolPairLiquidate.sol:859).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s `FullMulDivFailed`.
 pub fn senior_growth(
     reserve_shares: U256,
     total_supply_shares: U256,
@@ -1728,7 +1363,7 @@ fn projected_front_loss(
     let total_borrowed_after = fp::zero_floor_sub(b.total_borrowed, principal_removed);
     let debt_after = supplyindex::aggregate_debt(scaled_borrow_after, b.multiplier)?;
     // the ENTRY cut stands in for the surviving one the commit nets
-    let surviving = surviving_supplier_interest(debt_after, total_borrowed_after, b.interest_cut)?;
+    let surviving = surviving_supplier_interest(debt_after, total_borrowed_after, b.interest_cut);
     let retainable = retainable_front(
         surviving,
         scaled_borrow_after,
@@ -1775,24 +1410,20 @@ fn preview_commit(
         project_seized_collateral(&mut pass.p0, effects1)?;
     }
     if liq0 {
-        let front_loss;
-        (result.reserve0, front_loss) = preview_write_down(
+        result.reserve0 = preview_write_down(
             &mut pass.p0,
             result.reserve0,
             debt_before0,
             effects0.decrease_borrowed_reserve,
         )?;
-        result.front_loss0 = add128(result.front_loss0, front_loss)?;
     }
     if liq1 {
-        let front_loss;
-        (result.reserve1, front_loss) = preview_write_down(
+        result.reserve1 = preview_write_down(
             &mut pass.p1,
             result.reserve1,
             debt_before1,
             effects1.decrease_borrowed_reserve,
         )?;
-        result.front_loss1 = add128(result.front_loss1, front_loss)?;
     }
     Ok(())
 }
@@ -1841,8 +1472,8 @@ fn project_seized_collateral(p: &mut SideProjection, effects: &LiquidationEffect
 }
 
 /// The view twin of the commit's junior write-down: the reserve after the dead-interest charge, the
-/// front write-off and the claim cap, and the front written off (`(reserve, frontLoss)`, two
-/// `uint128`s); it settles the projection's cut, shares, dust and front for the next pass.
+/// front write-off and the claim cap; it settles the projection's cut, shares, dust and front for
+/// the next pass.
 ///
 /// port of UniPoolPairLiquidate._previewWriteDown (UniPoolPairLiquidate.sol:1452).
 fn preview_write_down(
@@ -1850,12 +1481,11 @@ fn preview_write_down(
     reserve: U256,
     debt_before: U256,
     principal_removed: U256,
-) -> Result<(U256, U256)> {
+) -> Result<U256> {
     let (pricing_reserve, surviving_supplier_interest, loss) =
         preview_charge(p, reserve, debt_before, principal_removed)?;
     let fronted_after =
         fp::min(p.fronted_yield, projected_retainable_front(p, surviving_supplier_interest)?);
-    // frontLoss_ = (p.frontedYield - frontedAfter).toUint128()
     let front_loss = fp::to_uint128(fp::sub(p.fronted_yield, fronted_after)?)?;
     // reserve_ = _projectJuniorLoss(p, pricingReserve.zeroFloorSub(frontLoss_), loss).toUint128()
     let reserve_out = fp::to_uint128(project_junior_loss(
@@ -1868,7 +1498,7 @@ fn preview_write_down(
         fronted_after,
         fp::zero_floor_sub(fp::sub(reserve, reserve_out)?, front_loss),
     );
-    Ok((reserve_out, front_loss))
+    Ok(reserve_out)
 }
 
 /// `_retainableFront` off a side projection.
@@ -1909,7 +1539,7 @@ fn preview_charge(
         principal_removed,
     )?;
     p.unrealized_interest_cut = cut_after;
-    let surviving = surviving_supplier_interest(debt_after, p.total_borrowed, cut_after)?;
+    let surviving = surviving_supplier_interest(debt_after, p.total_borrowed, cut_after);
     let pricing_reserve = fp::zero_floor_sub(
         reserve,
         projected_charge(p, debt_before, debt_after, principal_removed, dead_cut, surviving)?,
@@ -1979,32 +1609,27 @@ fn update_state_and_result(
     result: &mut LiquidationResult,
 ) -> Result<()> {
     if is_token0 {
-        result.total_amount0 = add128(result.total_amount0, effects.decrease_borrowed_reserve)?;
+        result.total_amount0 = fp::add128(result.total_amount0, effects.decrease_borrowed_reserve)?;
         result.total_collateral1 =
-            add128(result.total_collateral1, effects.increase_collateral_reserve)?;
+            fp::add128(result.total_collateral1, effects.increase_collateral_reserve)?;
         result.total_lent_collateral1 =
-            add128(result.total_lent_collateral1, effects.increase_lent_collateral_reserve)?;
+            fp::add128(result.total_lent_collateral1, effects.increase_lent_collateral_reserve)?;
         result.collateral_shares1 =
-            add128(result.collateral_shares1, effects.seized_collateral_shares)?;
-        // uint128(uint256(result.reserve0).zeroFloorSub(effects.decreaseBorrowedReserve))
-        result.reserve0 =
-            low128(fp::zero_floor_sub(result.reserve0, effects.decrease_borrowed_reserve));
-        result.reserve1 = add128(result.reserve1, effects.increase_collateral_reserve)?;
+            fp::add128(result.collateral_shares1, effects.seized_collateral_shares)?;
+        result.reserve0 = fp::zero_floor_sub(result.reserve0, effects.decrease_borrowed_reserve);
+        result.reserve1 = fp::add128(result.reserve1, effects.increase_collateral_reserve)?;
         result.liquidated_ticks0 = fp::add(result.liquidated_ticks0, liquidated_ticks)?;
-        result.total_positions0 = fp::add(result.total_positions0, effects.total_loans)?;
     } else {
-        result.total_amount1 = add128(result.total_amount1, effects.decrease_borrowed_reserve)?;
+        result.total_amount1 = fp::add128(result.total_amount1, effects.decrease_borrowed_reserve)?;
         result.total_collateral0 =
-            add128(result.total_collateral0, effects.increase_collateral_reserve)?;
+            fp::add128(result.total_collateral0, effects.increase_collateral_reserve)?;
         result.total_lent_collateral0 =
-            add128(result.total_lent_collateral0, effects.increase_lent_collateral_reserve)?;
+            fp::add128(result.total_lent_collateral0, effects.increase_lent_collateral_reserve)?;
         result.collateral_shares0 =
-            add128(result.collateral_shares0, effects.seized_collateral_shares)?;
-        result.reserve1 =
-            low128(fp::zero_floor_sub(result.reserve1, effects.decrease_borrowed_reserve));
-        result.reserve0 = add128(result.reserve0, effects.increase_collateral_reserve)?;
+            fp::add128(result.collateral_shares0, effects.seized_collateral_shares)?;
+        result.reserve1 = fp::zero_floor_sub(result.reserve1, effects.decrease_borrowed_reserve);
+        result.reserve0 = fp::add128(result.reserve0, effects.increase_collateral_reserve)?;
         result.liquidated_ticks1 = fp::add(result.liquidated_ticks1, liquidated_ticks)?;
-        result.total_positions1 = fp::add(result.total_positions1, effects.total_loans)?;
     }
     Ok(())
 }
@@ -2012,27 +1637,23 @@ fn update_state_and_result(
 /// Accumulates one tick's effects once the gate admits it (the view twin of
 /// `_processTickLiquidation`); a refused tick adds nothing.
 ///
-/// port of UniPoolPairLiquidate._computeTickLiquidation (UniPoolPairLiquidate.sol:1785): the side's
-/// loan grid is its `TokenStorage storage token`.
+/// port of UniPoolPairLiquidate._computeTickLiquidation (UniPoolPairLiquidate.sol:1785).
 fn compute_tick_liquidation(
-    grid: &LoanGrid,
+    tick_data: &TickData,
     gate: &mut GateContext,
-    tick: i32,
     effects: &mut LiquidationEffects,
 ) -> Result<bool> {
-    let tick_data = data_at(grid, tick);
-    if gate.armed && !gate_admits_tick(gate, effects, &tick_data)? {
+    if gate.armed && !gate_admits_tick(gate, effects, tick_data)? {
         return Ok(false);
     }
-    effects.total_loans = fp::add(effects.total_loans, word(tick_data.loans))?;
     effects.decrease_borrowed_reserve =
-        add128(effects.decrease_borrowed_reserve, tick_data.amount)?;
+        fp::add128(effects.decrease_borrowed_reserve, tick_data.amount)?;
     effects.increase_collateral_reserve =
-        add128(effects.increase_collateral_reserve, tick_data.collateral)?;
+        fp::add128(effects.increase_collateral_reserve, tick_data.collateral)?;
     effects.increase_lent_collateral_reserve =
-        add128(effects.increase_lent_collateral_reserve, tick_data.lent_collateral)?;
+        fp::add128(effects.increase_lent_collateral_reserve, tick_data.lent_collateral)?;
     effects.seized_collateral_shares =
-        add128(effects.seized_collateral_shares, tick_data.collateral_shares)?;
+        fp::add128(effects.seized_collateral_shares, tick_data.collateral_shares)?;
     // the live twin removes this from its running scaledBorrow per tick; the view carries it into
     // the projection
     effects.scaled_debt_removed = fp::add(effects.scaled_debt_removed, tick_data.scaled_debt)?;
@@ -2067,7 +1688,7 @@ fn settle_tick_ledger(tick_scaled_debt: U256, effects: &mut LiquidationEffects) 
     let fee_before = effects.protocol_fees_accumulated;
     // uint128(min(uint256(feeBefore), effects.realizedFeeBefore + unrealizedCutAfter))
     effects.protocol_fees_accumulated =
-        low128(fp::min(fee_before, fp::add(effects.realized_fee_before, unrealized_cut_after)?));
+        fp::min(fee_before, fp::add(effects.realized_fee_before, unrealized_cut_after)?);
     // protocolFeeWriteOff_ = feeBefore - effects.protocolFeesAccumulated: a checked uint128
     // subtraction
     fp::sub(fee_before, effects.protocol_fees_accumulated)

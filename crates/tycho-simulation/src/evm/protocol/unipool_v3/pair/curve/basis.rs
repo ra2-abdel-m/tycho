@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The pure part of `UniPoolPairPriceEma.sol`: the swap's execution basis (effective reserves
-//! reconstructed at the consumed band anchor, fast tier then bisection), the walk-end spot and
-//! anchor, and the classified solve of a reserve pair. No `unchecked` block: every operator is
-//! checked.
+//! `UniPoolPairPriceEma`'s math on the curve: the reserves a swap prices on once the band holds its
+//! price, the price it ends at, and the classified solve.
 
 use super::{
-    cryptoswap::{get_p, try_get_d, try_solve_reserve_d, ZERO},
+    super::{
+        fixedpoint::{self as fp, MAX_UINT128, WAD},
+        Result, U256,
+    },
+    cryptoswap::{get_p, try_get_d, ZERO},
     cryptoswap_verified::try_get_d_verified,
     effective_state::{try_fast_reconstruct, try_reconstruct_for_credit, try_reconstruct_for_debt},
     types::{Priceability, State, MAX_D, MAX_X, MIN_D, MIN_X},
 };
-use crate::evm::protocol::unipool_v3::pair::{
-    fixedpoint::{self as fp, WAD},
-    Result, U256,
-};
-
-/// `type(uint128).max`.
-const MAX_UINT128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
 
 /// The marginal spot in the band's orientation, `getP·priceScale/WAD`, rounded up or down.
 ///
@@ -41,7 +36,6 @@ pub fn walk_end_spot(curve: &State, is_token0_out: bool) -> Result<U256> {
 /// unchanged; outward only, never zero.
 ///
 /// port of UniPoolPairPriceEma._walkedAnchor (UniPoolPairPriceEma.sol:278).
-#[must_use]
 pub fn walked_anchor(anchor: U256, walk_end: U256, spot: U256, is_token0_out: bool) -> U256 {
     if is_token0_out {
         return if !walk_end.is_zero() && walk_end < anchor && walk_end < spot {
@@ -57,82 +51,10 @@ pub fn walked_anchor(anchor: U256, walk_end: U256, spot: U256, is_token0_out: bo
     }
 }
 
-/// The curve leg's pricing state: a copy of `curve` with effective reserves at the consumed-side
-/// anchor (`price_sell` for token0-out, `price_buy` otherwise), or a copy of `curve` when inactive
-/// or unpriceable.
-///
-/// port of UniPoolPairPriceEma.executionBasis (UniPoolPairPriceEma.sol:298).
-pub fn execution_basis(
-    curve: &State,
-    is_token0_out: bool,
-    price_buy: U256,
-    price_sell: U256,
-) -> Result<State> {
-    execution_basis_inner(
-        curve,
-        is_token0_out,
-        if is_token0_out { price_sell } else { price_buy },
-        false,
-        ZERO,
-    )
-}
-
-/// [`execution_basis`] for a caller that already solved `curve`'s raw reserves (`solved_d` nonzero
-/// iff they priced): that solve stands in for the priceability probe.
-///
-/// port of UniPoolPairPriceEma.executionBasisAtSolvedD (UniPoolPairPriceEma.sol:315).
-pub fn execution_basis_at_solved_d(
-    curve: &State,
-    is_token0_out: bool,
-    price_buy: U256,
-    price_sell: U256,
-    solved_d: U256,
-) -> Result<State> {
-    execution_basis_inner(
-        curve,
-        is_token0_out,
-        if is_token0_out { price_sell } else { price_buy },
-        true,
-        solved_d,
-    )
-}
-
-/// The body of both entry points.
-///
-/// port of UniPoolPairPriceEma._executionBasis (UniPoolPairPriceEma.sol:331).
-fn execution_basis_inner(
-    curve: &State,
-    is_token0_out: bool,
-    anchor: U256,
-    solved: bool,
-    solved_d: U256,
-) -> Result<State> {
-    // _copyRaw (UniPoolPairPriceEma.sol:392): a field-wise copy; the caller's state keeps its raw
-    // reserves
-    let mut out = *curve;
-    if !basis_in_domain(curve) {
-        return Ok(out);
-    }
-    let mut priceable = !solved_d.is_zero();
-    if !solved {
-        (_, priceable) = try_solve_reserve_d(curve)?;
-    }
-    if !priceable {
-        return Ok(out);
-    }
-    let pick = execution_pick(get_p_on_cached_d(curve)?, curve.price_scale, is_token0_out, anchor)?;
-    if pick.is_zero() {
-        return Ok(out);
-    }
-    apply_execution_basis(&mut out, is_token0_out, pick)?;
-    Ok(out)
-}
-
 /// Whether the cached `d` and the reserves admit a basis at all (`d` in `[MIN_D, MAX_D]`, both
 /// reserves nonzero); false prices the leg raw.
 ///
 /// port of UniPoolPairPriceEma._basisInDomain (UniPoolPairPriceEma.sol:409).
-#[must_use]
 pub fn basis_in_domain(curve: &State) -> bool {
     curve.d >= MIN_D && curve.d <= MAX_D && !curve.reserve0.is_zero() && !curve.reserve1.is_zero()
 }

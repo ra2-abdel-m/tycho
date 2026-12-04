@@ -1,27 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! `UniPoolPairSweep` (storage-bound): the swap's wall sweep, its fills, budgets and caps, and the
-//! curve residual; plus `UniPoolPairState._burnSupplyShares` and `UniPoolPairUtils._debtBookedOn`.
-//! `fillAtTick`, the deployed per-tick twin no swap reaches, is ported too: it runs one tick's fill
-//! alone. The quote twins' helpers no swap reaches (`_parkDeliveryBudgets`, `_outToInUp`) and the
-//! test seams are not ported; the events (`State._emitOrderFilled`, `_emitFillLedgers`,
-//! `_tagSharesSync`: logs and the `SYNC_DIRTY` transient slot) are not modelled (none can revert:
-//! their reads are `Slot._words`, `Slot._custody` and plain slot reads, and `_emitFillLedgers`'
-//! `uint128(frontBooked)` is an explicit narrowing). No `unchecked` block but `_targetPwad`'s high
-//! word: every other operator is checked.
-//!
-//! The Solidity memory structs are [`Ctx`], [`Pass`], [`SweepResult`], [`OrderFill`], [`WallFill`]
-//! and [`SubBucketFill`]. A storage pointer `ExecBucket storage bucket_` is the sub-bucket `(side,
-//! tick, is_lent)` at its version, read through the state's slot access (a copy where a write of
-//! the same call follows), and written through the grid at its current version, which is the
-//! pointer's version on every path (the version word is read just before; the one writer that moves
-//! it, `_bump`, is followed by `Slot._close` on the retired slot, which the state drops).
-
-use std::vec::Vec;
+//! `UniPoolPairSweep`: the orders ("walls") a swap fills, then the curve for what is left. The
+//! events and the functions only a quote view or an exact-out swap reaches are left out.
 
 use ruint::uint;
 
-use crate::evm::protocol::unipool_v3::pair::{
-    availability, bitmap,
+use super::{
+    availability,
     call::word,
     claim::rescale_bucket,
     curve,
@@ -30,16 +14,12 @@ use crate::evm::protocol::unipool_v3::pair::{
     },
     fixedpoint::{self as fp, BPS, PIPS, RAY, WAD},
     revert::{PANIC_ARRAY_INDEX, PANIC_OVERFLOW},
-    slot, supplyindex, tickmath, Call, Result, Revert, Side, TickGrid, U256,
+    slot, supplyindex, tickmath, Call, ExecBucket, Result, Revert, Side, TickGrid, U256,
 };
-
-/// `UniPoolPairConstants.HARD_MAX_FILL_TICKS` (UniPoolPairConstants.sol:53): the largest tick cap a
-/// swap passes.
-pub const HARD_MAX_FILL_TICKS: u64 = 64;
 
 /// `UniPoolPairSweep.SweepResult` (UniPoolPairSweep.sol:55): one forward-pass sweep's result, which
 /// the swap commits.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SweepResult {
     /// Total OUT-token the taker receives: the walls' `filledInput` at `B` plus the curve
     /// residual's output.
@@ -50,13 +30,7 @@ pub struct SweepResult {
     pub residual_out: U256,
     /// The LP-fee share redirected to the filled makers.
     pub maker_fee_reserved: U256,
-    /// The maker-input custody the fills consume (quote-only: zero on the swap).
-    pub custody_debit: U256,
-    /// The admitted-lent order principal the fills consume (quote-only).
-    pub lent_principal_filled: U256,
-    /// The growth the fills book onto `frontedYield` (quote-only).
-    pub growth_booked: U256,
-    /// The in-path walls the split plan filled (`kStar`, 0 when none); a `uint256` in the source.
+    /// The in-path walls the split plan filled (`kStar`, 0 when none).
     pub plan: u64,
     /// The spot where an anchored curve leg stopped (WAD); 0 when the leg priced raw or did not
     /// run.
@@ -64,7 +38,7 @@ pub struct SweepResult {
 }
 
 /// `UniPoolPairSweep.Pass` (UniPoolPairSweep.sol:87): the single mutable pass state.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Pass {
     /// The taker's remaining NET IN budget.
     pub in_remaining: U256,
@@ -99,25 +73,21 @@ pub struct Pass {
     pub reserve_d: U256,
     /// The accumulating result.
     pub res: SweepResult,
-    /// The fills' ledger increases on `frontedYield`.
-    pub front_booked: U256,
     /// Whether a quoted sub-bucket filled short of its whole resting since the flag was cleared.
     pub under_filled: bool,
 }
 
 /// `UniPoolPairSweep.Ctx` (UniPoolPairSweep.sol:138): the per-sweep context.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Ctx {
     /// Whether token0 is the taker OUT token.
     pub is_token0_out: bool,
-    /// The taker IN token's Curve coin index, 0 or 1 (a `uint256` in the source).
-    pub in_coin: u8,
-    /// The taker OUT token's Curve coin index, 0 or 1 (a `uint256` in the source).
-    pub out_coin: u8,
+    /// The taker IN token's Curve coin index, 0 or 1.
+    pub in_coin: usize,
+    /// The taker OUT token's Curve coin index, 0 or 1.
+    pub out_coin: usize,
     /// The raw WAD spot captured once pre-pass: the stale classifier.
     pub spot0: U256,
-    /// The planning cutoff (WAD spot).
-    pub bound_price: U256,
     /// The reconstruction bracket's `x0` floor.
     pub bracket_lo: U256,
     /// The bracket's `x0` ceiling.
@@ -140,8 +110,6 @@ pub struct Ctx {
     pub min_residual: U256,
     /// The pair's tick grid pricing every collected tick's `B`.
     pub grid: TickGrid,
-    /// The caller's `kStar + 1` (0: unhinted); a `uint256` in the source.
-    pub plan_hint: u64,
     /// A `get_p` target at or above it is at or above `pLoPwad` (0 when none).
     pub cert_above: U256,
     /// A `get_p` target at or below it is at or below `pHiPwad` (0 when none).
@@ -152,7 +120,7 @@ pub struct Ctx {
 
 /// `UniPoolTypes.OrderFill` (UniPoolTypes.sol:429): one sub-bucket fill's order-leg working
 /// amounts.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct OrderFill {
     /// The bucket's pre-fill resting yield-leg shares.
     pub yield_shares: U256,
@@ -183,7 +151,7 @@ pub struct OrderFill {
 }
 
 /// `UniPoolPairSweep.WallFill` (UniPoolPairSweep.sol:787): one wall fill's amount split.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct WallFill {
     /// Total maker input consumed (the taker's OUT at the wall).
     pub filled_input: U256,
@@ -194,18 +162,15 @@ pub struct WallFill {
 }
 
 /// `UniPoolPairSweep.SubBucketFill` (UniPoolPairSweep.sol:804): one sub-bucket fill's decisions.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[expect(clippy::struct_excessive_bools, reason = "the source's memory struct")]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SubBucketFill {
-    /// The sub-bucket's current version (a `uint232` in the source, a 60-bit leg).
-    pub version: u64,
     /// Whether the sub-bucket carries no resting value, or one worth under one raw IN unit at `B`.
     pub empty: bool,
     /// Whether a fill lands.
     pub filled: bool,
     /// Whether the fill consumes the whole sub-bucket.
     pub fully_consumed: bool,
-    /// Whether the fill closes the slot, its version bumped.
-    pub closed: bool,
     /// Whether the tag carries `SLOT_FRESH`.
     pub fresh: bool,
     /// The pre-fill remaining factor.
@@ -218,19 +183,19 @@ pub struct SubBucketFill {
 
 /// `UniPoolPairSweep.UNBOUNDED_FLOW` (UniPoolPairSweep.sol:530), `1 << 200`: the projection's flow
 /// sentinel.
-pub(crate) const UNBOUNDED_FLOW: U256 = U256::from_limbs([0, 0, 0, 1 << 8]);
+pub const UNBOUNDED_FLOW: U256 = U256::from_limbs([0, 0, 0, 1 << 8]);
 
 /// `UniPoolPairSweep.STOP_SHORT_MARGIN_DIV` (UniPoolPairSweep.sol:534), 1e6.
-pub(crate) const STOP_SHORT_MARGIN_DIV: U256 = uint!(1000000_U256);
+pub const STOP_SHORT_MARGIN_DIV: U256 = uint!(1000000_U256);
 
 /// `UniPoolPairSweep.CERT_MARGIN_DIV` (UniPoolPairSweep.sol:537), 1e6.
-pub(crate) const CERT_MARGIN_DIV: U256 = uint!(1000000_U256);
+pub const CERT_MARGIN_DIV: U256 = uint!(1000000_U256);
 
 /// `UniPoolPairEffectiveState.BRACKET_LO_DIV` (UniPoolPairEffectiveState.sol:20).
-pub(crate) const BRACKET_LO_DIV: U256 = uint!(64_U256);
+pub const BRACKET_LO_DIV: U256 = uint!(64_U256);
 
 /// `UniPoolPairEffectiveState.BRACKET_HI_MUL` (UniPoolPairEffectiveState.sol:22).
-pub(crate) const BRACKET_HI_MUL: U256 = uint!(4_U256);
+pub const BRACKET_HI_MUL: U256 = uint!(4_U256);
 
 /// `type(uint16).max`: `_lentValueCharge`'s per-fill ceil allowance (UniPoolPairSweep.sol:1688).
 const UINT16_MAX: U256 = uint!(65535_U256);
@@ -238,39 +203,26 @@ const UINT16_MAX: U256 = uint!(65535_U256);
 /// `2 * BPS`: `_headroomGrowthCap`'s two-unit margin (UniPoolPairSweep.sol:1762).
 const TWO_BPS: U256 = uint!(20000_U256);
 
-/// The memory array read `ticks[i]`: `Panic(0x32)` past its length, as Solidity's bounds check
-/// reverts.
-pub(crate) fn tick_at(ticks: &[i32], i: u64) -> Result<i32> {
+/// The memory array read `a[i]`: `Panic(0x32)` past its length.
+pub fn at<T: Copy>(a: &[T], i: u64) -> Result<T> {
     usize::try_from(i)
         .ok()
-        .and_then(|i| ticks.get(i))
+        .and_then(|i| a.get(i))
         .copied()
         .ok_or(Revert::Panic(PANIC_ARRAY_INDEX))
 }
 
 /// The checked `uint256` sum of two counts: `Panic(0x11)` past 2^64 (where the source's word would
 /// not overflow, a count past 2^64 indexes no memory array the walk can hold).
-pub(crate) fn add_idx(a: u64, b: u64) -> Result<u64> {
+pub fn add_idx(a: u64, b: u64) -> Result<u64> {
     a.checked_add(b)
         .ok_or(Revert::Panic(PANIC_OVERFLOW))
 }
 
 /// The checked `uint256` difference of two counts: `Panic(0x11)` below zero.
-pub(crate) fn sub_idx(a: u64, b: u64) -> Result<u64> {
+pub fn sub_idx(a: u64, b: u64) -> Result<u64> {
     a.checked_sub(b)
         .ok_or(Revert::Panic(PANIC_OVERFLOW))
-}
-
-/// An `int24` tick moved by `delta`, as the source's checked `int24` arithmetic does: `Panic(0x11)`
-/// outside it.
-fn tick_add(tick: i32, delta: i32) -> Result<i32> {
-    let t = tick
-        .checked_add(delta)
-        .ok_or(Revert::Panic(PANIC_OVERFLOW))?;
-    if !(-(1 << 23)..(1 << 23)).contains(&t) {
-        return Err(Revert::Panic(PANIC_OVERFLOW));
-    }
-    Ok(t)
 }
 
 impl Call<'_> {
@@ -279,20 +231,7 @@ impl Call<'_> {
     /// on the curve; writes the fills into the state and returns the result the swap commits.
     ///
     /// port of UniPoolPairSweep.sweep (UniPoolPairSweep.sol:175).
-    ///
-    /// # Errors
-    ///
-    /// The source's: the basis read's, the walk's, the plan's, every fill's, and
-    /// `UniPoolPairInsufficientSwapLiquidity` where the curve refuses the residual.
-    pub fn sweep(
-        &mut self,
-        is_token0_out: bool,
-        net_amount_in: U256,
-        bound_price: U256,
-        max_fill_ticks: u64,
-        lp_swap_fee_pips_resolved: u32,
-        plan_hint: u64,
-    ) -> Result<SweepResult> {
+    pub fn sweep(&mut self, is_token0_out: bool, net_amount_in: U256) -> Result<SweepResult> {
         // the crossed exec grid is the taker OUT side (== the maker INPUT side): token0-out fills
         // token0-sellers
         let input_side = Side::of(is_token0_out);
@@ -303,20 +242,15 @@ impl Call<'_> {
             input_side,
             is_token0_out,
             net_amount_in,
-            bound_price,
-            max_fill_ticks,
-            U256::from(lp_swap_fee_pips_resolved),
             &mut ctx,
             &mut p,
             &mut ticks,
         )?;
-        ctx.plan_hint = plan_hint;
 
         if n_ticks != 0 {
             // whatever the pass leaves unfilled (cap, bracket, budget) stays resting, never a
             // revert
             self.run_fill_loop(&mut ctx, input_side, &ticks, n_ticks, &mut p)?;
-            // State._emitFillLedgers when takerOut != residualOut: events only
         }
 
         if !p.in_remaining.is_zero() {
@@ -329,68 +263,6 @@ impl Call<'_> {
         Ok(p.res)
     }
 
-    /// Fills the one wall at `tick` at its static `B` from an external counterparty's net budget,
-    /// wherever the spot sits: the sweep's per-tick fill, off-curve. `(takerOut, netUsed,
-    /// makerFeeReserved)`.
-    ///
-    /// port of UniPoolPairSweep.fillAtTick (UniPoolPairSweep.sol:223).
-    ///
-    /// # Errors
-    ///
-    /// The tick's `TickMathInvalidTick` first, then the source's reverts.
-    pub fn fill_at_tick(
-        &mut self,
-        is_token0_out: bool,
-        tick: i32,
-        net_amount_in: U256,
-        lp_swap_fee_pips_resolved: u32,
-    ) -> Result<(U256, U256, U256)> {
-        // domain-validate the tick BEFORE the side short-circuits
-        let b = tickmath::price_at_tick(tick, self.s.pair.tick_grid)?;
-        let input_side = Side::of(is_token0_out);
-        let mut ctx = Ctx::default();
-        let mut p = Pass::default();
-        let lp = U256::from(lp_swap_fee_pips_resolved);
-        if !self.prepare_tick_fill(
-            input_side,
-            is_token0_out,
-            net_amount_in,
-            lp,
-            &mut ctx,
-            &mut p,
-        )? {
-            return Ok((U256::ZERO, U256::ZERO, U256::ZERO));
-        }
-        self.fill_tick(&ctx, input_side, tick, b, &mut p)?;
-        // State._emitFillLedgers when takerOut != 0: events only
-        let taker_out = p.res.taker_out;
-        let net_used = fp::sub(net_amount_in, p.in_remaining)?;
-        Ok((taker_out, net_used, p.res.maker_fee_reserved))
-    }
-
-    /// The fill context and the delivery budgets of [`Call::fill_at_tick`]; false on the
-    /// zero-escrow or zero-budget short-circuit.
-    ///
-    /// port of UniPoolPairSweep._prepareTickFill (UniPoolPairSweep.sol:257).
-    fn prepare_tick_fill(
-        &self,
-        input_side: Side,
-        is_token0_out: bool,
-        net_amount_in: U256,
-        lp_swap_fee_pips_resolved: U256,
-        ctx: &mut Ctx,
-        p: &mut Pass,
-    ) -> Result<bool> {
-        Ok(self.prepare_fill_context(
-            input_side,
-            is_token0_out,
-            net_amount_in,
-            lp_swap_fee_pips_resolved,
-            ctx,
-            p,
-        )? && self.prepare_delivery_budgets(input_side, ctx, p)?)
-    }
-
     /// The context's direction, precisions and fee rate and the pass's budget; false when no order
     /// escrow rests on the side.
     ///
@@ -400,32 +272,27 @@ impl Call<'_> {
         input_side: Side,
         is_token0_out: bool,
         net_amount_in: U256,
-        lp_swap_fee_pips_resolved: U256,
         ctx: &mut Ctx,
         p: &mut Pass,
-    ) -> Result<bool> {
+    ) -> bool {
         ctx.is_token0_out = is_token0_out;
         ctx.in_coin = if is_token0_out { 1 } else { 0 };
         ctx.out_coin = if is_token0_out { 0 } else { 1 };
         ctx.precision0 = word(self.s.pair.precision0);
         ctx.precision1 = word(self.s.pair.precision1);
-        ctx.lp_swap_fee_pips_resolved = lp_swap_fee_pips_resolved;
+        ctx.lp_swap_fee_pips_resolved = word(self.s.pair.lp_swap_fee_pips);
         p.in_remaining = net_amount_in;
         // zero-order-escrow short-circuit: orderBalance is exactly the makers' escrow on this grid
-        Ok(!self
+        !self
             .token(input_side)
             .order_balance
-            .is_zero())
+            .is_zero()
     }
 
     /// Reads the side's delivery budgets (`sweepBudgets`), resolves the lent capacity budget and
     /// the wall-pricing fields; `false` when both delivery budgets are zero.
     ///
     /// port of UniPoolPairSweep._prepareDeliveryBudgets (UniPoolPairSweep.sol:325).
-    ///
-    /// # Errors
-    ///
-    /// `sweepBudgets`', the side cap's and the exit room's reverts.
     pub fn prepare_delivery_budgets(
         &self,
         input_side: Side,
@@ -450,10 +317,6 @@ impl Call<'_> {
             if p.lend_borrow_bps.is_zero() {
                 p.capacity_budget =
                     if self.within_side_cap(input_side)? { U256::MAX } else { U256::ZERO };
-            } else if self.debt_booked_on(ctx.is_token0_out)? {
-                // a loan of this token booked earlier in this transaction: the lent sub-buckets
-                // stay resting
-                p.capacity_budget = U256::ZERO;
             } else if fp::full_mul_div(p.capacity_budget, BPS, p.lend_borrow_bps)? >=
                 self.lent_value_charge(input_side, p.lend_borrow_bps)?
             {
@@ -486,38 +349,18 @@ impl Call<'_> {
     /// `nTicks`, 0 on a short-circuit.
     ///
     /// port of UniPoolPairSweep._preparePass (UniPoolPairSweep.sol:384).
-    ///
-    /// # Errors
-    ///
-    /// The band preview's, the basis read's and the walk's reverts.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the source's nine parameters (UniPoolPairSweep.sol:384), and ticks"
-    )]
     pub fn prepare_pass(
         &self,
         input_side: Side,
         is_token0_out: bool,
         net_amount_in: U256,
-        bound_price: U256,
-        max_fill_ticks: u64,
-        lp_swap_fee_pips_resolved: U256,
         ctx: &mut Ctx,
         p: &mut Pass,
         ticks: &mut Vec<i32>,
     ) -> Result<u64> {
-        ticks.clear();
-        ctx.bound_price = bound_price;
         // curve legs price on the band execution basis
         let spot_ok = self.read_basis(is_token0_out, ctx, p)?;
-        if !self.prepare_fill_context(
-            input_side,
-            is_token0_out,
-            net_amount_in,
-            lp_swap_fee_pips_resolved,
-            ctx,
-            p,
-        )? {
+        if !self.prepare_fill_context(input_side, is_token0_out, net_amount_in, ctx, p) {
             return Ok(0);
         }
         // an unclassifiable curve skips the wall pass, walls stay resting AND senior
@@ -527,9 +370,7 @@ impl Call<'_> {
         // best-price-first from the grid edge: the stale prefix first, then the in-path region in
         // crossing order
         ctx.grid = self.s.pair.tick_grid;
-        // the assembly shortens the array to the nTicks entries written: `ticks` holds exactly
-        // those
-        self.collect_crossed_ticks(input_side, !is_token0_out, max_fill_ticks, ctx.grid, ticks)
+        Ok(self.collect_crossed_ticks(input_side, !is_token0_out, ctx.grid, ticks))
     }
 
     /// The pass's one read of the pre-swap curve: the execution basis, the invariant its residual
@@ -539,7 +380,7 @@ impl Call<'_> {
     /// port of UniPoolPairSweep._readBasis (UniPoolPairSweep.sol:431).
     fn read_basis(&self, is_token0_out: bool, ctx: &mut Ctx, p: &mut Pass) -> Result<bool> {
         let (price_buy, price_sell) = self.preview_band()?;
-        let raw = self.sweep_curve_state()?;
+        let raw = self.curve_state()?;
         let spot_ok;
         (p.curve, p.reserve_d, spot_ok, ctx.spot0) =
             self.sweep_basis(&raw, is_token0_out, price_buy, price_sell)?;
@@ -569,15 +410,15 @@ impl Call<'_> {
             if p.in_remaining.is_zero() {
                 return Ok(()); // budget spent: the remaining collected walls stay resting
             }
-            b = tickmath::price_at_tick(tick_at(ticks, k)?, ctx.grid)?;
-            if !is_stale(ctx, b)? {
+            b = tickmath::price_at_tick(at(ticks, k)?, ctx.grid)?;
+            if !is_stale(ctx, b) {
                 break;
             }
             // the budgets snapshot the ledger before the first fill writes it
             if k == 0 && !self.prepare_delivery_budgets(input_side, ctx, p)? {
                 return Ok(());
             }
-            self.fill_tick(ctx, input_side, tick_at(ticks, k)?, b, p)?;
+            self.fill_tick(ctx, input_side, at(ticks, k)?, b, p)?;
             k = add_idx(k, 1)?;
         }
         if k == n_ticks || p.in_remaining.is_zero() {
@@ -600,19 +441,19 @@ impl Call<'_> {
         p.in_remaining = UNBOUNDED_FLOW;
         let mut j = 0;
         while add_idx(j, 1)? < k_star {
-            self.fill_tick_at_b(ctx, input_side, tick_at(ticks, add_idx(k, j)?)?, p)?;
+            let tick = at(ticks, add_idx(k, j)?)?;
+            self.fill_tick(ctx, input_side, tick, tickmath::price_at_tick(tick, ctx.grid)?, p)?;
             j = add_idx(j, 1)?;
         }
         // the boundary tick nets against the TRUE remaining flow: budget − prior walls −
         // positioning input
         p.in_remaining =
             fp::sub(fp::sub(true_budget, fp::sub(UNBOUNDED_FLOW, p.in_remaining)?)?, pos_input)?;
-        self.fill_tick_at_b(ctx, input_side, tick_at(ticks, sub_idx(add_idx(k, k_star)?, 1)?)?, p)?;
-        p.in_remaining = fp::add(p.in_remaining, pos_input)?; // the positioning input joins the
-                                                              // final residual the plan solved this
-                                                              // very residual's get_y on
-                                                              // p.reserveD: the leg prices on that
-                                                              // solve
+        let tick = at(ticks, sub_idx(add_idx(k, k_star)?, 1)?)?;
+        self.fill_tick(ctx, input_side, tick, tickmath::price_at_tick(tick, ctx.grid)?, p)?;
+        // the positioning input joins the final residual
+        p.in_remaining = fp::add(p.in_remaining, pos_input)?;
+        // the plan solved this very residual's get_y on p.reserveD: the leg prices on that solve
         if !y_final.is_zero() && p.in_remaining == net_final {
             apply_curve_segment_at_y(ctx, p, net_final, y_final)?;
         }
@@ -625,10 +466,6 @@ impl Call<'_> {
     /// filled.
     ///
     /// port of UniPoolPairSweep._planCleared (UniPoolPairSweep.sol:547).
-    ///
-    /// # Errors
-    ///
-    /// The stop-short probe's and the delivery budgets' reverts.
     pub fn plan_cleared(
         &self,
         ctx: &mut Ctx,
@@ -637,9 +474,8 @@ impl Call<'_> {
         start: u64,
         p: &mut Pass,
     ) -> Result<bool> {
-        // a budget whose curve end stops short of the first in-path B reaches no candidate; a hint
-        // of kStar >= 1 skips the check
-        if ctx.plan_hint < 2 && stops_short(ctx, p, start_price)? {
+        // a budget whose curve end stops short of the first in-path B reaches no candidate
+        if stops_short(ctx, p, start_price)? {
             return Ok(false);
         }
         // the projection reads the delivery budgets: a stale fill has read them, so an empty prefix
@@ -652,18 +488,9 @@ impl Call<'_> {
     /// `o` filled in place.
     ///
     /// port of UniPoolPairSweep._priceSubBucket (UniPoolPairSweep.sol:663).
-    ///
-    /// # Errors
-    ///
-    /// The source's reverts; [`Revert::Internal`] on a `versions` word naming a version below the
-    /// leg's current one (a retired slot, which the state does not carry).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the source's eight parameters (UniPoolPairSweep.sol:663)"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "the source's parameters")]
     pub fn price_sub_bucket(
         &self,
-        versions: U256,
         ctx: &Ctx,
         input_side: Side,
         tick: i32,
@@ -674,9 +501,11 @@ impl Call<'_> {
     ) -> Result<(SubBucketFill, bool)> {
         let mut f = SubBucketFill::default();
         let mut has_pot = false;
-        let tag;
-        (f.version, tag) =
-            crate::evm::protocol::unipool_v3::pair::exec_versions::leg(versions, tick, is_lent)?;
+        let sub = self
+            .s
+            .exec(input_side)
+            .sub(tick, is_lent);
+        let tag = sub.tag;
         // an untagged or drained sub-bucket holds no norm at this version: empty without reading it
         if tag & SLOT_OPEN == 0 {
             f.empty = true;
@@ -684,9 +513,7 @@ impl Call<'_> {
         }
         has_pot = tag & SLOT_POT != 0;
         f.fresh = tag & SLOT_FRESH != 0;
-        let bucket = self
-            .s
-            .slot(input_side, tick, is_lent, f.version)?;
+        let bucket = &sub.bucket;
         f.factor = self.read_resting(bucket, input_side, is_lent, has_pot, f.fresh, o)?;
         if o.combined.is_zero() {
             f.empty = true;
@@ -713,7 +540,7 @@ impl Call<'_> {
         // a LENT sub-bucket consumed whole leaves no member resting: its whole custody mirror
         // leaves with the fill
         if is_lent && f.fully_consumed {
-            o.custody_debit = bucket.custody()?;
+            o.custody_debit = bucket.custody();
         }
         // SUB-QUANTUM GUARD: a LENT dust fill consuming no whole supply share is skipped, the wall
         // stays resting
@@ -726,20 +553,6 @@ impl Call<'_> {
         o.maker_fee = maker_fee(ctx, o.maker_output, is_lent)?;
         f.filled = true;
         Ok((f, has_pot))
-    }
-
-    /// The fill of [`Call::fill_tick`] at the tick's static `B`.
-    ///
-    /// port of UniPoolPairSweep._fillTickAtB (UniPoolPairSweep.sol:964).
-    fn fill_tick_at_b(
-        &mut self,
-        ctx: &Ctx,
-        input_side: Side,
-        tick: i32,
-        p: &mut Pass,
-    ) -> Result<()> {
-        let b = tickmath::price_at_tick(tick, ctx.grid)?;
-        self.fill_tick(ctx, input_side, tick, b, p)
     }
 
     /// Nets the remaining flow against the wall at `tick`: the non-lent sub-bucket, then the lent
@@ -759,8 +572,9 @@ impl Call<'_> {
         let resting_lent = self.fill_sub_bucket(ctx, input_side, tick, b, p, true)?;
         // un-set the shared bitmap bit only once BOTH sub-buckets are empty
         if !resting_dead && !resting_lent {
-            let index = tickmath::bitmap_index(tick)?;
-            bitmap::unset(self.s.exec_mut(input_side), index)?;
+            self.s
+                .exec_mut(input_side)
+                .set_populated(tick, false);
         }
         Ok(())
     }
@@ -783,17 +597,16 @@ impl Call<'_> {
         is_lent: bool,
     ) -> Result<bool> {
         let mut o = OrderFill::default();
-        let versions = self.s.exec(input_side).load(tick)?;
-        let (mut f, has_pot) =
-            self.price_sub_bucket(versions, ctx, input_side, tick, b, p, is_lent, &mut o)?;
+        let (f, has_pot) = self.price_sub_bucket(ctx, input_side, tick, b, p, is_lent, &mut o)?;
         if f.empty {
             // a valueless sub-bucket keeps no bitmap bit, pot or not
             return Ok(false);
         }
-        // the slot at f.version: its leg's current version, the word just loaded
-        let pre = *self
+        let pre = self
             .s
-            .slot(input_side, tick, is_lent, f.version)?;
+            .exec(input_side)
+            .sub(tick, is_lent)
+            .bucket;
         // a FRESH slot has no member
         if !f.filled {
             return Ok((!f.fresh && pre.count != 0) || (has_pot && !pre.pot_norm.is_zero()));
@@ -808,73 +621,54 @@ impl Call<'_> {
         }
 
         // the storage legs on THIS sub-bucket: custody debit, share release, budget decrements
-        self.fill_order_legs(ctx, input_side, &mut o, p, tick, f.version, is_lent)?;
+        self.fill_order_legs(ctx, input_side, &mut o, p, tick, is_lent)?;
 
         let mut resting = false;
-        let count = self
+        let mut retired = self
             .s
-            .slot(input_side, tick, is_lent, f.version)?
-            .count;
-        if f.fully_consumed && (is_lent || o.flipped_proceeds.is_zero() || (!f.fresh && count != 0))
+            .exec(input_side)
+            .sub(tick, is_lent)
+            .bucket;
+        if f.fully_consumed &&
+            (is_lent || o.flipped_proceeds.is_zero() || (!f.fresh && retired.count != 0))
         {
-            // a whole consume closes the slot: the bump moves the leg to the next version, whose
-            // slot is zero, and _close writes the retired slot, which the state drops
-            f.closed = true;
-            let mut retired = *self
-                .s
-                .slot(input_side, tick, is_lent, f.version)?;
+            // a whole consume closes the slot and opens the next version
             self.s
                 .exec_mut(input_side)
-                .bump(tick, is_lent, f.version)?;
+                .bump(tick, is_lent)?;
             let (input, output) = self.s.tokens_mut(input_side);
-            slot::close(input, output, &mut retired, o.kept_proceeds, o.custody_debit, is_lent)?;
+            slot::close(input, output, &retired, o.kept_proceeds, o.custody_debit, is_lent)?;
         } else if f.fully_consumed {
             // a memberless non-lent slot whose fill flipped a tranche drains in place; drained
             // FRESH it keeps the bit
             let tag = if f.fresh { SLOT_DRAINED | SLOT_FRESH } else { SLOT_DRAINED };
-            self.s
-                .exec_mut(input_side)
-                .set_tag(tick, false, tag)?;
-            let crate::evm::protocol::unipool_v3::pair::State { token, exec, .. } = &mut *self.s;
-            let [token0, token1] = token;
-            let [exec0, exec1] = exec;
-            let (input, output, grid) = match input_side {
-                Side::Token0 => (token0, token1, exec0),
-                Side::Token1 => (token1, token0, exec1),
-            };
-            let bucket = &mut grid.sub(tick, is_lent).bucket;
-            slot::drain(input, output, bucket, o.kept_proceeds, o.custody_debit, f.fresh)?;
-        } else {
-            let bucket = &mut self
+            let (input, output) = self.s.tokens_mut(input_side);
+            slot::drain(input, output, &mut retired, o.kept_proceeds, o.custody_debit, f.fresh)?;
+            let sub = self
                 .s
                 .exec_mut(input_side)
-                .sub(tick, is_lent)
-                .bucket;
+                .sub_mut(tick, is_lent);
+            (sub.tag, sub.bucket) = (tag, retired);
+        } else {
+            let sub = self
+                .s
+                .exec_mut(input_side)
+                .sub_mut(tick, is_lent);
+            let bucket = &mut sub.bucket;
             if f.fresh {
                 // a FRESH pot keeps no proceeds: the fill writes the custody, factor and scale its
                 // tag carried
                 bucket.write_fresh_custody(o.custody_debit)?;
                 (bucket.remaining_factor, bucket.scale) = (fp::to_uint128(f.new_factor)?, 0);
-                self.s
-                    .exec_mut(input_side)
-                    .set_tag(tick, false, SLOT_OPEN | SLOT_POT)?;
+                sub.tag = SLOT_OPEN | SLOT_POT;
             } else {
                 bucket.book_fill(o.kept_proceeds, o.custody_debit, is_lent)?;
                 bucket.remaining_factor = fp::to_uint128(f.new_factor)?;
             }
             resting = true; // a partial fill leaves the bucket populated
-        }
-
-        // State._emitOrderFilled: events only
-        if resting && f.new_factor < RESCALE_FLOOR {
-            rescale_bucket(
-                &mut self
-                    .s
-                    .exec_mut(input_side)
-                    .sub(tick, is_lent)
-                    .bucket,
-                is_lent,
-            )?;
+            if f.new_factor < RESCALE_FLOOR {
+                rescale_bucket(bucket, is_lent)?;
+            }
         }
 
         // taker: receives filledInput (OUT token), pays flowUsed (IN token)
@@ -886,13 +680,8 @@ impl Call<'_> {
 
     /// One fill's ledger legs: the budget consumption and custody debits (with the growth's front
     /// booking), the lent leg's share release, and the reserved output claim on the OUTPUT side.
-    /// The bucket is the sub-bucket `(input_side, tick, is_lent)` at `version`.
     ///
     /// port of UniPoolPairSweep._fillOrderLegs (UniPoolPairSweep.sol:1273).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the source's seven parameters, its bucket as (tick, version)"
-    )]
     fn fill_order_legs(
         &mut self,
         ctx: &Ctx,
@@ -900,7 +689,6 @@ impl Call<'_> {
         o: &mut OrderFill,
         p: &mut Pass,
         tick: i32,
-        version: u64,
         is_lent: bool,
     ) -> Result<()> {
         if o.filled_input.is_zero() && o.maker_output.is_zero() {
@@ -909,19 +697,20 @@ impl Call<'_> {
         {
             // CUSTODY: debit orderBalance by the consumed principal; the delivered growth is funded
             // by the surplus first, then fronted into frontedYield
-            let bucket = *self
+            let bucket = self
                 .s
-                .slot(input_side, tick, is_lent, version)?;
+                .exec(input_side)
+                .sub(tick, is_lent)
+                .bucket;
             let (custody_debit, yield_principal_filled, growth_booked, growth_paid) =
                 consume_fill_budgets(&bucket, o, p, is_lent)?;
-            let booked = self.apply_fill_custody(
+            self.apply_fill_custody(
                 input_side,
                 growth_paid,
                 growth_booked,
                 custody_debit,
                 yield_principal_filled,
             )?;
-            p.front_booked = fp::add(p.front_booked, booked)?;
             o.custody_debit = custody_debit;
         }
         if is_lent {
@@ -930,10 +719,9 @@ impl Call<'_> {
             let bucket = &mut self
                 .s
                 .exec_mut(input_side)
-                .sub(tick, true)
+                .sub_mut(tick, true)
                 .bucket;
             bucket.resting_shares = fp::sub(bucket.resting_shares, o.shares_consumed)?;
-            // State._tagSharesSync: the SYNC_DIRTY transient slot only, not modelled
         }
         // RESERVE the maker output + fee on the OUTPUT side
         let output_side = self
@@ -949,7 +737,7 @@ impl Call<'_> {
     /// port of UniPoolPairSweep._readResting (UniPoolPairSweep.sol:1322).
     fn read_resting(
         &self,
-        bucket: &crate::evm::protocol::unipool_v3::pair::ExecBucket,
+        bucket: &ExecBucket,
         input_side: Side,
         is_lent: bool,
         has_pot: bool,
@@ -984,85 +772,32 @@ impl Call<'_> {
         t.total_supply_shares = fp::zero_floor_sub(t.total_supply_shares, shares);
     }
 
-    /// The Curve V2 pricing state from storage, ramp-aware: the raw pricing reserves and the
-    /// current `(ann, gamma, D)`.
+    /// Collects the populated ticks of the side's grid, best price first (ascending from `minTick`
+    /// when `rising`, descending from `maxTick` otherwise), at most `maxFillTicks`; their count.
     ///
-    /// port of UniPoolPairSweep._curveState (UniPoolPairSweep.sol:1632), identical to
-    /// `UniPoolPairFees._curveState`.
-    fn sweep_curve_state(&self) -> Result<curve::State> {
-        let (ann, gamma, d) = self.current_a_gamma_and_d()?;
-        let pair = &self.s.pair;
-        let [token0, token1] = &self.s.token;
-        Ok(curve::State {
-            ann,
-            gamma,
-            price_scale: pair.price_scale,
-            d,
-            precision0: word(pair.precision0),
-            precision1: word(pair.precision1),
-            reserve0: token0.pricing_reserve,
-            reserve1: token1.pricing_reserve,
-        })
-    }
-
-    /// Collects the populated ticks of the side's grid from the grid edge, best price first
-    /// (ascending from `minTick` when rising, descending from `maxTick` when falling), at most
-    /// `max_fill_ticks`, into `ticks`; their count.
-    ///
-    /// port of UniPoolPairSweep._collectCrossedTicks (UniPoolPairSweep.sol:1583).
+    /// port of UniPoolPairSweep._collectCrossedTicks (UniPoolPairSweep.sol:1583), whose bitmap
+    /// searches visit them in this order.
     fn collect_crossed_ticks(
         &self,
         side: Side,
         rising: bool,
-        max_fill_ticks: u64,
         grid: TickGrid,
         ticks: &mut Vec<i32>,
-    ) -> Result<u64> {
-        // ticks_ = new int24[](maxFillTicks): only the entries written are kept
-        if max_fill_ticks == 0 {
-            return Ok(0);
-        }
-        let min_tick = tickmath::min_tick(grid)?;
-        let max_tick = tickmath::max_tick(grid)?;
-        let min_tick_index = tickmath::bitmap_index(min_tick)?;
-        let max_tick_index = tickmath::bitmap_index(max_tick)?;
-        let g = self.s.exec(side);
-        // inverted tick→index map: the rising walk runs down the indices from minTick's, the
-        // falling one up from maxTick's; the first search starts where the summaries place it
-        let mut start = if rising {
-            bitmap::search_start(g, min_tick_index, max_tick_index, true)?
+    ) -> u64 {
+        let populated = self
+            .s
+            .exec(side)
+            .ticks
+            .iter()
+            .filter(|t| t.populated && (grid.min_tick..=grid.max_tick).contains(&t.tick))
+            .map(|t| t.tick);
+        let max_fill_ticks = usize::from(self.s.pair.max_fill_ticks);
+        if rising {
+            ticks.extend(populated.take(max_fill_ticks));
         } else {
-            bitmap::search_start(g, max_tick_index, min_tick_index, false)?
-        };
-        if start == bitmap::NOT_FOUND {
-            return Ok(0);
+            ticks.extend(populated.rev().take(max_fill_ticks));
         }
-        let mut count = 0;
-        while count < max_fill_ticks {
-            let index = if rising {
-                bitmap::find_last_set(g, start, max_tick_index)?
-            } else {
-                bitmap::find_first_set(g, start, min_tick_index)?
-            };
-            if index == bitmap::NOT_FOUND {
-                break;
-            }
-            let found = tickmath::tick_from_index(U256::from(index))?;
-            ticks.push(found);
-            count = add_idx(count, 1)?;
-            if rising {
-                if found == max_tick {
-                    break; // can't advance past the top tick
-                }
-                start = tickmath::bitmap_index(tick_add(found, 1)?)?;
-            } else {
-                if found == min_tick {
-                    break; // can't drop below the bottom tick
-                }
-                start = tickmath::bitmap_index(tick_add(found, -1)?)?;
-            }
-        }
-        Ok(count)
+        ticks.len() as u64
     }
 
     /// The principal room the side cap leaves lent exits, the lent principal past the lend budget,
@@ -1083,7 +818,7 @@ impl Call<'_> {
         let gross = fp::add(t.total_borrowed, self.pos_front(input_side))?;
         // round DOWN, as _calcSideCap floors both buckets for the exit gate
         let cap = fp::add(
-            availability::calc_max_borrowable(reserve, borrow_limit_bps, false)?,
+            availability::calc_max_borrowable(reserve, borrow_limit_bps)?,
             fp::full_mul_div(counted, lend_borrow_bps, BPS)?,
         )?;
         if gross > cap {
@@ -1110,30 +845,17 @@ impl Call<'_> {
         )?;
         fp::add(fp::add(t.lent_order_total, value)?, UINT16_MAX)
     }
-
-    /// Whether a borrow or a loan move booked that side's principal earlier in this transaction
-    /// (the debt-booked mark: bit 0 token0, bit 1 token1).
-    ///
-    /// port of UniPoolPairUtils._debtBookedOn (UniPoolPairUtils.sol:115).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn debt_booked_on(&self, is_token0: bool) -> Result<bool> {
-        let [booked0, booked1] = self.s.tx.debt_booked;
-        Ok(if is_token0 { booked0 } else { booked1 })
-    }
 }
 
 /// Whether a wall at `b` sits at or past the pass spot against the sweep direction (inclusive).
 ///
 /// port of UniPoolPairSweep._isStale (UniPoolPairSweep.sol:451).
-///
-/// # Errors
-///
-/// None: always `Ok`.
-pub fn is_stale(ctx: &Ctx, b: U256) -> Result<bool> {
-    Ok(if ctx.is_token0_out { b >= ctx.spot0 } else { b <= ctx.spot0 })
+pub fn is_stale(ctx: &Ctx, b: U256) -> bool {
+    if ctx.is_token0_out {
+        b >= ctx.spot0
+    } else {
+        b <= ctx.spot0
+    }
 }
 
 /// `_applyCurveSegment` on the `get_y` the plan solved for this leg on `p.reserveD`.
@@ -1181,10 +903,6 @@ fn stops_short(ctx: &mut Ctx, p: &Pass, b: U256) -> Result<bool> {
 /// candidates): whether `budget` leaves the curve short of `b`.
 ///
 /// port of UniPoolPairSweep._stopsShortAt (UniPoolPairSweep.sol:593).
-///
-/// # Errors
-///
-/// As [`stops_short_end`].
 pub fn stops_short_at(ctx: &Ctx, c: &curve::State, budget: U256, b: U256) -> Result<bool> {
     Ok(stops_short_end(ctx, c, budget, b)?.0)
 }
@@ -1193,11 +911,6 @@ pub fn stops_short_at(ctx: &Ctx, c: &curve::State, budget: U256, b: U256) -> Res
 /// pEnd)`.
 ///
 /// port of UniPoolPairSweep._stopsShortEnd (UniPoolPairSweep.sol:610).
-///
-/// # Errors
-///
-/// `Panic(0x11)` on a checked operation past 2^256; `fullMulDiv`'s, `get_y`'s and `get_p`'s
-/// reverts.
 pub fn stops_short_end(
     ctx: &Ctx,
     c: &curve::State,
@@ -1246,11 +959,6 @@ pub fn stops_short_end(
 /// Prices the taker's entire remaining net budget on the curve as one `_getDy`, the final residual.
 ///
 /// port of UniPoolPairSweep._advanceFinalResidual (UniPoolPairSweep.sol:733).
-///
-/// # Errors
-///
-/// `UniPoolPairInsufficientSwapLiquidity` where the curve refuses the residual; the curve math's
-/// and the checked sums' reverts.
 pub fn advance_final_residual(ctx: &Ctx, p: &mut Pass) -> Result<()> {
     let net = p.in_remaining;
     apply_curve_segment(ctx, p, net)
@@ -1309,10 +1017,6 @@ fn advance_curve(ctx: &Ctx, p: &mut Pass, net: U256, out_amt: U256) -> Result<()
 /// delivery-budget cap; all zero when nothing fills.
 ///
 /// port of UniPoolPairSweep._computeWallFill (UniPoolPairSweep.sol:828).
-///
-/// # Errors
-///
-/// `Panic(0x11)` on a residual below zero; the conversions' reverts.
 pub fn compute_wall_fill(
     ctx: &Ctx,
     b: U256,
@@ -1377,7 +1081,7 @@ pub fn compute_wall_fill(
 /// port of UniPoolPairSweep._wallFill (UniPoolPairSweep.sol:898).
 fn wall_fill(
     ctx: &Ctx,
-    bucket: &crate::evm::protocol::unipool_v3::pair::ExecBucket,
+    bucket: &ExecBucket,
     b: U256,
     o: &OrderFill,
     p: &Pass,
@@ -1395,10 +1099,6 @@ fn wall_fill(
 /// growth still fits `fundable` (`surplusBudget + frontBudget`).
 ///
 /// port of UniPoolPairSweep._growthFundedCap (UniPoolPairSweep.sol:925).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s (unreachable: the guard keeps the quotient below `order_resting`).
 pub fn growth_funded_cap(
     order_resting: U256,
     resting_growth: U256,
@@ -1433,12 +1133,7 @@ fn maker_fee(ctx: &Ctx, maker_output: U256, is_lent: bool) -> Result<U256> {
 /// headroom (unless the budget is lifted) and by the growth funding.
 ///
 /// port of UniPoolPairSweep._lentDeliveryCap (UniPoolPairSweep.sol:1123).
-fn lent_delivery_cap(
-    bucket: &crate::evm::protocol::unipool_v3::pair::ExecBucket,
-    o: &OrderFill,
-    p: &Pass,
-    factor: U256,
-) -> Result<U256> {
+fn lent_delivery_cap(bucket: &ExecBucket, o: &OrderFill, p: &Pass, factor: U256) -> Result<U256> {
     let resting_principal = execmath::bucket_resting(bucket.order_yield_principal_norm, factor)?;
     // the SAME principal basis _consumeFillBudgets splits the fill on
     let resting_growth = fp::zero_floor_sub(o.yield_value, resting_principal);
@@ -1454,7 +1149,7 @@ fn lent_delivery_cap(
                 o,
                 p,
                 resting_growth,
-                fp::zero_floor_sub(bucket.custody()?, resting_principal),
+                fp::zero_floor_sub(bucket.custody(), resting_principal),
             )?
         };
         cap = fp::min(cap, capacity_cap);
@@ -1475,11 +1170,6 @@ fn lent_delivery_cap(
 /// The largest counted principal whose exit the side cap admits, at the lend-borrow fraction.
 ///
 /// port of UniPoolPairSweep._exitRoom (UniPoolPairSweep.sol:1152).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s and `fullMulDivUp`'s (`lend_borrow_bps` zero), `Panic(0x11)` on a shed past
-/// `counted`.
 pub fn exit_room(counted: U256, headroom: U256, lend_borrow_bps: U256) -> Result<U256> {
     let lent_term = fp::full_mul_div(counted, lend_borrow_bps, BPS)?;
     if headroom >= lent_term {
@@ -1492,10 +1182,6 @@ pub fn exit_room(counted: U256, headroom: U256, lend_borrow_bps: U256) -> Result
 /// The token headroom the side cap leaves once `counted` lent principal is out.
 ///
 /// port of UniPoolPairSweep._headroomAfter (UniPoolPairSweep.sol:1163).
-///
-/// # Errors
-///
-/// `Panic(0x11)` on the sum past 2^256; `fullMulDiv`'s.
 pub fn headroom_after(p: &Pass, counted: U256) -> Result<U256> {
     let lent = p.counted_lent;
     let lend_borrow_bps = p.lend_borrow_bps;
@@ -1514,10 +1200,6 @@ pub fn headroom_after(p: &Pass, counted: U256) -> Result<U256> {
 /// `headroom`), the pass's rooms consumed in place. `(booked, posRise)`.
 ///
 /// port of UniPoolPairSweep._bookedGrowth (UniPoolPairSweep.sol:1178).
-///
-/// # Errors
-///
-/// The checked operators' (unreachable on the source's own arithmetic).
 pub fn booked_growth(p: &mut Pass, growth: U256, headroom: U256) -> Result<(U256, U256)> {
     let absorbed = fp::min(growth, p.front_credit);
     p.front_credit = fp::sub(p.front_credit, absorbed)?;
@@ -1534,8 +1216,8 @@ pub fn booked_growth(p: &mut Pass, growth: U256, headroom: U256) -> Result<(U256
 /// `(custodyDebit, yieldPrincipalFilled, growthBooked, growthPaid)`.
 ///
 /// port of UniPoolPairSweep._consumeFillBudgets (UniPoolPairSweep.sol:1205).
-pub(crate) fn consume_fill_budgets(
-    bucket: &crate::evm::protocol::unipool_v3::pair::ExecBucket,
+pub fn consume_fill_budgets(
+    bucket: &ExecBucket,
     o: &OrderFill,
     p: &mut Pass,
     is_lent: bool,
@@ -1597,7 +1279,7 @@ pub(crate) fn consume_fill_budgets(
 ///
 /// port of UniPoolPairSweep._computeLegConsumption (UniPoolPairSweep.sol:1355).
 fn compute_leg_consumption(
-    bucket: &crate::evm::protocol::unipool_v3::pair::ExecBucket,
+    bucket: &ExecBucket,
     o: &mut OrderFill,
     is_lent: bool,
     factor: U256,
@@ -1643,10 +1325,6 @@ fn in_to_out(
 /// The IN-token value of `filled_input` of OUT-token at `b`, rounded down once.
 ///
 /// port of UniPoolPairSweep._outToIn (UniPoolPairSweep.sol:1457).
-///
-/// # Errors
-///
-/// `Panic(0x12)` on a zero precision or a zero `b` (token0 out); `fullMulDiv`'s.
 pub fn out_to_in(
     is_token0_out: bool,
     filled_input: U256,
@@ -1664,10 +1342,6 @@ pub fn out_to_in(
 /// The IN-token the taker pays for `amount_out` of OUT-token at `b`, rounded up once, saturating.
 ///
 /// port of UniPoolPairSweep._outToInCeil (UniPoolPairSweep.sol:1495).
-///
-/// # Errors
-///
-/// `Panic(0x12)` on a zero `b` (token0 out), `DivFailed` on a zero precision; `fullMulDivUp`'s.
 pub fn out_to_in_ceil(
     is_token0_out: bool,
     amount_out: U256,
@@ -1735,10 +1409,6 @@ fn saturating_div_wad_up(a: U256, b: U256) -> Result<U256> {
 ///
 /// port of UniPoolPairSweep._targetPwad (UniPoolPairSweep.sol:1552). The unchecked block opcode for
 /// opcode: `mm = mulmod(b, WAD, 2^256 − 1)`, `hi = mm − b·WAD`, both wrapping.
-///
-/// # Errors
-///
-/// `fullMulDiv`'s (unreachable: the high-word test bounds the quotient).
 pub fn target_pwad(b: U256, price_scale: U256) -> Result<U256> {
     let mm = fp::evm::mulmod(b, WAD, U256::MAX);
     let hi = fp::evm::sub(mm, fp::evm::mul(b, WAD));
@@ -1752,18 +1422,14 @@ pub fn target_pwad(b: U256, price_scale: U256) -> Result<U256> {
 /// when it covers the custody mirror, else one unit under the value.
 ///
 /// port of UniPoolPairSweep._growthFreeCapacityCap (UniPoolPairSweep.sol:1695).
-fn growth_free_capacity_cap(
-    bucket: &crate::evm::protocol::unipool_v3::pair::ExecBucket,
-    value: U256,
-    room: U256,
-) -> Result<U256> {
+fn growth_free_capacity_cap(bucket: &ExecBucket, value: U256, room: U256) -> Result<U256> {
     // under the value, every fill leaves the wall resting and charges its own input
     if room < value {
         return Ok(room);
     }
     // a whole consume debits the whole custody mirror: a room short of it stops one unit under the
     // value
-    if room >= bucket.custody()? {
+    if room >= bucket.custody() {
         Ok(room)
     } else {
         fp::sub(value, U256::ONE)

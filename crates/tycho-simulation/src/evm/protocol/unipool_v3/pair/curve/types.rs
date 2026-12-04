@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The curve's types and safe domain (`CryptoSwapConstants.sol`, `CryptoSwapMath.CurveState`,
-//! `UniPoolPairEffectiveState.Bracket`, `UniPoolPairPriceEma.Priceability`, the ramp window and
-//! checkpoint).
+//! The curve's domain (`CryptoSwapConstants.sol`) and the structs its functions share.
 
 use ruint::uint;
 use serde::{Deserialize, Serialize};
 
-use crate::evm::protocol::unipool_v3::pair::U256;
+use super::super::U256;
 
 /// The factor A is pre-multiplied by: `ann = A·4·A_MULTIPLIER` (CryptoSwapConstants.sol:11).
 pub const A_MULTIPLIER: U256 = uint!(10000_U256);
@@ -30,8 +28,6 @@ pub const MIN_X: U256 = uint!(1000000000_U256);
 pub const MAX_X: U256 = uint!(1000000000000000000000000000000000_U256);
 /// The minimum balance ratio `x_small·WAD/x_large`, 1e14 (CryptoSwapConstants.sol:34).
 pub const MIN_X_RATIO: U256 = uint!(100000000000000_U256);
-/// The maximum dynamic-fee `fee_gamma`, 1e18 (CryptoSwapConstants.sol:39).
-pub const MAX_FEE_GAMMA: U256 = uint!(1000000000000000000_U256);
 /// The Newton iteration cap of every cold solve (CryptoSwapConstants.sol:42).
 pub const MAX_ITER: usize = 255;
 /// The iteration cap of a warm-seeded attempt (CryptoSwapConstants.sol:45).
@@ -39,7 +35,7 @@ pub const SEEDED_MAX_ITER: usize = 16;
 
 /// `CryptoSwapMath.CurveState` (CryptoSwapMath.sol:72): a 2-coin curve in raw token units plus its
 /// parameters. `d` is the cached invariant; the legs that must price on a fresh one re-solve it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct State {
     /// `A·4·A_MULTIPLIER`.
     pub ann: U256,
@@ -62,7 +58,7 @@ pub struct State {
 /// `UniPoolPairEffectiveState.Bracket` (UniPoolPairEffectiveState.sol:98): the reconstruction
 /// root-find's moving `[lo, hi]` on `x0`, with its endpoint prices, secant weights and `get_y`
 /// seeds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Bracket {
     /// The bracket floor (value-unit `x0`).
     pub lo: U256,
@@ -76,8 +72,7 @@ pub struct Bracket {
     pub f_lo: U256,
     /// The hi side's secant weight.
     pub f_hi: U256,
-    /// The endpoint the last step replaced: 0 none, 1 lo, 2 hi (a `uint256` in the source; its
-    /// values fit).
+    /// The endpoint the last step replaced: 0 none, 1 lo, 2 hi.
     pub side: u64,
     /// `get_y(lo)` when known, else 0.
     pub y_lo: U256,
@@ -86,59 +81,13 @@ pub struct Bracket {
 }
 
 /// `UniPoolPairPriceEma.Priceability`: how a solve of the curve's balances classified them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
-#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Priceability {
     /// D solved inside the domain, the spot is defined.
-    Priced = 0,
+    #[default]
+    Priced,
     /// Relative balance geometry outside the solve's acceptance (a drain, with an orientation).
-    OutOfRatio = 1,
+    OutOfRatio,
     /// Absolute scale outside `[MIN_X, MAX_X]` or `[MIN_D, MAX_D]` (no drain orientation).
-    OutOfBounds = 2,
-}
-
-/// The A/gamma ramp window as `UniPoolPairRamp._currentAGamma` (UniPoolPairRamp.sol:45) reads it
-/// from storage.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
-pub struct Ramp {
-    /// `initialAnn`.
-    pub initial_ann: u64,
-    /// `initialGamma`.
-    pub initial_gamma: u64,
-    /// `initialAGammaTime`.
-    pub initial_time: u64,
-    /// `futureAnn`.
-    pub future_ann: u64,
-    /// `futureGamma`.
-    pub future_gamma: u64,
-    /// `futureAGammaTime`.
-    pub future_time: u64,
-}
-
-/// The cached invariant and its stamp as `UniPoolPairRamp` reads them from storage: `invariantD`,
-/// `invariantDAnn`, `invariantDGamma` (bit 63 is [`super::CHECKPOINT_UNSOLVED`]).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
-pub struct Checkpoint {
-    /// `invariantD`.
-    pub d: U256,
-    /// `invariantDAnn`.
-    pub ann: u64,
-    /// `invariantDGamma`.
-    pub gamma: u64,
-}
-
-/// The storage fields `currentAGammaAndD` re-solves D from: `token0/token1.pricingReserve`
-/// (uint128), `precision0/1` and `priceScale`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
-pub struct CommittedReserves {
-    /// `token0.pricingReserve`.
-    pub reserve0: U256,
-    /// `token1.pricingReserve`.
-    pub reserve1: U256,
-    /// `precision0`.
-    pub precision0: u64,
-    /// `precision1`.
-    pub precision1: u64,
-    /// `priceScale`.
-    pub price_scale: U256,
+    OutOfBounds,
 }

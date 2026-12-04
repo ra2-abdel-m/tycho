@@ -1,34 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The swap-reached part of `UniPoolPairSupplyIndex` (pure): the three functions the walls read
-//! (supply shares to underlying, the fee reserve the pair holds back, the suppliers' unpaid
-//! interest), and the eleven the preamble reaches (the reserve value and its inflow and outflow
-//! folds, the unrepresented part of a lent principal, the index accrual and its lend-budget cap,
-//! the debt aggregate, the interest cut's booking, survival and split, the LP pricing basis). The
-//! library's functions no swap reaches (`_toShares`, `_priceOfShares`, `_sharesToBurnFor`,
-//! `_scaledDebt`, `_cashedInterestCut`, `_lpMintBasis`, `_claim`, `_principal`, `_decomposeClaim`)
-//! are not ported.
-//!
-//! Ported line by line from `UniPoolPairSupplyIndex.sol`, each function keeping its rounding and
-//! its reverts (`FullMulDivFailed`, `Panic(0x11)`); every function returns [`Result`]; an
-//! `unchecked` block's operators are [`evm`]'s, where a division by zero still reverts
-//! `Panic(0x12)`.
+//! `UniPoolPairSupplyIndex`: what a supply share is worth, and the fee the interest pays.
 
 use ruint::uint;
 
-use crate::evm::protocol::unipool_v3::pair::{
-    fixedpoint::{self, evm, CUT_FRACTION_SCALE, PIPS, RAY},
+use super::{
+    fixedpoint::{self, evm, CUT_FRACTION_SCALE, MAX_UINT128, PIPS, RAY},
     Result, Revert, U256,
 };
 
 /// Supply shares as underlying at the supply index `l`: `shares·L/RAY`, rounded down.
 ///
 /// port of UniPoolPairSupplyIndex._toUnderlying (UniPoolPairSupplyIndex.sol:51).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s `FullMulDivFailed`: a quotient past a word.
 pub fn to_underlying(shares: U256, l: U256) -> Result<U256> {
-    // underlying_ = shares.fullMulDiv(L, RAY)
     fixedpoint::full_mul_div(shares, l, RAY)
 }
 
@@ -36,16 +19,11 @@ pub fn to_underlying(shares: U256, l: U256) -> Result<U256> {
 /// unrealizedInterestCut`, clamped at zero.
 ///
 /// port of UniPoolPairSupplyIndex._realizedFeeReserve (UniPoolPairSupplyIndex.sol:324).
-///
-/// # Errors
-///
-/// None: always `Ok`.
 pub fn realized_fee_reserve(
     protocol_fees_accumulated: U256,
     unrealized_interest_cut: U256,
-) -> Result<U256> {
-    // reserved_ = protocolFeesAccumulated.zeroFloorSub(unrealizedInterestCut)
-    Ok(fixedpoint::zero_floor_sub(protocol_fees_accumulated, unrealized_interest_cut))
+) -> U256 {
+    fixedpoint::zero_floor_sub(protocol_fees_accumulated, unrealized_interest_cut)
 }
 
 /// The supplier-net outstanding unpaid interest: `scaledBorrow·M/RAY` rounded down (one less when
@@ -53,11 +31,6 @@ pub fn realized_fee_reserve(
 /// `unrealizedInterestCut`, each clamped at zero.
 ///
 /// port of UniPoolPairSupplyIndex._supplierUnpaidInterest (UniPoolPairSupplyIndex.sol:426).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s `FullMulDivFailed` (a quotient past a word), then the checked `cutFraction · (RAY
-/// / CUT_FRACTION_SCALE)`'s `Panic(0x11)`, in that order.
 pub fn supplier_unpaid_interest(
     scaled_borrow: U256,
     m: U256,
@@ -87,11 +60,6 @@ pub fn supplier_unpaid_interest(
 /// RAY).
 ///
 /// port of UniPoolPairSupplyIndex._reserveValue (UniPoolPairSupplyIndex.sol:94).
-///
-/// # Errors
-///
-/// The checked operators' `Panic(0x11)`, in the source's order: `reserveShares · (L % RAY)`, `+
-/// fraction`, `reserveShares · (L / RAY)`, `+ subUnit / RAY`, `+ dust`.
 pub fn reserve_value(
     reserve_shares: U256,
     l: U256,
@@ -104,7 +72,6 @@ pub fn reserve_value(
     // basis_ = reserveShares * (L / RAY) + subUnit / RAY + dust
     let whole = fixedpoint::mul(reserve_shares, fixedpoint::div(l, RAY)?)?;
     let basis = fixedpoint::add(fixedpoint::add(whole, fixedpoint::div(sub_unit, RAY)?)?, dust)?;
-    // fraction_ = subUnit % RAY
     Ok((basis, fixedpoint::rem(sub_unit, RAY)?))
 }
 
@@ -113,11 +80,6 @@ pub fn reserve_value(
 /// newFraction)`.
 ///
 /// port of UniPoolPairSupplyIndex._foldReserveInflow (UniPoolPairSupplyIndex.sol:115).
-///
-/// # Errors
-///
-/// `SafeCastLib.Overflow` when any of `amount`, `added_fraction`, `dust` and `fraction` reaches
-/// 2^128, then `Panic(0x12)` on a zero `l` (a division by zero reverts inside `unchecked` too).
 pub fn fold_reserve_inflow(
     amount: U256,
     added_fraction: U256,
@@ -137,7 +99,6 @@ pub fn fold_reserve_inflow(
     // round DOWN: shares_ = remainderRay / L; remainderRay %= L
     let shares = fixedpoint::div(remainder_ray, l)?;
     remainder_ray = fixedpoint::rem(remainder_ray, l)?;
-    // newDust_ = remainderRay / RAY; newFraction_ = remainderRay % RAY
     Ok((shares, evm::div(remainder_ray, RAY), evm::rem(remainder_ray, RAY)))
 }
 
@@ -145,11 +106,6 @@ pub fn fold_reserve_inflow(
 /// `reserve_shares`, the over-burn banks: `(shares, newDust, newFraction)`.
 ///
 /// port of UniPoolPairSupplyIndex._foldReserveOutflow (UniPoolPairSupplyIndex.sol:142).
-///
-/// # Errors
-///
-/// A zero `l` past the banked dust: `Panic(0x12)` on a `uint128` deficit, `FullMulDivFailed` on a
-/// wider one.
 pub fn fold_reserve_outflow(
     amount: U256,
     reserve_shares: U256,
@@ -196,7 +152,6 @@ pub fn fold_reserve_outflow(
         // depletion: the outflow takes the whole value, every share burns
         return Ok((reserve_shares, U256::ZERO, U256::ZERO));
     }
-    // newDust_ = remainderRay / RAY; newFraction_ = remainderRay % RAY
     Ok((shares, evm::div(remainder_ray, RAY), evm::rem(remainder_ray, RAY)))
 }
 
@@ -205,10 +160,6 @@ pub fn fold_reserve_outflow(
 /// (RAY).
 ///
 /// port of UniPoolPairSupplyIndex._unrepresented (UniPoolPairSupplyIndex.sol:203).
-///
-/// # Errors
-///
-/// [`reserve_value`]'s `Panic(0x11)` on the image.
 pub fn unrepresented(lent_principal: U256, shares: U256, l: U256) -> Result<(U256, U256)> {
     let (image, image_fraction) = reserve_value(shares, l, U256::ZERO, U256::ZERO)?;
     if lent_principal <= image {
@@ -229,13 +180,6 @@ pub fn unrepresented(lent_principal: U256, shares: U256, l: U256) -> Result<(U25
 /// exact share: `(newL, protocolCut, cutFraction)`.
 ///
 /// port of UniPoolPairSupplyIndex._accrueSupplyIndex (UniPoolPairSupplyIndex.sol:233).
-///
-/// # Errors
-///
-/// In the source's order: `Panic(0x11)` on `m_new < m_old`; `deltaM · fee`'s `Panic(0x11)`;
-/// `fullMulDiv`'s `FullMulDivFailed`; the carried fraction's and the cut's `Panic(0x11)`; then,
-/// with supply shares, `PIPS − fee`, `deltaM · (PIPS − fee)` and `PIPS · totalSupplyShares`'
-/// `Panic(0x11)`, the step's `FullMulDivFailed`, `L + step`'s `Panic(0x11)`.
 pub fn accrue_supply_index(
     l: U256,
     m_old: U256,
@@ -281,13 +225,6 @@ pub fn accrue_supply_index(
 /// shares' step.
 ///
 /// port of UniPoolPairSupplyIndex._capLentAccrual (UniPoolPairSupplyIndex.sol:275).
-///
-/// # Errors
-///
-/// In the source's order: the counted shares' `FullMulDivFailed` (a zero `lent_total` cannot reach
-/// it: the budget test returns first); `reserveShares + counted`'s `Panic(0x11)`; the counted
-/// step's and the lent step's `FullMulDivFailed`; `countedStep − lentStep`'s `Panic(0x11)`; the
-/// credit's `FullMulDivFailed`.
 pub fn cap_lent_accrual(
     step: U256,
     reserve_shares: U256,
@@ -319,17 +256,12 @@ pub fn cap_lent_accrual(
     // at the fold's domain
     let reserve_credit =
         fixedpoint::min(fixedpoint::full_mul_div(reserve_shares, reserve_step, RAY)?, MAX_UINT128);
-    // reserveCreditFraction_ = mulmod(reserveShares, reserveStep, RAY)
     Ok((lent_step, reserve_credit, evm::mulmod(reserve_shares, reserve_step, RAY)))
 }
 
 /// The aggregate debt `scaledBorrow·M/RAY`, rounded up.
 ///
 /// port of UniPoolPairSupplyIndex._aggregateDebt (UniPoolPairSupplyIndex.sol:313).
-///
-/// # Errors
-///
-/// `fullMulDivUp`'s `FullMulDivFailed`: a quotient past a word, or its rounding up wrapping.
 pub fn aggregate_debt(scaled_borrow: U256, m: U256) -> Result<U256> {
     // debt_ = scaledBorrow.fullMulDivUp(M, RAY): UP, debt to the pool
     fixedpoint::full_mul_div_up(scaled_borrow, m, RAY)
@@ -339,10 +271,6 @@ pub fn aggregate_debt(scaled_borrow: U256, m: U256) -> Result<U256> {
 /// following what the pot took: `(pot, cut)`.
 ///
 /// port of UniPoolPairSupplyIndex._bookInterestCut (UniPoolPairSupplyIndex.sol:338).
-///
-/// # Errors
-///
-/// `Panic(0x11)` on `protocolFeesAccumulated + protocolCut`, then on `pot − realized`.
 pub fn book_interest_cut(
     protocol_fees_accumulated: U256,
     unrealized_interest_cut: U256,
@@ -354,7 +282,7 @@ pub fn book_interest_cut(
     // cut_ = pot_ - _realizedFeeReserve(protocolFeesAccumulated, unrealizedInterestCut)
     let cut = fixedpoint::sub(
         pot,
-        realized_fee_reserve(protocol_fees_accumulated, unrealized_interest_cut)?,
+        realized_fee_reserve(protocol_fees_accumulated, unrealized_interest_cut),
     )?;
     Ok((pot, cut))
 }
@@ -363,10 +291,6 @@ pub fn book_interest_cut(
 /// from `unpaid_before` to `unpaid_after`.
 ///
 /// port of UniPoolPairSupplyIndex._survivingInterestCut (UniPoolPairSupplyIndex.sol:380).
-///
-/// # Errors
-///
-/// `fullMulDiv`'s `FullMulDivFailed`: a quotient past a word.
 pub fn surviving_interest_cut(
     unrealized_interest_cut: U256,
     unpaid_before: U256,
@@ -385,10 +309,6 @@ pub fn surviving_interest_cut(
 /// dead)`.
 ///
 /// port of UniPoolPairSupplyIndex._splitInterestCut (UniPoolPairSupplyIndex.sol:401).
-///
-/// # Errors
-///
-/// [`surviving_interest_cut`]'s, then `Panic(0x11)` on `unrealizedInterestCut − surviving`.
 pub fn split_interest_cut(
     unrealized_interest_cut: U256,
     unpaid_before: U256,
@@ -411,17 +331,12 @@ pub fn split_interest_cut(
 /// One side's LP claim basis: the whole raw units of the reserve's value, rounded down.
 ///
 /// port of UniPoolPairSupplyIndex._lpPricingBasis (UniPoolPairSupplyIndex.sol:456).
-///
-/// # Errors
-///
-/// [`reserve_value`]'s.
 pub fn lp_pricing_basis(
     reserve_shares: U256,
     l: U256,
     reserve_dust: U256,
     dust_fraction: U256,
 ) -> Result<U256> {
-    // (basis_,) = _reserveValue(reserveShares, L, reserveDust, dustFraction)
     let (basis, _) = reserve_value(reserve_shares, l, reserve_dust, dust_fraction)?;
     Ok(basis)
 }
@@ -432,6 +347,3 @@ const RAY_PIPS: U256 = uint!(1000000000000000000000000000000000_U256);
 
 /// `RAY * PIPS / CUT_FRACTION_SCALE` = 1e33 / 1e21 = 1e12 (UniPoolPairSupplyIndex.sol:252).
 const RAY_PIPS_PER_CUT_UNIT: U256 = uint!(1000000000000_U256);
-
-/// `type(uint128).max` (UniPoolPairSupplyIndex.sol:291, :346).
-const MAX_UINT128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);

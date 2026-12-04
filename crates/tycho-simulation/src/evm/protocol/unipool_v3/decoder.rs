@@ -5,10 +5,11 @@ use tycho_common::{models::token::Token, Bytes};
 
 use super::{
     attributes::{
-        apply, exec_attributes, CELL_ATTRIBUTES, LOAN_ATTRIBUTES, PAIR_ATTRIBUTES, TOKEN_ATTRIBUTES,
+        apply, apply_balances, CELL_ATTRIBUTES, LOAN_ATTRIBUTES, ORDERS_ATTRIBUTES,
+        PAIR_ATTRIBUTES, TOKEN_ATTRIBUTES,
     },
-    pair::{Block, State, U256},
-    state::{simulated_implementation, UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
+    pair::State,
+    state::{check_implementation, UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
 };
 use crate::protocol::{
     errors::InvalidSnapshotError,
@@ -18,8 +19,7 @@ use crate::protocol::{
 impl TryFromWithBlock<ComponentWithState, BlockHeader> for UniPoolV3State {
     type Error = InvalidSnapshotError;
 
-    /// Decodes a snapshot of a `unipool_v3` pair: every state attribute into [`State`], the
-    /// component balances into each side's `balance_of`, the header into `read_at`.
+    /// Decodes a snapshot of a `unipool_v3` pair.
     ///
     /// The package creates every scalar with the pair and each tick's or cell's attributes all
     /// together, so a missing one is a broken snapshot, refused rather than read as zero. A pair
@@ -32,89 +32,55 @@ impl TryFromWithBlock<ComponentWithState, BlockHeader> for UniPoolV3State {
         _decoder_context: &DecoderContext,
     ) -> Result<Self, Self::Error> {
         let attributes = &snapshot.state.attributes;
-        let implementation: [u8; 20] = attributes
+        let implementation = attributes
             .get(IMPLEMENTATION_ATTRIBUTE)
             .ok_or_else(|| InvalidSnapshotError::MissingAttribute(IMPLEMENTATION_ATTRIBUTE.into()))?
-            .as_ref()
-            .try_into()
-            .map_err(|_not_20| {
-                InvalidSnapshotError::ValueError(format!(
-                    "{IMPLEMENTATION_ATTRIBUTE}: expected 20 bytes"
-                ))
-            })?;
-        if implementation != simulated_implementation() {
-            return Err(InvalidSnapshotError::ValueError(format!(
-                "pair runs implementation 0x{}, the simulator only {}",
-                hex::encode(implementation),
-                super::pair::IMPLEMENTATION
-            )));
-        }
+            .clone();
+        check_implementation(&implementation).map_err(InvalidSnapshotError::ValueError)?;
 
-        let mut state = State {
-            read_at: Block { number: block.number, timestamp: block.timestamp },
-            ..Default::default()
-        };
+        let mut state = State::default();
         for (name, value) in attributes {
             apply(&mut state, name, value)?;
         }
         require_complete(attributes, &state)?;
-        for token in &mut state.token {
-            if let Some(balance) = snapshot
-                .state
-                .balances
-                .get(&Bytes::from(token.token_address.to_vec()))
-            {
-                token.balance_of = U256::try_from_be_slice(balance).ok_or_else(|| {
-                    InvalidSnapshotError::ValueError(format!("balance {balance} is not a uint256"))
-                })?;
-            }
-        }
-        Ok(UniPoolV3State::new(snapshot.component.id, state, implementation))
+        apply_balances(&mut state, &snapshot.state.balances)?;
+        Ok(UniPoolV3State {
+            component_id: snapshot.component.id,
+            state,
+            implementation,
+            timestamp: block.timestamp,
+        })
     }
 }
 
-/// Every scalar is present, and every tick or cell the attributes name carries all its own.
+/// Every scalar is present, and every tick the attributes name carries all its own.
 fn require_complete(
     attributes: &HashMap<String, Bytes>,
     state: &State,
 ) -> Result<(), InvalidSnapshotError> {
-    let missing = |name: String| {
-        if attributes.contains_key(&name) {
-            Ok(())
-        } else {
-            Err(InvalidSnapshotError::MissingAttribute(name))
-        }
+    let require = |prefix: &str, names: &[&str]| match names
+        .iter()
+        .map(|name| format!("{prefix}{name}"))
+        .find(|name| !attributes.contains_key(name))
+    {
+        Some(missing) => Err(InvalidSnapshotError::MissingAttribute(missing)),
+        None => Ok(()),
     };
-    for name in PAIR_ATTRIBUTES {
-        missing(name.to_string())?;
-    }
+    require("", PAIR_ATTRIBUTES)?;
     for side in 0..2 {
-        for name in TOKEN_ATTRIBUTES {
-            missing(format!("token{side}/{name}"))?;
+        require(&format!("token{side}/"), TOKEN_ATTRIBUTES)?;
+        for t in &state.exec[side].ticks {
+            let prefix = format!("exec{side}/{}/", t.tick);
+            require(&prefix, &["populated"])?;
+            require(&format!("{prefix}lent/"), ORDERS_ATTRIBUTES)?;
+            require(&format!("{prefix}dead/"), ORDERS_ATTRIBUTES)?;
         }
-        for tick in state.exec[side]
-            .ticks
-            .iter()
-            .map(|t| t.tick)
-        {
-            for name in exec_attributes() {
-                missing(format!("exec{side}/{tick}/{name}"))?;
-            }
-        }
-        for tick in state.loans[side]
-            .ticks
-            .iter()
-            .map(|t| t.tick)
-        {
-            for name in LOAN_ATTRIBUTES {
-                missing(format!("loans{side}/{tick}/{name}"))?;
-            }
+        for t in &state.loans[side].ticks {
+            require(&format!("loans{side}/{}/", t.tick), LOAN_ATTRIBUTES)?;
         }
     }
-    for tick in state.cells.iter().map(|c| c.tick) {
-        for name in CELL_ATTRIBUTES {
-            missing(format!("cells/{tick}/{name}"))?;
-        }
+    for c in &state.cells {
+        require(&format!("cells/{}/", c.tick), CELL_ATTRIBUTES)?;
     }
     Ok(())
 }

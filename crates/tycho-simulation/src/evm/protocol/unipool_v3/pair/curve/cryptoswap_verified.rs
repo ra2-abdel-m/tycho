@@ -6,18 +6,16 @@
 use ruint::uint;
 
 use super::{
-    cryptoswap::{
-        below_ratio, check_params, classify_d, k0i_out, lim_mul, sort_desc, try_get_d, FOUR, ZERO,
+    super::{
+        fixedpoint::{
+            self as fp,
+            evm::{add, and, div, gt, iszero, lt, mul, mulmod, or, rem, shl, shl_u, shr, sub},
+            WAD,
+        },
+        Result, Revert, U256,
     },
-    types::{A_MULTIPLIER, MAX_A, MAX_D, MAX_GAMMA, MAX_X, MIN_A, MIN_D, MIN_GAMMA, MIN_X},
-};
-use crate::evm::protocol::unipool_v3::pair::{
-    fixedpoint::{
-        self as fp,
-        evm::{add, and, div, gt, iszero, lt, mul, mulmod, or, rem, shl, shl_u, shr, sub},
-        WAD,
-    },
-    Result, Revert, U256,
+    cryptoswap::{below_ratio, check_params, classify_d, sort_desc, try_get_d, FOUR, ZERO},
+    types::{A_MULTIPLIER, MAX_X, MIN_X},
 };
 
 /// `ROOT_K_MAX` (CryptoSwapMath.sol:41).
@@ -96,42 +94,6 @@ pub fn d_within(
     Ok(!fp::slt(r_lo, ZERO))
 }
 
-/// Whether `y` lies in `[y* − below, y* + above]` around the exact solved balance `y*` at `(x, d)`,
-/// inside `try_get_y`'s domain gates: an accepted `y` always does; a true one may still be refused.
-///
-/// port of CryptoSwapMath._yWithin (CryptoSwapMath.sol:1089).
-pub fn y_within(
-    ann: U256,
-    gamma: U256,
-    x: U256,
-    d: U256,
-    y: U256,
-    below: U256,
-    above: U256,
-) -> Result<bool> {
-    if ann < MIN_A || ann > MAX_A || gamma < MIN_GAMMA || gamma > MAX_GAMMA {
-        return Ok(false);
-    }
-    // if (d < MIN_D || d > MAX_D || y <= above || y + below > d << 6) return false
-    if d < MIN_D || d > MAX_D || y <= above || fp::add(y, below)? > shl_u(6, d) {
-        return Ok(false);
-    }
-    let lim_mul = lim_mul(gamma)?;
-    let k0i = fp::full_mul_div(super::cryptoswap::TWO_WAD, x, d)?;
-    if k0i_out(k0i, lim_mul)? {
-        return Ok(false);
-    }
-    let k = root_k(shl_u(6, d))?;
-    // within_ = _rootResidual(.., x, y + below, d, false, k) >= 0 && _rootResidual(.., x, y -
-    // above, d, true, k) <= 0
-    let r_hi = root_residual(ann, gamma, x, fp::add(y, below)?, d, false, k);
-    if fp::slt(r_hi, ZERO) {
-        return Ok(false);
-    }
-    let r_lo = root_residual(ann, gamma, x, fp::sub(y, above)?, d, true, k);
-    Ok(!fp::sgt(r_lo, ZERO))
-}
-
 /// The staging exponent of [`root_residual`] for balances bounded by `bound`: `253 − log2(bound)`
 /// (checked), capped at 195.
 ///
@@ -145,7 +107,6 @@ pub fn root_k(bound: U256) -> Result<u64> {
 /// The assembly's `add(or(shl(sub(256, k), hi), shr(k, lo)), and(up, iszero(iszero(and(lo, sub(one,
 /// 1))))))`: the 512-bit `[hi lo]` shifted right by `k`, one more when rounding up and a
 /// shifted-out bit was set.
-#[inline]
 fn staged_shr(hi: U256, lo: U256, k: U256, one: U256, up: U256) -> U256 {
     add(
         or(shl(sub(uint!(256_U256), k), hi), shr(k, lo)),
@@ -155,14 +116,12 @@ fn staged_shr(hi: U256, lo: U256, k: U256, one: U256, up: U256) -> U256 {
 
 /// The assembly's `add(div(a, b), and(up, iszero(iszero(mod(a, b)))))` (EVM `div` and `mod`: zero
 /// by zero).
-#[inline]
 fn div_up_w(a: U256, b: U256, up: U256) -> U256 {
     add(div(a, b), and(up, iszero(iszero(rem(a, b)))))
 }
 
 /// The 512-bit product's high word as the assembly builds it from `[x0 x1] := [mul(a, b), mulmod(a,
 /// b, not(0))]`: `sub(sub(mm, lo), lt(mm, lo))`.
-#[inline]
 fn high_word(a: U256, b: U256) -> (U256, U256) {
     let lo = mul(a, b);
     let mm = mulmod(a, b, U256::MAX);
@@ -175,7 +134,6 @@ fn high_word(a: U256, b: U256) -> (U256, U256) {
 ///
 /// port of CryptoSwapMath._rootResidual (CryptoSwapMath.sol:1125), its assembly word for word
 /// (every operation wraps; shifts of 256 or more are zero; `div` and `mod` by zero are zero).
-#[must_use]
 pub fn root_residual(
     ann: U256,
     gamma: U256,

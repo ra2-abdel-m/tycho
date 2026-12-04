@@ -1,39 +1,28 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! `UniPoolPairSweepPlan`'s forward part (storage-bound): `planSplit` and its closure, the
-//! candidate cutoff, the lazy full-fill projection, the locator, the deciding probes and the
-//! positioning seam. `planInverse` (the exact-out walk) and `_searchBoundary` are not ported; the
-//! closure's inverse branches are kept as the source writes them, unreached. The test seams are not
-//! ported. No `unchecked` block.
-
-use std::{vec, vec::Vec};
+//! `UniPoolPairSweepPlan`: how many of the orders in a swap's path fill whole, and what the curve
+//! takes before the one they stop at. The exact-out walk is left out.
 
 use ruint::uint;
 
-use crate::evm::protocol::unipool_v3::pair::{
+use super::{
     curve::{self, Bracket},
     fixedpoint::{self as fp, WAD},
     revert::PANIC_ARRAY_INDEX,
     sweep::{
-        self, add_idx, sub_idx, target_pwad, tick_at, Ctx, OrderFill, Pass, SweepResult,
-        BRACKET_HI_MUL, BRACKET_LO_DIV, CERT_MARGIN_DIV, STOP_SHORT_MARGIN_DIV, UNBOUNDED_FLOW,
+        self, add_idx, at, sub_idx, target_pwad, Ctx, OrderFill, Pass, SweepResult, BRACKET_HI_MUL,
+        BRACKET_LO_DIV, CERT_MARGIN_DIV, STOP_SHORT_MARGIN_DIV, UNBOUNDED_FLOW,
     },
     tickmath, Call, Result, Revert, Side, U256,
 };
+
+/// The literal `2`.
+const TWO: U256 = uint!(2_U256);
 
 /// `1e45`: `_uWarm`'s price-scale cap (UniPoolPairSweepPlan.sol:993).
 const WARM_PRICE_SCALE_CAP: U256 = uint!(1000000000000000000000000000000000000000000000_U256);
 
 /// `1e33`: `_uWarm`'s balance cap (UniPoolPairSweepPlan.sol:993-997).
 const WARM_BALANCE_CAP: U256 = uint!(1000000000000000000000000000000000_U256);
-
-/// The memory array read `a[i]`: `Panic(0x32)` past its length.
-fn at(a: &[U256], i: u64) -> Result<U256> {
-    usize::try_from(i)
-        .ok()
-        .and_then(|i| a.get(i))
-        .copied()
-        .ok_or(Revert::Panic(PANIC_ARRAY_INDEX))
-}
 
 /// The memory array write `a[i] = v` (its value computed first, as via-IR evaluates an assignment's
 /// right-hand side before its left): `Panic(0x32)` past its length.
@@ -55,7 +44,7 @@ pub const POS_SOLVE: u8 = 0;
 pub const POS_SNAP: u8 = 1;
 
 /// `UniPoolPairSweepPlan.SplitPlan` (UniPoolPairSweepPlan.sol:43): the split plan's working state.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Hash)]
+#[derive(Clone, Debug, Default)]
 pub struct SplitPlan {
     /// Index of the first in-path tick in the collected walk.
     pub start: u64,
@@ -69,20 +58,13 @@ pub struct SplitPlan {
     pub proj: Pass,
     /// The positioning solver's warm-start memo.
     pub memo: curve::Bracket,
-    /// Whether the plan serves the inverse walk.
-    pub inverse: bool,
-    /// The OUT-token target the inverse search tests against.
-    pub target: U256,
-    /// `cumF[j]`: the cumulative taker output of candidates `0..j` filling fully (inverse plan
-    /// only).
-    pub cum_f: Vec<U256>,
     /// The largest candidate count a deciding probe reached (0: none yet).
     pub good: u64,
     /// The deciding positioning input at `good`.
     pub good_need: U256,
     /// The smallest candidate count a deciding probe missed (`count + 1`: none yet).
     pub bad: u64,
-    /// How the next probe positions: [`POS_SOLVE`] or [`POS_SNAP`] (a `uint256` in the source).
+    /// How the next probe positions: [`POS_SOLVE`] or [`POS_SNAP`].
     pub mode: u8,
     /// `prices[j]`: candidate `j`'s static price `B`.
     pub prices: Vec<U256>,
@@ -116,10 +98,6 @@ impl Call<'_> {
     /// the residual it was solved for. `(kStar, posInput, yFinal, netFinal)`.
     ///
     /// port of UniPoolPairSweepPlan.planSplit (UniPoolPairSweepPlan.sol:79).
-    ///
-    /// # Errors
-    ///
-    /// The source's reverts: the opening's, the projection's fills', the probes' solves'.
     pub fn plan_split(
         &self,
         ctx: Ctx,
@@ -134,32 +112,8 @@ impl Call<'_> {
         if plan.count == 0 {
             return Ok((0, U256::ZERO, U256::ZERO, U256::ZERO));
         }
-        let k0;
-        // a hint of kStar == 0 ran the unreached short-circuit (UniPoolPairSweep._planCleared): it
-        // is unhinted
-        if ctx.plan_hint > 1 {
-            let k = core::cmp::min(sub_idx(ctx.plan_hint, 1)?, plan.count);
-            let mut loc = Locator { k0: 0, bad: plan.bad, ..Locator::default() };
-            k0 = self.locate(
-                &ctx,
-                input_side,
-                ticks,
-                &mut plan,
-                &p,
-                &mut loc,
-                if k == 0 { 1 } else { k },
-                1,
-            )?;
-            // the unreached short-circuit a hint skips: its own verdict books nothing
-            if k0 == 0 &&
-                sweep::stops_short_at(&ctx, &p.curve, p.in_remaining, at(&plan.prices, 0)?)?
-            {
-                return Ok((0, U256::ZERO, U256::ZERO, U256::ZERO));
-            }
-        } else {
-            let mut loc = Locator { k0: 1, bad: plan.bad, ..Locator::default() };
-            k0 = self.locate(&ctx, input_side, ticks, &mut plan, &p, &mut loc, 2, 2)?;
-        }
+        let mut loc = Locator { k0: 1, bad: plan.bad, ..Locator::default() };
+        let k0 = self.locate(&ctx, input_side, ticks, &mut plan, &p, &mut loc)?;
         if k0 == plan.count {
             let (y_final, net_final) =
                 self.fills_whole_book(&ctx, input_side, ticks, &mut plan, &p)?;
@@ -207,13 +161,13 @@ impl Call<'_> {
             if last != 0 {
                 left = fp::zero_floor_sub(left, fp::div(funded, U256::from(last))?);
             }
-            if end_balance(c, coin0, left, false)? > fp::mul(c.d, BRACKET_HI_MUL)? {
+            if end_balance(c, coin0, left)? > fp::mul(c.d, BRACKET_HI_MUL)? {
                 return Ok((U256::ZERO, U256::ZERO));
             }
         }
         let b = at(&plan.prices, last)?;
         plan.proj.under_filled = false;
-        let tick = tick_at(ticks, add_idx(plan.start, last)?)?;
+        let tick = at(ticks, add_idx(plan.start, last)?)?;
         self.quote_fill_tick(ctx, input_side, tick, b, &mut plan.proj)?;
         let w = fp::sub(UNBOUNDED_FLOW, plan.proj.in_remaining)?;
         put(&mut plan.cum_w, last, w)?;
@@ -229,14 +183,10 @@ impl Call<'_> {
         Ok((y_final, net_final))
     }
 
-    /// Locates the boundary from count `c` (a gallop by `step`, then bisection) on the curve's
-    /// reach alone; it decides nothing, and arms the memo at the last priced curve end.
+    /// Locates the boundary from count 2 (a gallop, then bisection) on the curve's reach alone; it
+    /// decides nothing, and arms the memo at the last priced curve end.
     ///
     /// port of UniPoolPairSweepPlan._locate (UniPoolPairSweepPlan.sol:336).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the source's eight parameters (UniPoolPairSweepPlan.sol:336)"
-    )]
     fn locate(
         &self,
         ctx: &Ctx,
@@ -245,11 +195,9 @@ impl Call<'_> {
         plan: &mut SplitPlan,
         p: &Pass,
         loc: &mut Locator,
-        c: u64,
-        step: u64,
     ) -> Result<u64> {
-        let mut c = c;
-        let mut step = U256::from(step);
+        let mut c = 2;
+        let mut step = TWO;
         while add_idx(loc.k0, 1)? < loc.bad {
             let verdict = self.located(ctx, input_side, ticks, plan, p, loc, c)?;
             if verdict == 2 {
@@ -287,10 +235,7 @@ impl Call<'_> {
     /// every deeper count of the bracket is too.
     ///
     /// port of UniPoolPairSweepPlan._located (UniPoolPairSweepPlan.sol:399).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the source's seven parameters (UniPoolPairSweepPlan.sol:399)"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "the source's parameters")]
     fn located(
         &self,
         ctx: &Ctx,
@@ -307,7 +252,7 @@ impl Call<'_> {
             loc.bad = k;
             return Ok(0);
         }
-        let (priced, reach) = plan_reach(ctx, &p.curve, rem, plan.inverse, loc)?;
+        let (priced, reach) = plan_reach(ctx, &p.curve, rem, loc)?;
         if !priced {
             loc.k0 = k;
             return Ok(1);
@@ -378,10 +323,7 @@ impl Call<'_> {
     /// (the others).
     ///
     /// port of UniPoolPairSweepPlan._probeDet (UniPoolPairSweepPlan.sol:605).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the source's seven parameters (UniPoolPairSweepPlan.sol:605)"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "the source's parameters")]
     fn probe_det(
         &self,
         ctx: &mut Ctx,
@@ -393,11 +335,7 @@ impl Call<'_> {
         quick: bool,
     ) -> Result<bool> {
         // a miss decided without positioning is the same miss at the last count too
-        if quick &&
-            k >= 2 &&
-            !plan.inverse &&
-            self.misses_past_good(ctx, input_side, ticks, plan, p, k)?
-        {
+        if quick && k >= 2 && self.misses_past_good(ctx, input_side, ticks, plan, p, k)? {
             if k < plan.bad {
                 plan.bad = k;
             }
@@ -461,9 +399,8 @@ impl Call<'_> {
     }
 
     /// The reachability predicate at count `k`: the budget covers the first `k − 1` candidates'
-    /// full fills plus the curve input positioning the spot at the count [`positioned_at`] names
-    /// (on the inverse walk, the target covers what that budget delivers); with that positioning
-    /// input (zero out of the bracket). `(ok, needIn)`.
+    /// full fills plus the curve input positioning the spot at the count [`positioned_at`] names;
+    /// with that positioning input (zero out of the bracket). `(ok, needIn)`.
     ///
     /// port of UniPoolPairSweepPlan._reachable (UniPoolPairSweepPlan.sol:687).
     fn reachable(
@@ -487,17 +424,8 @@ impl Call<'_> {
         if !in_range {
             return Ok((false, need_in));
         }
-        if !plan.inverse {
-            let funded = if k >= 2 { at(&plan.cum_w, sub_idx(k, 2)?)? } else { U256::ZERO };
-            return Ok((p.in_remaining >= fp::add(funded, need_in)?, need_in));
-        }
-        // the inverse walk tests the OUTPUT axis on the same probe sequence
-        let (curve_out, priced) = curve_out_at(ctx, p, need_in)?;
-        if !priced {
-            return Ok((false, need_in));
-        }
-        let filled = if k >= 2 { at(&plan.cum_f, sub_idx(k, 2)?)? } else { U256::ZERO };
-        Ok((plan.target >= fp::add(filled, curve_out)?, need_in))
+        let funded = if k >= 2 { at(&plan.cum_w, sub_idx(k, 2)?)? } else { U256::ZERO };
+        Ok((p.in_remaining >= fp::add(funded, need_in)?, need_in))
     }
 
     /// Extends the full-fill projection to `count` candidates through [`Call::quote_fill_tick`]
@@ -514,14 +442,11 @@ impl Call<'_> {
     ) -> Result<()> {
         while plan.projected < count {
             let j = plan.projected;
-            let tick = tick_at(ticks, add_idx(plan.start, j)?)?;
+            let tick = at(ticks, add_idx(plan.start, j)?)?;
             let b = at(&plan.prices, j)?;
             self.quote_fill_tick(ctx, input_side, tick, b, &mut plan.proj)?;
             let w = fp::sub(UNBOUNDED_FLOW, plan.proj.in_remaining)?;
             put(&mut plan.cum_w, j, w)?;
-            if plan.inverse {
-                put(&mut plan.cum_f, j, plan.proj.res.taker_out)?;
-            }
             plan.projected = add_idx(plan.projected, 1)?;
         }
         Ok(())
@@ -530,10 +455,6 @@ impl Call<'_> {
     /// The view twin of the sweep's tick fill: the same reads and pass bookkeeping, no state write.
     ///
     /// port of UniPoolPairSweepPlan._quoteFillTick (UniPoolPairSweepPlan.sol:765).
-    ///
-    /// # Errors
-    ///
-    /// As [`Call::quote_sub_bucket`].
     pub fn quote_fill_tick(
         &self,
         ctx: &Ctx,
@@ -544,26 +465,16 @@ impl Call<'_> {
     ) -> Result<()> {
         // NON-LENT sub-bucket first, then LENT, each capped by its OWN delivery sub-budget,
         // threading the SAME flow
-        let versions = self.s.exec(input_side).load(tick)?;
-        self.quote_sub_bucket(versions, ctx, input_side, tick, b, p, false)?;
-        self.quote_sub_bucket(versions, ctx, input_side, tick, b, p, true)
+        self.quote_sub_bucket(ctx, input_side, tick, b, p, false)?;
+        self.quote_sub_bucket(ctx, input_side, tick, b, p, true)
     }
 
     /// The view twin of the sweep's sub-bucket fill: the shared [`Call::price_sub_bucket`]
     /// decisions, then the pass bookkeeping alone.
     ///
     /// port of UniPoolPairSweepPlan._quoteSubBucket (UniPoolPairSweepPlan.sol:788).
-    ///
-    /// # Errors
-    ///
-    /// [`Call::price_sub_bucket`]'s, the budget consumption's and the checked sums' reverts.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the source's seven parameters (UniPoolPairSweepPlan.sol:788)"
-    )]
-    pub fn quote_sub_bucket(
+    fn quote_sub_bucket(
         &self,
-        versions: U256,
         ctx: &Ctx,
         input_side: Side,
         tick: i32,
@@ -572,8 +483,7 @@ impl Call<'_> {
         is_lent: bool,
     ) -> Result<()> {
         let mut o = OrderFill::default();
-        let (f, _) =
-            self.price_sub_bucket(versions, ctx, input_side, tick, b, p, is_lent, &mut o)?;
+        let (f, _) = self.price_sub_bucket(ctx, input_side, tick, b, p, is_lent, &mut o)?;
         // a sub-bucket filled whole, or empty, fills alike under any flow at or above its cost
         if !f.filled {
             if !f.empty {
@@ -584,16 +494,12 @@ impl Call<'_> {
         if o.filled_input != o.combined {
             p.under_filled = true;
         }
-        // consume the pass budgets IDENTICALLY to the fill's legs, storage-write-free, on the slot
-        // priced
-        let bucket = self
+        // consume the pass budgets IDENTICALLY to the fill's legs, storage-write-free
+        let sub = self
             .s
-            .slot(input_side, tick, is_lent, f.version)?;
-        let (custody_debit, yield_principal_filled, growth_booked, _) =
-            sweep::consume_fill_budgets(bucket, &o, p, is_lent)?;
-        p.res.custody_debit = fp::add(p.res.custody_debit, custody_debit)?;
-        p.res.lent_principal_filled = fp::add(p.res.lent_principal_filled, yield_principal_filled)?;
-        p.res.growth_booked = fp::add(p.res.growth_booked, growth_booked)?;
+            .exec(input_side)
+            .sub(tick, is_lent);
+        sweep::consume_fill_budgets(&sub.bucket, &o, p, is_lent)?;
         p.res.taker_out = fp::add(p.res.taker_out, o.filled_input)?;
         p.in_remaining = fp::sub(p.in_remaining, f.flow_used)?;
         p.res.maker_fee_reserved = fp::add(p.res.maker_fee_reserved, o.maker_fee)?;
@@ -605,14 +511,10 @@ impl Call<'_> {
 /// residual's solve: the end's `get_y` when it lies past `b` by the margin, else 0.
 ///
 /// port of UniPoolPairSweepPlan._endsPast (UniPoolPairSweepPlan.sol:185).
-///
-/// # Errors
-///
-/// The end balance's, `get_y`'s, the target's and `get_p`'s reverts.
 pub fn ends_past(ctx: &Ctx, c: &curve::State, net: U256, b: U256) -> Result<U256> {
     let coin0 = ctx.in_coin == 0;
     // tryGetDyOn's own IN balance and get_y for this input: the solve the residual reuses
-    let x_in = end_balance(c, coin0, net, false)?;
+    let x_in = end_balance(c, coin0, net)?;
     if x_in < fp::div(c.d, BRACKET_LO_DIV)? || x_in > fp::mul(c.d, BRACKET_HI_MUL)? {
         return Ok(U256::ZERO);
     }
@@ -641,11 +543,6 @@ pub fn ends_past(ctx: &Ctx, c: &curve::State, net: U256, b: U256) -> Result<U256
 /// it solves written into `ctx`).
 ///
 /// port of UniPoolPairSweepPlan._openPlan (UniPoolPairSweepPlan.sol:215).
-///
-/// # Errors
-///
-/// `Panic(0x11)` on `start > n_ticks`, `Panic(0x32)` on a tick read past the array; the
-/// certificate's, the prices' and the bracket ends' reverts.
 pub fn open_plan(
     ctx: &mut Ctx,
     ticks: &[i32],
@@ -656,15 +553,11 @@ pub fn open_plan(
     // each bracket end is solved at most once per pass
     live_cert(ctx, p)?;
     let mut plan = SplitPlan { start, ..SplitPlan::default() };
-    // plan_.prices = new uint256[](nTicks - start)
-    let n = usize::try_from(sub_idx(n_ticks, start)?).map_err(|_| Revert::Panic(PANIC_ALLOC))?;
-    plan.prices = vec![U256::ZERO; n];
+    // plan_.prices = new uint256[](nTicks - start), here as long as the walk it is filled from
+    plan.prices = vec![U256::ZERO; ticks.len()];
     while add_idx(start, plan.count)? < n_ticks {
-        let b = tickmath::price_at_tick(tick_at(ticks, add_idx(start, plan.count)?)?, ctx.grid)?;
+        let b = tickmath::price_at_tick(at(ticks, add_idx(start, plan.count)?)?, ctx.grid)?;
         put(&mut plan.prices, plan.count, b)?;
-        if clamp_to_bound(ctx, b) != b {
-            break; // beyond the caller's bound: out of reach by policy
-        }
         // bridge WAD spot → WAD pre-scale get_p for the bracket range gate
         let target = target_pwad(b, p.curve.price_scale)?;
         // past the whole budget's own curve end by the stop-short margin: every count misses it and
@@ -695,8 +588,7 @@ pub fn open_plan(
         return Ok(plan);
     }
 
-    let count = usize::try_from(plan.count).map_err(|_| Revert::Panic(PANIC_ALLOC))?;
-    plan.cum_w = vec![U256::ZERO; count];
+    plan.cum_w = vec![U256::ZERO; plan.prices.len()];
     plan.bad = add_idx(plan.count, 1)?;
     plan.proj = Pass {
         in_remaining: UNBOUNDED_FLOW,
@@ -715,22 +607,17 @@ pub fn open_plan(
         curve: p.curve,
         reserve_d: p.reserve_d,
         res: SweepResult::default(),
-        front_booked: U256::ZERO,
         under_filled: false,
     };
     Ok(plan)
 }
-
-/// `Panic(0x41)`: a memory allocation past the EVM's limit (a length that does not fit the
-/// platform's `usize`).
-const PANIC_ALLOC: u64 = 0x41;
 
 /// Whether the walls up to the bracket's last count, at the projected mean, and the curve fit what
 /// is left, so the last count is the next probe.
 ///
 /// port of UniPoolPairSweepPlan._jumpsToLast (UniPoolPairSweepPlan.sol:368).
 fn jumps_to_last(ctx: &Ctx, plan: &SplitPlan, p: &Pass, loc: &Locator, k: u64) -> Result<bool> {
-    if plan.inverse || k < 2 || loc.reach.is_zero() {
+    if k < 2 || loc.reach.is_zero() {
         return Ok(true);
     }
     let top = sub_idx(loc.bad, 1)?;
@@ -755,23 +642,14 @@ fn jumps_to_last(ctx: &Ctx, plan: &SplitPlan, p: &Pass, loc: &Locator, k: u64) -
     Ok(left >= walls && fp::sub(left, walls)? >= fp::full_mul_div(left, to_last, to_reach)?)
 }
 
-/// What the first `k − 1` full fills leave of the budget (forward) or the target output (inverse),
-/// and whether anything is left. `(left, rem)`.
+/// What the first `k − 1` full fills leave of the budget, and whether anything is left. `(left,
+/// rem)`.
 ///
 /// port of UniPoolPairSweepPlan._left (UniPoolPairSweepPlan.sol:428).
 fn plan_left(plan: &SplitPlan, p: &Pass, k: u64) -> Result<(bool, U256)> {
-    let total = if plan.inverse { plan.target } else { p.in_remaining };
-    let funded = if k >= 2 {
-        if plan.inverse {
-            at(&plan.cum_f, sub_idx(k, 2)?)?
-        } else {
-            at(&plan.cum_w, sub_idx(k, 2)?)?
-        }
-    } else {
-        U256::ZERO
-    };
-    if total >= funded {
-        Ok((true, fp::sub(total, funded)?))
+    let funded = if k >= 2 { at(&plan.cum_w, sub_idx(k, 2)?)? } else { U256::ZERO };
+    if p.in_remaining >= funded {
+        Ok((true, fp::sub(p.in_remaining, funded)?))
     } else {
         Ok((false, U256::ZERO))
     }
@@ -823,20 +701,18 @@ fn within(ctx: &Ctx, b: U256, reach: U256) -> bool {
     }
 }
 
-/// The spot where the planning curve ends when `amount` alone is fed (forward) or drawn (inverse),
-/// its end point recorded on `loc`; false where the end leaves the bracket's caps or `get_y`
-/// refuses it. `(ok, spot)`.
+/// The spot where the planning curve ends when `amount` alone is fed, its end point recorded on
+/// `loc`; false where the end leaves the bracket's caps or `get_y` refuses it. `(ok, spot)`.
 ///
 /// port of UniPoolPairSweepPlan._reach (UniPoolPairSweepPlan.sol:491).
 fn plan_reach(
     ctx: &Ctx,
     c: &curve::State,
     amount: U256,
-    inverse: bool,
     loc: &mut Locator,
 ) -> Result<(bool, U256)> {
-    let coin0 = (if inverse { ctx.out_coin } else { ctx.in_coin }) == 0;
-    let x = end_balance(c, coin0, amount, inverse)?;
+    let coin0 = ctx.in_coin == 0;
+    let x = end_balance(c, coin0, amount)?;
     if x < fp::div(c.d, BRACKET_LO_DIV)? || x > fp::mul(c.d, BRACKET_HI_MUL)? {
         return Ok((false, U256::ZERO));
     }
@@ -848,20 +724,12 @@ fn plan_reach(
     Ok((true, end_spot(c, loc)?))
 }
 
-/// The moved coin's value balance after `amount` is fed (or drawn): zero when the draw drains it,
-/// 2^256 − 1 past the bracket's ceiling (coin1).
+/// The moved coin's value balance after `amount` is fed: 2^256 − 1 past the bracket's ceiling
+/// (coin1).
 ///
 /// port of UniPoolPairSweepPlan._endBalance (UniPoolPairSweepPlan.sol:512).
-fn end_balance(c: &curve::State, coin0: bool, amount: U256, inverse: bool) -> Result<U256> {
-    let mut raw = if coin0 { c.reserve0 } else { c.reserve1 };
-    if inverse {
-        if amount >= raw {
-            return Ok(U256::ZERO);
-        }
-        raw = fp::sub(raw, amount)?;
-    } else {
-        raw = fp::add(raw, amount)?;
-    }
+fn end_balance(c: &curve::State, coin0: bool, amount: U256) -> Result<U256> {
+    let raw = fp::add(if coin0 { c.reserve0 } else { c.reserve1 }, amount)?;
     if coin0 {
         return fp::mul(raw, c.precision0);
     }
@@ -906,21 +774,6 @@ fn positioned_at(plan: &SplitPlan, k: u64) -> Result<u64> {
     }
 }
 
-/// The curve's output for a residual `net`, as the sweep's curve segment prices it (nothing for
-/// nothing), and whether it priced. `(out, priced)`.
-///
-/// port of UniPoolPairSweepPlan._curveOutAt (UniPoolPairSweepPlan.sol:726).
-///
-/// # Errors
-///
-/// `tryGetDy`'s reverts.
-pub fn curve_out_at(ctx: &Ctx, p: &Pass, net: U256) -> Result<(U256, bool)> {
-    if net.is_zero() {
-        return Ok((U256::ZERO, true));
-    }
-    curve::try_get_dy(&p.curve, ctx.in_coin, ctx.out_coin, net)
-}
-
 /// The net raw IN input that moves the planning curve's spot to `b` (zero when already past it),
 /// and whether `b` is inside the reconstruction bracket: the fast closed-probe solve warm-started
 /// from the memo, else the bracketed Illinois solve seeded from it; on the canonical point in
@@ -961,7 +814,7 @@ fn curve_input_to_price(
             set_bracket_hi(ctx, c)?;
         }
         seed_positioning(ctx, memo, target);
-        adopt_bracket(memo, curve::solve_positioning(c.ann, c.gamma, c.d, target, *memo)?);
+        *memo = curve::solve_positioning(c.ann, c.gamma, c.d, target, *memo)?;
         x0 = if ctx.is_token0_out { memo.lo } else { memo.hi };
         // the chosen endpoint's y when the bracket carries it; 0 ⇒ cold-solved in the conversion
         // below
@@ -1115,14 +968,6 @@ fn seed_positioning(ctx: &Ctx, memo: &mut Bracket, target: U256) {
     }
 }
 
-/// Copies the tier-2 solver's returned bracket into the memo, field by field.
-///
-/// port of UniPoolPairSweepPlan._adoptBracket (UniPoolPairSweepPlan.sol:1028): its nine fields are
-/// [`Bracket`]'s.
-fn adopt_bracket(memo: &mut Bracket, solved: Bracket) {
-    *memo = solved;
-}
-
 /// Writes the bracket's lower end and its price into `ctx`.
 ///
 /// port of UniPoolPairSweepPlan._setBracketLo (UniPoolPairSweepPlan.sol:1051).
@@ -1235,22 +1080,4 @@ fn live_cert(ctx: &mut Ctx, p: &Pass) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// Clamps a candidate price to the sweep's bound: a falling sweep floors at it, a rising one caps
-/// at it.
-///
-/// port of UniPoolPairSweepPlan._clampToBound (UniPoolPairSweepPlan.sol:1252).
-fn clamp_to_bound(ctx: &Ctx, target_price: U256) -> U256 {
-    if ctx.is_token0_out {
-        if target_price < ctx.bound_price {
-            ctx.bound_price
-        } else {
-            target_price
-        }
-    } else if target_price > ctx.bound_price {
-        ctx.bound_price
-    } else {
-        target_price
-    }
 }

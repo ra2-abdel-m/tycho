@@ -5,10 +5,10 @@
 
 use ruint::uint;
 
-use super::evm::{
-    add, and, byte, lt, mul, or, sar_u, sdiv, sgt, shl, shl_u, shr, shr_u, slt, sub, xor,
+use super::{
+    super::{Result, Revert, U256},
+    evm::{add, and, byte, lt, mul, or, sar_u, sdiv, sgt, shl, shl_u, shr, shr_u, slt, sub, xor},
 };
-use crate::evm::protocol::unipool_v3::pair::{Result, Revert, U256};
 
 const EXP_MIN_X: U256 = uint!(41446531673892822313_U256).wrapping_neg();
 const EXP_MAX_X: U256 = uint!(135305999368893231589_U256);

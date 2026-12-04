@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! `UniPoolPairSlot` (pure over a bucket) on one [`ExecBucket`]'s raw words: the only reader and
-//! writer of `outputOwed`, `yieldFillAcc`, `filledYieldValue` and the two norm words. A close parks
-//! a slot (its pot under the [`PARKED`] bit of `filledYieldValue`, its accumulator in the norm
-//! word). The swap-reached functions are here; `_pot`, `_viewForTest`, `_drawPot`,
-//! `_releaseResidue`, `_join`, `_leave`, `_leavePot`, `_clearNorm`, `_placedData` and
-//! `_currentView` serve the order and liquidity exits and the getters, and `_bucketData` only feeds
-//! an event: none is ported.
-//!
-//! Ported line by line from `UniPoolPairSlot.sol`. A writer runs every check of the source in the
-//! source's order and writes only once none reverted, so a revert leaves the bucket and the sides
-//! as they were (on chain the revert unwinds the writes;
-//! [`crate::evm::protocol::unipool_v3::pair::State::call`] drops the whole state too).
+//! `UniPoolPairSlot`: what a fill writes to a bucket.
 
 use ruint::uint;
 
-use crate::evm::protocol::unipool_v3::pair::{
+use super::{
+    execmath::SCALE_STEP,
     fixedpoint::{self, evm, ACC_SCALE},
     revert::PANIC_ASSERT,
     ExecBucket, Result, Revert, Token, U256,
@@ -23,9 +13,6 @@ use crate::evm::protocol::unipool_v3::pair::{
 /// `UniPoolPairSlot.PARKED` (UniPoolPairSlot.sol:18), `1 << 255`: the tag of a parked custody word.
 pub const PARKED: U256 =
     uint!(57896044618658097711785492504343953926634992332820282019728792003956564819968_U256);
-
-/// `type(uint128).max`: an explicit `uint128(x)` keeps these bits.
-const MASK_128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
 
 /// Whether a custody word carries the tag: `word & PARKED != 0`.
 ///
@@ -44,13 +31,6 @@ fn assert_live(word: U256) -> Result<()> {
     Ok(())
 }
 
-/// `uint128(uint256(x).zeroFloorSub(y))`: an `orderBalance` (a `uint128`) less a residue, floored
-/// at zero, the explicit cast keeping the low 128 bits (the value is at most `x`, which a `uint128`
-/// field holds).
-fn order_balance_less(x: U256, y: U256) -> U256 {
-    evm::and(fixedpoint::zero_floor_sub(x, y), MASK_128)
-}
-
 impl ExecBucket {
     /// The accumulator advance one fill books on the slot: its kept proceeds per unit of the
     /// members' norm, rounded down (lent: per `orderNormShares`, which a landed lent fill keeps
@@ -58,7 +38,6 @@ impl ExecBucket {
     ///
     /// port of UniPoolPairSlot._advance (UniPoolPairSlot.sol:144).
     fn advance(&self, kept_proceeds: U256, is_lent: bool) -> Result<U256> {
-        // if (isLent) return keptProceeds.fullMulDiv(ACC_SCALE, bucket.orderNormShares)
         if is_lent {
             return fixedpoint::full_mul_div(kept_proceeds, ACC_SCALE, self.order_norm_shares);
         }
@@ -69,59 +48,22 @@ impl ExecBucket {
         Ok(U256::ZERO)
     }
 
-    /// The slot's reward-debt accumulator, on either layout: `yieldFillAcc` while live, the leg's
-    /// norm word once parked.
-    ///
-    /// port of UniPoolPairSlot._acc (UniPoolPairSlot.sol:46).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn acc(&self, is_lent: bool) -> Result<U256> {
-        if !parked(self.filled_yield_value) {
-            return Ok(self.yield_fill_acc);
-        }
-        Ok(if is_lent { self.order_norm_shares } else { self.order_fixed_norm })
-    }
-
     /// The slot's custody mirror, on either layout (0 once parked).
     ///
     /// port of UniPoolPairSlot._custody (UniPoolPairSlot.sol:54).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn custody(&self) -> Result<U256> {
+    pub fn custody(&self) -> U256 {
         let word = self.filled_yield_value;
-        Ok(if parked(word) { U256::ZERO } else { word })
-    }
-
-    /// The slot's pot, custody and accumulator, on either layout. `(pot, custody, acc)`.
-    ///
-    /// port of UniPoolPairSlot._words (UniPoolPairSlot.sol:65).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn words(&self, is_lent: bool) -> Result<(U256, U256, U256)> {
-        let word = self.filled_yield_value;
-        if !parked(word) {
-            return Ok((self.output_owed, word, self.yield_fill_acc));
+        if parked(word) {
+            U256::ZERO
+        } else {
+            word
         }
-        // (pot_, acc_) = (word ^ PARKED, isLent ? bucket.orderNormShares : bucket.orderFixedNorm);
-        // custody_ stays 0
-        let acc = if is_lent { self.order_norm_shares } else { self.order_fixed_norm };
-        Ok((evm::xor(word, PARKED), U256::ZERO, acc))
     }
 
     /// The slot's norm on its leg: `orderNormShares` lent, `orderFixedNorm` (plus `potNorm` when
     /// `has_pot`) non-lent.
     ///
     /// port of UniPoolPairSlot._liveNorm (UniPoolPairSlot.sol:271).
-    ///
-    /// # Errors
-    ///
-    /// The checked sum's `Panic(0x11)`.
     pub fn live_norm(&self, is_lent: bool, has_pot: bool) -> Result<U256> {
         if is_lent {
             return Ok(self.order_norm_shares);
@@ -136,10 +78,6 @@ impl ExecBucket {
     /// Asserts the slot's custody word is untagged (not parked).
     ///
     /// port of UniPoolPairSlot._assertLiveSlot (UniPoolPairSlot.sol:341).
-    ///
-    /// # Errors
-    ///
-    /// `Panic(0x01)` on a parked slot.
     pub fn assert_live_slot(&self) -> Result<()> {
         assert_live(self.filled_yield_value)
     }
@@ -148,12 +86,6 @@ impl ExecBucket {
     /// place.
     ///
     /// port of UniPoolPairSlot._bookFill (UniPoolPairSlot.sol:170).
-    ///
-    /// # Errors
-    ///
-    /// In the source's order: `Panic(0x01)` on a parked slot, the pot's checked sum
-    /// (`Panic(0x11)`), the advance's `FullMulDivFailed` (a lent slot with no norm among them), the
-    /// accumulator's checked sum; nothing is written then.
     pub fn book_fill(
         &mut self,
         kept_proceeds: U256,
@@ -162,34 +94,18 @@ impl ExecBucket {
     ) -> Result<()> {
         let word = self.filled_yield_value;
         assert_live(word)?;
-        // bucket.filledYieldValue = word.zeroFloorSub(custodyDebit); bucket.outputOwed +=
-        // keptProceeds
-        let filled_yield_value = fixedpoint::zero_floor_sub(word, custody_debit);
-        let output_owed = fixedpoint::add(self.output_owed, kept_proceeds)?;
-        // _advance reads the norm words, which neither write above touches
+        self.filled_yield_value = fixedpoint::zero_floor_sub(word, custody_debit);
+        self.output_owed = fixedpoint::add(self.output_owed, kept_proceeds)?;
         let advance = self.advance(kept_proceeds, is_lent)?;
-        // if (isLent || advance != 0) bucket.yieldFillAcc += advance
-        let yield_fill_acc = if is_lent || !advance.is_zero() {
-            fixedpoint::add(self.yield_fill_acc, advance)?
-        } else {
-            self.yield_fill_acc
-        };
-        self.filled_yield_value = filled_yield_value;
-        self.output_owed = output_owed;
-        self.yield_fill_acc = yield_fill_acc;
+        self.yield_fill_acc = fixedpoint::add(self.yield_fill_acc, advance)?;
         Ok(())
     }
 
     /// Writes a FRESH slot's custody, its pot norm less `custody_debit`, over its unwritten word.
     ///
     /// port of UniPoolPairSlot._writeFreshCustody (UniPoolPairSlot.sol:182).
-    ///
-    /// # Errors
-    ///
-    /// `Panic(0x01)` on a parked slot.
     pub fn write_fresh_custody(&mut self, custody_debit: U256) -> Result<()> {
         assert_live(self.filled_yield_value)?;
-        // bucket.filledYieldValue = bucket.potNorm.zeroFloorSub(custodyDebit)
         self.filled_yield_value = fixedpoint::zero_floor_sub(self.pot_norm, custody_debit);
         Ok(())
     }
@@ -197,11 +113,6 @@ impl ExecBucket {
     /// Registers a pot booking's custody on the slot.
     ///
     /// port of UniPoolPairSlot._joinPot (UniPoolPairSlot.sol:295).
-    ///
-    /// # Errors
-    ///
-    /// `Panic(0x01)` on a parked slot, then the checked sum's `Panic(0x11)`; nothing is written
-    /// then.
     pub fn join_pot(&mut self, custody: U256) -> Result<()> {
         let word = self.filled_yield_value;
         assert_live(word)?;
@@ -213,130 +124,56 @@ impl ExecBucket {
     /// Zeroes a drained slot's stale accumulator and plain norm as a FRESH pot booking reopens it.
     ///
     /// port of UniPoolPairSlot._clearDrained (UniPoolPairSlot.sol:303).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn clear_drained(&mut self) -> Result<()> {
-        // if (bucket.yieldFillAcc != 0) bucket.yieldFillAcc = 0; if (bucket.orderFixedNorm != 0)
-        // bucket.orderFixedNorm = 0
-        if !self.yield_fill_acc.is_zero() {
-            self.yield_fill_acc = U256::ZERO;
-        }
-        if !self.order_fixed_norm.is_zero() {
-            self.order_fixed_norm = U256::ZERO;
-        }
-        Ok(())
+    pub fn clear_drained(&mut self) {
+        self.yield_fill_acc = U256::ZERO;
+        self.order_fixed_norm = U256::ZERO;
     }
 
-    /// Floors a rescaled slot's norms by
-    /// [`crate::evm::protocol::unipool_v3::pair::execmath::SCALE_STEP`]: `orderNormShares` and
-    /// `orderYieldPrincipalNorm` on the lent leg, `orderFixedNorm` (its pot's included) and
-    /// `potNorm` on the non-lent one. The `ExecBucketRescaledData` fields it writes, the other
-    /// leg's two zero: `(normShares, yieldPrincipalNorm, fixedNorm, potNorm)`.
+    /// Floors a rescaled slot's norms by [`SCALE_STEP`].
     ///
     /// port of UniPoolPairSlot._rescaleNorms (UniPoolPairSlot.sol:349).
-    ///
-    /// # Errors
-    ///
-    /// `Panic(0x01)` on a parked slot, then (non-lent) the total's checked sum `Panic(0x11)`;
-    /// nothing is written then.
-    pub fn rescale_norms(&mut self, is_lent: bool) -> Result<(U256, U256, U256, U256)> {
-        use crate::evm::protocol::unipool_v3::pair::execmath::SCALE_STEP;
+    pub fn rescale_norms(&mut self, is_lent: bool) -> Result<()> {
         assert_live(self.filled_yield_value)?;
         if is_lent {
-            // d.orderNormShares = bucket.orderNormShares / SCALE_STEP; d.orderYieldPrincipalNorm
-            // likewise
-            let norm_shares = fixedpoint::div(self.order_norm_shares, SCALE_STEP)?;
-            let yield_principal_norm =
+            self.order_norm_shares = fixedpoint::div(self.order_norm_shares, SCALE_STEP)?;
+            self.order_yield_principal_norm =
                 fixedpoint::div(self.order_yield_principal_norm, SCALE_STEP)?;
-            self.order_norm_shares = norm_shares;
-            self.order_yield_principal_norm = yield_principal_norm;
-            return Ok((norm_shares, yield_principal_norm, U256::ZERO, U256::ZERO));
+            return Ok(());
         }
-        let pot_norm = self.pot_norm;
         // the total floors whole, so the plain part keeps the unit the two floors of its parts
         // would drop
         let fixed_norm =
-            fixedpoint::div(fixedpoint::add(self.order_fixed_norm, pot_norm)?, SCALE_STEP)?;
-        let new_pot_norm = fixedpoint::div(pot_norm, SCALE_STEP)?;
-        // bucket.orderFixedNorm = d.orderFixedNorm - d.potNorm: a checked difference, never
-        // negative (a floor of a sum is at least the floor of a part)
-        self.order_fixed_norm = fixedpoint::sub(fixed_norm, new_pot_norm)?;
-        self.pot_norm = new_pot_norm;
-        Ok((U256::ZERO, U256::ZERO, fixed_norm, new_pot_norm))
+            fixedpoint::div(fixedpoint::add(self.order_fixed_norm, self.pot_norm)?, SCALE_STEP)?;
+        self.pot_norm = fixedpoint::div(self.pot_norm, SCALE_STEP)?;
+        self.order_fixed_norm = fixedpoint::sub(fixed_norm, self.pot_norm)?;
+        Ok(())
     }
 }
 
-/// Closes a slot a fill consumes whole: books the fill as [`ExecBucket::book_fill`] does, releases
-/// a non-lent slot's custody residue from `input_side.orderBalance` and, with no member, its pot
-/// from `output_side.fillClaimsOwed`, then parks the pot and the accumulator (or keeps the live
-/// layout when nothing is parked). `bucket` is the slot the fill consumed at the version its leg
-/// held before the caller's bump: a copy the state drops (a slot a swap writes and no swap reads);
-/// only the two sides' ledgers reach the state.
+/// Closes a slot a fill consumed whole: releases a non-lent slot's custody residue from
+/// `input_side.orderBalance` and, with no member, its pot from `output_side.fillClaimsOwed`. What
+/// the source writes to the slot itself is at a version no swap reads again.
 ///
 /// port of UniPoolPairSlot._close (UniPoolPairSlot.sol:194).
-///
-/// # Errors
-///
-/// In the source's order: `Panic(0x01)` on a parked slot, the pot's checked sum (`Panic(0x11)`),
-/// the advance's `FullMulDivFailed`, the accumulator's checked sum; every write follows them, so
-/// nothing is written then.
 pub fn close(
     input_side: &mut Token,
     output_side: &mut Token,
-    bucket: &mut ExecBucket,
+    bucket: &ExecBucket,
     kept_proceeds: U256,
     custody_debit: U256,
     is_lent: bool,
 ) -> Result<()> {
     let word = bucket.filled_yield_value;
     assert_live(word)?;
-    let pot_before = bucket.output_owed;
-    let acc_before = bucket.yield_fill_acc;
-    let mut pot = fixedpoint::add(pot_before, kept_proceeds)?;
-    let acc = fixedpoint::add(acc_before, bucket.advance(kept_proceeds, is_lent)?)?;
-    let mut claimants = true;
+    let pot = fixedpoint::add(bucket.output_owed, kept_proceeds)?;
     if !is_lent {
         let custody_residue = fixedpoint::zero_floor_sub(word, custody_debit);
-        if !custody_residue.is_zero() {
-            input_side.order_balance =
-                order_balance_less(input_side.order_balance, custody_residue);
-        }
+        input_side.order_balance =
+            fixedpoint::zero_floor_sub(input_side.order_balance, custody_residue);
         if bucket.count == 0 {
-            claimants = false;
-            if !pot.is_zero() {
-                output_side.fill_claims_owed =
-                    fixedpoint::zero_floor_sub(output_side.fill_claims_owed, pot);
-            }
-            pot = U256::ZERO;
+            output_side.fill_claims_owed =
+                fixedpoint::zero_floor_sub(output_side.fill_claims_owed, pot);
         }
-    }
-    if !claimants || pot >= PARKED {
-        // no claimant to park for, or a pot the tag cannot sit above: the slot keeps the live
-        // layout
-        bucket.filled_yield_value = U256::ZERO;
-        if pot != pot_before {
-            bucket.output_owed = pot;
-        }
-        if acc != acc_before {
-            bucket.yield_fill_acc = acc;
-        }
-        return Ok(());
-    }
-    // ORDERING: the live words are cleared after they were read, so no reader finds the pot or the
-    // accumulator in two places
-    bucket.filled_yield_value = evm::or(pot, PARKED);
-    if is_lent {
-        bucket.order_norm_shares = acc;
-    } else {
-        bucket.order_fixed_norm = acc;
-    }
-    if !pot_before.is_zero() {
-        bucket.output_owed = U256::ZERO;
-    }
-    if !acc_before.is_zero() {
-        bucket.yield_fill_acc = U256::ZERO;
     }
     Ok(())
 }
@@ -346,12 +183,6 @@ pub fn close(
 /// `output_side.fillClaimsOwed` (a FRESH slot: its custody is its pot norm, nothing else to book).
 ///
 /// port of UniPoolPairSlot._drain (UniPoolPairSlot.sol:243).
-///
-/// # Errors
-///
-/// In the source's order: `Panic(0x01)` on a parked slot, then (not FRESH) the advance's
-/// `FullMulDivFailed`, the accumulator's checked sum and the pot residue's checked sum
-/// (`Panic(0x11)`); nothing is written then.
 pub fn drain(
     input_side: &mut Token,
     output_side: &mut Token,
@@ -362,41 +193,68 @@ pub fn drain(
 ) -> Result<()> {
     let mut word = bucket.filled_yield_value;
     assert_live(word)?;
-    // a FRESH slot's custody is its pot norm, and it holds no plain norm, pot or accumulator to
-    // book or release
     if fresh {
         word = bucket.pot_norm;
     }
     let residue = fixedpoint::zero_floor_sub(word, custody_debit);
+    input_side.order_balance = fixedpoint::zero_floor_sub(input_side.order_balance, residue);
     if fresh {
-        if !residue.is_zero() {
-            input_side.order_balance = order_balance_less(input_side.order_balance, residue);
-        }
         return Ok(());
     }
-    // the checks the source runs after its orderBalance write, run first here so that a revert
-    // writes nothing
     let advance = bucket.advance(kept_proceeds, false)?;
-    let yield_fill_acc = if advance.is_zero() {
-        bucket.yield_fill_acc
-    } else {
-        fixedpoint::add(bucket.yield_fill_acc, advance)?
-    };
-    let owed = bucket.output_owed;
-    let pot_residue = fixedpoint::add(owed, kept_proceeds)?;
-    // the writes, in the source's order
-    if !residue.is_zero() {
-        input_side.order_balance = order_balance_less(input_side.order_balance, residue);
-    }
-    if !advance.is_zero() {
-        bucket.yield_fill_acc = yield_fill_acc;
-    }
-    if !owed.is_zero() {
-        bucket.output_owed = U256::ZERO;
-    }
-    if !pot_residue.is_zero() {
-        output_side.fill_claims_owed =
-            fixedpoint::zero_floor_sub(output_side.fill_claims_owed, pot_residue);
-    }
+    bucket.yield_fill_acc = fixedpoint::add(bucket.yield_fill_acc, advance)?;
+    let pot_residue = fixedpoint::add(bucket.output_owed, kept_proceeds)?;
+    bucket.output_owed = U256::ZERO;
+    output_side.fill_claims_owed =
+        fixedpoint::zero_floor_sub(output_side.fill_claims_owed, pot_residue);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::fixedpoint::WAD, *};
+
+    /// What recorded swaps leave out: parked custody, fills without members and lent rescales.
+    #[test]
+    fn test_rare_bookings() {
+        let word = |n: u64| U256::from(n);
+        let parked = ExecBucket { filled_yield_value: PARKED, ..Default::default() };
+        assert_eq!(parked.custody(), U256::ZERO);
+        assert!(parked.assert_live_slot().is_err());
+
+        // no plain member: the proceeds join the pot, the accumulator stays
+        let mut pot = ExecBucket { pot_norm: WAD, ..Default::default() };
+        pot.book_fill(word(7), word(3), false)
+            .unwrap();
+        assert_eq!((pot.output_owed, pot.yield_fill_acc), (word(7), U256::ZERO));
+
+        let norms = ExecBucket {
+            order_norm_shares: SCALE_STEP * word(5),
+            order_yield_principal_norm: SCALE_STEP * word(6),
+            order_fixed_norm: SCALE_STEP * word(8),
+            ..Default::default()
+        };
+        let mut lent = norms;
+        lent.rescale_norms(true).unwrap();
+        assert_eq!((lent.order_norm_shares, lent.order_yield_principal_norm), (word(5), word(6)));
+        assert_eq!(lent.order_fixed_norm, norms.order_fixed_norm);
+
+        // a memberless slot releases its pot, whole when it closes and when it drains
+        let slot =
+            ExecBucket { filled_yield_value: word(9), output_owed: word(4), ..Default::default() };
+        let (mut input, mut output) = (Token::default(), Token::default());
+        input.order_balance = word(100);
+        output.fill_claims_owed = word(100);
+        close(&mut input, &mut output, &slot, word(2), word(5), false).unwrap();
+        assert_eq!((input.order_balance, output.fill_claims_owed), (word(96), word(94)));
+        drain(&mut input, &mut output, &mut slot.clone(), word(2), word(5), false).unwrap();
+        assert_eq!((input.order_balance, output.fill_claims_owed), (word(92), word(88)));
+
+        // a fresh slot holds its pot norm alone
+        let mut fresh =
+            ExecBucket { pot_norm: word(9), output_owed: word(4), ..Default::default() };
+        drain(&mut input, &mut output, &mut fresh, word(2), word(5), true).unwrap();
+        assert_eq!((input.order_balance, output.fill_claims_owed), (word(88), word(88)));
+        assert_eq!(fresh.output_owed, word(4));
+    }
 }

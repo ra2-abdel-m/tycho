@@ -1,72 +1,29 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! `UniPoolPairClaim`'s swap-reached part: the wall delivery budgets off one balance read, the
-//! fronted-yield booking and its ceilings, the surplus advance, the fill custody and the rescale;
-//! and `UniPoolPairUtils`' transient reads the walls make (the parked verdict, the flash loan
-//! outstanding). The exits' payout bases, the admission gate and the projected twins are reached by
-//! no swap and are not ported; `clampSurplusAdvance` is the liquidation commit's write-down
-//! ([`Call::clamp_surplus_advance`]).
-//!
-//! A `TokenStorage storage side` parameter is a [`Side`]; an `int256` (`frontedYield`, a ceiling)
-//! is its two's-complement [`U256`] word. No `unchecked` block: every operator is checked. A view
-//! is a `&self` method of [`Call`], a writer `&mut self`; [`is_token0_side`] is a free function of
-//! the side (the source compares the two storage pointers' slots, UniPoolPairClaim.sol:474-481);
-//! `rescale_bucket` takes the bucket and the leg alone (its `inputIsToken0` and `bucketTickId` key
-//! only the `execScaleAcc` word and the event, neither modelled); every function returns
-//! [`Result`].
+//! `UniPoolPairClaim`: what an order may be paid from, and the yield it is paid ahead of the
+//! interest that funds it (the "front"). An `int256` is its two's-complement [`U256`] word.
 
-use crate::evm::protocol::unipool_v3::pair::{
+use super::{
     execmath::{MIN_ENTRY_FACTOR, SCALE_STEP},
-    fixedpoint::{self as fp, RAY},
+    fixedpoint::{self as fp, MAX_UINT128, RAY},
     revert::{PANIC_ASSERT, PANIC_OVERFLOW},
     state::ExecBucket,
-    supplyindex, Address, Call, Result, Revert, Side, U256,
+    supplyindex, Call, Result, Revert, Side, U256,
 };
-
-/// `type(uint128).max`.
-const MAX_UINT128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
 
 /// `type(int128).max` as an `int256` word, and `uint256(uint128(type(int128).max))`.
 const MAX_INT128: U256 = U256::from_limbs([u64::MAX, u64::MAX >> 1, 0, 0]);
-
-/// The `int128` an `int256` word converts to: its low 128 bits, sign-extended (Solidity's explicit
-/// narrowing, `int128(x)`).
-fn to_int128_truncating(x: U256) -> U256 {
-    let low = x & MAX_UINT128;
-    if x.bit(127) {
-        low | !MAX_UINT128
-    } else {
-        low
-    }
-}
-
-/// Whether `side` is the pair's token0 ledger, by storage-slot identity.
-///
-/// port of UniPoolPairClaim._isToken0Side (UniPoolPairClaim.sol:474): the slot identity is the
-/// side.
-///
-/// # Errors
-///
-/// None: always `Ok`.
-pub fn is_token0_side(side: Side) -> Result<bool> {
-    Ok(side == Side::Token0)
-}
 
 impl Call<'_> {
     /// A sweep pass's delivery budgets off one balance read, each what the matching hand exit may
     /// draw. `(deadBudget, lentBudget, surplus, frontable, headroom, receivableRoom)`.
     ///
     /// port of UniPoolPairClaim.sweepBudgets (UniPoolPairClaim.sol:73).
-    ///
-    /// # Errors
-    ///
-    /// `Panic(0x11)` on a checked sum past 2^256; the side cap's and the supplier receivable's
-    /// reverts.
     pub fn sweep_budgets(&self, side: Side) -> Result<(U256, U256, U256, U256, U256, U256)> {
         let t = self.token(side);
-        let backing = self.backing_balance(side)?;
+        // no flash loan of the pair is out during a route: its balance is what backs the claims
+        let backing = t.balance_of;
         let non_lent_order = fp::zero_floor_sub(t.order_balance, t.lent_order_total);
-        // fixedClaims = side.fillClaimsOwed + _realizedFeeReserve(side)
-        let fixed_claims = fp::add(t.fill_claims_owed, self.realized_fee_reserve(side)?)?;
+        let fixed_claims = fp::add(t.fill_claims_owed, self.realized_fee_reserve(side))?;
         // seniorFloors = uint256(side.collateralBalance).zeroFloorSub(side.lentCollatTotal) +
         // fixedClaims
         let senior_floors =
@@ -88,28 +45,13 @@ impl Call<'_> {
         Ok((dead_budget, lent_budget, surplus, frontable, headroom, receivable_room))
     }
 
-    /// The balance backing the side's claims: `balanceOf(pair)` plus the principal a flash loan of
-    /// its token has out.
-    ///
-    /// port of UniPoolPairClaim._backingBalance (UniPoolPairClaim.sol:32):
-    /// `side.tokenAddress.balanceOf(address(this))` is the state's `balance_of`.
-    fn backing_balance(&self, side: Side) -> Result<U256> {
-        let t = self.token(side);
-        fp::add(t.balance_of, self.flash_outstanding(t.token_address)?)
-    }
-
     /// Books an interest leg onto the signed front ledger: a negative ledger absorbs it whole, a
     /// positive excursion stops at the positive front ceiling, the `int128` edge saturates; growth
     /// paid past the booking, or a rising front while a surplus advance stands, settles the
-    /// advance. `(legBooked, frontedAfter)`, a `uint128` and an `int128` word.
+    /// advance.
     ///
     /// port of UniPoolPairClaim._bookInterestLeg (UniPoolPairClaim.sol:211).
-    pub(crate) fn book_interest_leg(
-        &mut self,
-        side: Side,
-        leg: U256,
-        paid: U256,
-    ) -> Result<(U256, U256)> {
+    pub fn book_interest_leg(&mut self, side: Side, leg: U256, paid: U256) -> Result<()> {
         let current = self.token(side).fronted_yield;
         let mut booked = current;
         let mut advance_stands = false;
@@ -118,43 +60,35 @@ impl Call<'_> {
         if !leg.is_zero() {
             (booked, advance_stands) = self.front_after(side, leg)?;
         }
-        // frontedAfter_ = int128(booked)
-        let fronted_after = to_int128_truncating(booked);
-        self.s.token_mut(side).fronted_yield = fronted_after;
+        self.s.token_mut(side).fronted_yield = booked;
         // legBooked_ = uint128(uint256(booked - current)): a checked int256 subtraction, then its
         // low 128 bits
-        let leg_booked = fp::ssub(booked, current)? & MAX_UINT128;
+        let leg_booked = fp::ssub(booked, current)?;
         // growth paid past the booking came out of the surplus; a rising front draws on the
         // receivable the advance does
         if paid > leg_booked || (advance_stands && fp::sgt(booked, current)) {
             self.settle_surplus_advance(side, fp::sub(paid, leg_booked)?, booked)?;
         }
-        Ok((leg_booked, fronted_after))
+        Ok(())
     }
 
     /// Grows the side's surplus advance by `unbooked`, then keeps it inside the receivable the
     /// front leaves (`fronted_after`, an `int256` word).
     ///
     /// port of UniPoolPairClaim.settleSurplusAdvance (UniPoolPairClaim.sol:237).
-    ///
-    /// # Errors
-    ///
-    /// The supplier receivable's reverts.
     pub fn settle_surplus_advance(
         &mut self,
         side: Side,
         unbooked: U256,
         fronted_after: U256,
     ) -> Result<()> {
-        let is_token0 = is_token0_side(side)?;
-        let before = self.surplus_advance_of(side, is_token0);
+        let before = self.surplus_advance_of(side);
         // a parked side advances too: the write-down that erases its dead interest drops the part
         // that interest backed
         let advance = fp::saturating_add(before, unbooked);
-        // _advanceRoom(side, side.interestMultiplier, frontedAfter > 0 ? uint256(frontedAfter) : 0)
         let pos_front = if fp::sgt(fronted_after, U256::ZERO) { fronted_after } else { U256::ZERO };
         let room = self.advance_room(side, self.token(side).interest_multiplier, pos_front)?;
-        self.set_surplus_advance(side, is_token0, before, fp::min(advance, room));
+        self.set_surplus_advance(side, before, fp::min(advance, room));
         Ok(())
     }
 
@@ -162,18 +96,12 @@ impl Call<'_> {
     /// commit's write-down, `UniPoolPairLiquidateCommit._releaseAbandonedAdvance`, calls it).
     ///
     /// port of UniPoolPairClaim.clampSurplusAdvance (UniPoolPairClaim.sol:276).
-    ///
-    /// # Errors
-    ///
-    /// None on the ported formula (`advance - room` is checked and runs only when `advance >
-    /// room`): always `Ok`.
     pub fn clamp_surplus_advance(&mut self, side: Side, room: U256) -> Result<U256> {
-        let is_token0 = is_token0_side(side)?;
-        let advance = self.surplus_advance_of(side, is_token0);
+        let advance = self.surplus_advance_of(side);
         let mut dropped = U256::ZERO;
         if advance > room {
             dropped = fp::sub(advance, room)?;
-            self.set_surplus_advance(side, is_token0, advance, room);
+            self.set_surplus_advance(side, advance, room);
         }
         Ok(dropped)
     }
@@ -181,32 +109,29 @@ impl Call<'_> {
     /// The side's surplus advance: zero unless its `surplusAdvanced` flag is set.
     ///
     /// port of UniPoolPairClaim._surplusAdvanceOf (UniPoolPairClaim.sol:288).
-    fn surplus_advance_of(&self, side: Side, is_token0: bool) -> U256 {
+    fn surplus_advance_of(&self, side: Side) -> U256 {
         if !self.token(side).surplus_advanced {
             return U256::ZERO;
         }
-        if is_token0 {
-            self.s.pair.surplus_advance0
-        } else {
-            self.s.pair.surplus_advance1
+        match side {
+            Side::Token0 => self.s.pair.surplus_advance0,
+            Side::Token1 => self.s.pair.surplus_advance1,
         }
     }
 
     /// Stores the side's surplus advance, saturated at `uint128`, and its flag; an unchanged
     /// advance writes nothing.
     ///
-    /// port of UniPoolPairClaim._setSurplusAdvance (UniPoolPairClaim.sol:298); the
-    /// `SurplusAdvanceUpdated` event is not modelled.
-    fn set_surplus_advance(&mut self, side: Side, is_token0: bool, before: U256, advance: U256) {
+    /// port of UniPoolPairClaim._setSurplusAdvance (UniPoolPairClaim.sol:298).
+    fn set_surplus_advance(&mut self, side: Side, before: U256, advance: U256) {
         if advance == before {
             return;
         }
         // saturate, never revert: uint128(min(advance, type(uint128).max))
         let stored = fp::min(advance, MAX_UINT128);
-        if is_token0 {
-            self.s.pair.surplus_advance0 = stored;
-        } else {
-            self.s.pair.surplus_advance1 = stored;
+        match side {
+            Side::Token0 => self.s.pair.surplus_advance0 = stored,
+            Side::Token1 => self.s.pair.surplus_advance1 = stored,
         }
         self.s.token_mut(side).surplus_advanced = !stored.is_zero();
     }
@@ -262,15 +187,10 @@ impl Call<'_> {
     /// ceiling is an `int256` word.
     ///
     /// port of UniPoolPairClaim._positiveFrontCeiling (UniPoolPairClaim.sol:443).
-    ///
-    /// # Errors
-    ///
-    /// The supplier receivable's and the side cap's reverts.
     pub fn positive_front_ceiling(&self, side: Side, current: U256) -> Result<U256> {
         let receivable = self.supplier_receivable(side)?;
         // round the cap DOWN (borrow-gate side): the envelope never overstates the headroom
-        let envelope =
-            fp::zero_floor_sub(self.side_cap(side, false)?, self.token(side).total_borrowed);
+        let envelope = fp::zero_floor_sub(self.side_cap(side)?, self.token(side).total_borrowed);
         // ceiling_ = int256(min(receivable, envelope)): the explicit conversion keeps the word
         let mut ceiling = fp::min(receivable, envelope);
         if fp::slt(ceiling, current) {
@@ -284,7 +204,7 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairClaim._supplierReceivable (UniPoolPairClaim.sol:457).
     fn supplier_receivable(&self, side: Side) -> Result<U256> {
-        if self.parked(is_token0_side(side)?)? {
+        if self.s.tx.parked[side as usize] {
             return Ok(U256::ZERO);
         }
         let t = self.token(side);
@@ -297,74 +217,51 @@ impl Call<'_> {
         )
     }
 
-    /// `_frontableAndHeadroom` with the receivable also zeroed on `parked`: the verdict the fill's
-    /// own preamble records. `(frontable, envelope, receivable)`.
-    ///
-    /// port of UniPoolPairClaim._frontableAndHeadroomAt (UniPoolPairClaim.sol:734).
-    ///
-    /// # Errors
-    ///
-    /// `Panic(0x11)` on the gross debt past 2^256; the side cap's and the supplier receivable's
-    /// reverts.
-    pub fn frontable_and_headroom_at(
-        &self,
-        side: Side,
-        physical: U256,
-        parked: bool,
-    ) -> Result<(U256, U256, U256)> {
-        let pos_front = self.pos_front(side);
-        let gross_borrowed = fp::add(self.token(side).total_borrowed, pos_front)?;
-        // fronting shares the two-bucket borrow cap: the swap floors are never eaten by an advance
-        let envelope = fp::zero_floor_sub(self.side_cap(side, false)?, gross_borrowed);
-        // supplier-net: (parked ? 0 : _supplierReceivable(side)).zeroFloorSub(posFront)
-        let supplier = if parked { U256::ZERO } else { self.supplier_receivable(side)? };
-        let receivable = fp::zero_floor_sub(supplier, pos_front);
-        let frontable = fp::min(envelope, fp::min(receivable, physical));
-        Ok((frontable, envelope, receivable))
-    }
-
-    /// [`Call::frontable_and_headroom_at`] on the transaction's recorded verdict alone.
+    /// What the front may still pay out of `physical`, the borrow envelope and the supplier
+    /// receivable past the front. `(frontable, envelope, receivable)`.
     ///
     /// port of UniPoolPairClaim._frontableAndHeadroom (UniPoolPairClaim.sol:718).
     fn frontable_and_headroom(&self, side: Side, physical: U256) -> Result<(U256, U256, U256)> {
-        self.frontable_and_headroom_at(side, physical, false)
+        let pos_front = self.pos_front(side);
+        let gross_borrowed = fp::add(self.token(side).total_borrowed, pos_front)?;
+        // fronting shares the two-bucket borrow cap: the swap floors are never eaten by an advance
+        let envelope = fp::zero_floor_sub(self.side_cap(side)?, gross_borrowed);
+        // supplier-net
+        let receivable = fp::zero_floor_sub(self.supplier_receivable(side)?, pos_front);
+        let frontable = fp::min(envelope, fp::min(receivable, physical));
+        Ok((frontable, envelope, receivable))
     }
 
     /// The physically present slice of the side's protocol fee pot: the tracked unrealized cut
     /// netted out.
     ///
     /// port of UniPoolPairClaim._realizedFeeReserve (UniPoolPairClaim.sol:646).
-    ///
-    /// # Errors
-    ///
-    /// The supply index library's (none on the ported formula: always `Ok`).
-    pub fn realized_fee_reserve(&self, side: Side) -> Result<U256> {
+    pub fn realized_fee_reserve(&self, side: Side) -> U256 {
         let t = self.token(side);
         supplyindex::realized_fee_reserve(t.protocol_fees_accumulated, t.unrealized_interest_cut)
     }
 
     /// One fill's custody legs: the delivered growth's booking, then the `orderBalance` and
-    /// `lentOrderTotal` debits, each floored at zero. Returns the leg booked (a `uint128`).
+    /// `lentOrderTotal` debits, each floored at zero.
     ///
     /// port of UniPoolPairClaim._applyFillCustody (UniPoolPairClaim.sol:683).
-    pub(crate) fn apply_fill_custody(
+    pub fn apply_fill_custody(
         &mut self,
         side: Side,
         growth_paid: U256,
         growth: U256,
         custody_debit: U256,
         yield_principal_filled: U256,
-    ) -> Result<U256> {
-        let mut leg_booked = U256::ZERO;
+    ) -> Result<()> {
         if !growth_paid.is_zero() {
-            (leg_booked, _) = self.book_interest_leg(side, growth, growth_paid)?;
+            self.book_interest_leg(side, growth, growth_paid)?;
         }
         let t = self.s.token_mut(side);
         // uint128(uint256(side.orderBalance).zeroFloorSub(custodyDebit)): never above the uint128
         // it came from
         t.order_balance = fp::zero_floor_sub(t.order_balance, custody_debit);
         t.lent_order_total = fp::zero_floor_sub(t.lent_order_total, yield_principal_filled);
-        Ok(leg_booked)
+        Ok(())
     }
 
     /// Backing plus gross debt less every booked claim on the side, zero-floored, and the same with
@@ -394,35 +291,6 @@ impl Call<'_> {
         let dead_cover = fp::zero_floor_sub(fp::add(assets, non_lent_order)?, claims);
         Ok((surplus, dead_cover))
     }
-
-    /// The principal of `token` out on the pair's flash loan (0 when none is): the transaction's
-    /// [`crate::evm::protocol::unipool_v3::pair::FlashOut`] when its token is `token`.
-    ///
-    /// port of UniPoolPairUtils._flashOutstanding (UniPoolPairUtils.sol:60).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn flash_outstanding(&self, token: Address) -> Result<U256> {
-        let flash = &self.s.tx.flash;
-        if flash.token != token {
-            return Ok(U256::ZERO);
-        }
-        Ok(flash.amount)
-    }
-
-    /// Whether the last walk of this transaction left that side parked (the parked verdict: bit 0
-    /// token0, bit 1 token1).
-    ///
-    /// port of UniPoolPairUtils._parked (UniPoolPairUtils.sol:89).
-    ///
-    /// # Errors
-    ///
-    /// None: always `Ok`.
-    pub fn parked(&self, is_token0: bool) -> Result<bool> {
-        let [parked0, parked1] = self.s.tx.parked;
-        Ok(if is_token0 { parked0 } else { parked1 })
-    }
 }
 
 /// Lifts a partially filled sub-bucket whose factor fell under `RESCALE_FLOOR` by `SCALE_STEP`,
@@ -431,8 +299,7 @@ impl Call<'_> {
 /// accumulator kept.
 ///
 /// port of UniPoolPairClaim.rescaleBucket (UniPoolPairClaim.sol:655).
-pub(crate) fn rescale_bucket(bucket: &mut ExecBucket, is_lent: bool) -> Result<()> {
-    // uint256 factor = uint256(bucket.remainingFactor) * ExecMath.SCALE_STEP
+pub fn rescale_bucket(bucket: &mut ExecBucket, is_lent: bool) -> Result<()> {
     let factor = fp::mul(bucket.remaining_factor, SCALE_STEP)?;
     // assert(factor >= ExecMath.MIN_ENTRY_FACTOR * ExecMath.SCALE_STEP && factor < RAY)
     if factor < fp::mul(MIN_ENTRY_FACTOR, SCALE_STEP)? || factor >= RAY {
@@ -443,9 +310,6 @@ pub(crate) fn rescale_bucket(bucket: &mut ExecBucket, is_lent: bool) -> Result<(
     let next = ended
         .checked_add(1)
         .ok_or(Revert::Panic(PANIC_OVERFLOW))?;
-    // d.scaleEndAcc = Slot._acc(bucket, isLent): the execScaleAcc word and the event's, neither
-    // modelled
-    bucket.acc(is_lent)?;
     bucket.remaining_factor = fp::to_uint128(factor)?;
     bucket.scale = next;
     bucket.rescale_norms(is_lent)?;
