@@ -98,6 +98,7 @@ static CLONE_TO_BASE_PROTOCOL: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| 
         ("robinhood-uniswap-v4-with-hooks", "ethereum-uniswap-v4/with-hooks"),
         ("elysium-uniswap-v4-with-hooks", "ethereum-uniswap-v4/with-hooks"),
         ("bsc-ring-swap-v2", "ethereum-ring-swap-v2"),
+        ("arbitrum-unipool-v3", "ethereum-unipool-v3"),
     ])
 });
 
@@ -2976,6 +2977,30 @@ tests:
                 .file_name()
                 .and_then(|name| name.to_str()),
             Some("integration_test_bsc_ring_swap_v2.tycho.yaml")
+        );
+    }
+
+    #[test]
+    fn arbitrum_unipool_v3_uses_shared_package_config() {
+        let runner = get_mocked_runner_for(
+            Chain::Arbitrum,
+            "arbitrum-unipool-v3",
+            "http://localhost:8545".to_string(),
+        );
+
+        assert!(
+            runner
+                .substreams_path
+                .ends_with("substreams/ethereum-unipool-v3"),
+            "unexpected substreams_path: {}",
+            runner.substreams_path.display()
+        );
+        assert_eq!(
+            runner
+                .config_file_path
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("integration_test_arbitrum_unipool_v3.tycho.yaml")
         );
     }
 
