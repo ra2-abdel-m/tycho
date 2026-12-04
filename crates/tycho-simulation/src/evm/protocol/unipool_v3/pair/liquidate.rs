@@ -22,11 +22,11 @@
 //! its parameter (`_liquidate`'s `entry`). A memory struct's fields are written in place, as the
 //! source writes through its memory pointer (the gate context's running sums across a walk, the
 //! cross-pass state's projections). A `uint128` field is a [`U256`] holding a value of that width,
-//! its `+=` checked at 128 bits ([`add128`]); an `int24` is an `i32`. Every operator is checked but
+//! its `+=` checked at 128 bits (`add128`); an `int24` is an `i32`. Every operator is checked but
 //! `_liquidateTicksLoop`'s `rawAdd` and `_computeTicksLoop`'s two `unchecked` increments, which
-//! wrap as on chain; a narrowing cast truncates as the EVM does ([`low128`], [`low96`],
-//! [`int128_of`]). A loan tick's `tickVersion` is a `uint232` the state holds as a `u64` (a reader
-//! refuses one past 2^64): a bump past it is [`Internal::Unmodeled`], never a wrong word.
+//! wrap as on chain; a narrowing cast truncates as the EVM does (`low128`, `low96`, `int128_of`). A
+//! loan tick's `tickVersion` is a `uint232` the state holds as a `u64` (a reader refuses one past
+//! 2^64): a bump past it is [`Internal::Unmodeled`], never a wrong word.
 
 use crate::evm::protocol::unipool_v3::pair::{
     bitmap::{self, NOT_FOUND},

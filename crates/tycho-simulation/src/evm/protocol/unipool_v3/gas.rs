@@ -4,7 +4,7 @@
 //! `swapWithHint` on the three pairs (9 blocks, both directions, dust to the limit), net of the
 //! transaction's intrinsic and calldata gas. Fitted on every other block and read on the others,
 //! half of the estimates are within 8% and 93% within 20%; the worst is 40% off. The pairs have no
-//! loan yet: [`LOAN_TICK`] is fitted on 495 liquidating swaps of the deployed implementation on a
+//! loan yet: `LOAN_TICK` is fitted on 495 liquidating swaps of the deployed implementation on a
 //! fork.
 
 use super::pair::{ExecGrid, LoanGrid, State, SwapResult};

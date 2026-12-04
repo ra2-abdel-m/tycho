@@ -10,8 +10,8 @@
 //! is its two's-complement [`U256`] word. No `unchecked` block: every operator is checked. A view
 //! is a `&self` method of [`Call`], a writer `&mut self`; [`is_token0_side`] is a free function of
 //! the side (the source compares the two storage pointers' slots, UniPoolPairClaim.sol:474-481);
-//! [`rescale_bucket`] takes the bucket and the leg alone (its `inputIsToken0` and `bucketTickId`
-//! key only the `execScaleAcc` word and the event, neither modelled); every function returns
+//! `rescale_bucket` takes the bucket and the leg alone (its `inputIsToken0` and `bucketTickId` key
+//! only the `execScaleAcc` word and the event, neither modelled); every function returns
 //! [`Result`].
 
 use crate::evm::protocol::unipool_v3::pair::{
