@@ -396,6 +396,39 @@ mod tests {
         assert_eq!(changes.attributes[7].value[..28], [0; 28]);
     }
 
+    /// An order tick reads each sub-bucket at its own version: the versions word holds a leg per
+    /// sub-bucket, its version in bits 4-63 and its tag in bits 0-3, and a version moves on once a
+    /// bucket is consumed whole (no history so far holds one past 0). Here tick 6's lent leg is at
+    /// version 258 with tag 1, its dead leg at version 3 with tag 13.
+    #[test]
+    fn an_order_tick_reads_its_buckets_at_their_versions() {
+        let (side, tick) = (0, 6);
+        let mut versions = [0u8; 32];
+        // the lent leg at shift 0, the dead leg at shift 64
+        (versions[30], versions[31], versions[23]) = (0x10, 0x21, 0x3d);
+        let writes = HashMap::from([
+            (side_slots(side, tick).versions, versions),
+            (bucket_base(side, tick, 258, true), with_byte(31, 7)),
+            (bucket_base(side, tick, 3, false), with_byte(31, 9)),
+        ]);
+        let changes =
+            pair_tx_changes(&Map(HashMap::new()), &writes, &[tick], &scalar_slots(), false);
+        let value = |name: &str| {
+            let attribute = changes
+                .attributes
+                .iter()
+                .find(|a| a.name == name)
+                .unwrap();
+            attribute.value.clone()
+        };
+        assert_eq!(value("exec0/6/lent/version"), 258u64.to_be_bytes());
+        assert_eq!(value("exec0/6/lent/tag"), [1]);
+        assert_eq!(value("exec0/6/lent/order_norm_shares"), with_byte(31, 7));
+        assert_eq!(value("exec0/6/dead/version"), 3u64.to_be_bytes());
+        assert_eq!(value("exec0/6/dead/tag"), [13]);
+        assert_eq!(value("exec0/6/dead/order_norm_shares"), with_byte(31, 9));
+    }
+
     /// The idle tokens of USDC/USDT's cell at tick -49 follow its first word, which transaction 110
     /// of Ethereum block 26529683 writes (`tests/fixtures/ethereum.json`).
     #[test]
