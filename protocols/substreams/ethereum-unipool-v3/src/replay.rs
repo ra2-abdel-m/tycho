@@ -19,7 +19,7 @@ use tycho_substreams::prelude::{BlockChanges, ChangeType};
 use crate::{
     layout::Word,
     modules::{
-        index_key,
+        component_id, index_key,
         map_balance_deltas::{balance_deltas, pair_tokens},
         map_pair_txs::pair_txs,
         map_pairs_created::pairs_created,
@@ -82,7 +82,7 @@ fn prefixed(value: &[u8]) -> String {
 }
 
 /// The block as Firehose sends it: one call per transaction, ordinals increasing. A contract the
-/// modules do not index logs a copy of every log, and an `Upgraded`.
+/// modules do not index logs two copies of every log, and an `Upgraded`.
 fn firehose_block(block: &HistoryBlock) -> eth::Block {
     let mut ordinal = 0;
     let mut next = || {
@@ -113,7 +113,10 @@ fn firehose_block(block: &HistoryBlock) -> eth::Block {
             let logs: Vec<eth::Log> = tx
                 .logs
                 .iter()
-                .flat_map(|log| [log.clone(), Log { address: FOREIGN.into(), ..log.clone() }])
+                .flat_map(|log| {
+                    let foreign = Log { address: FOREIGN.into(), ..log.clone() };
+                    [log.clone(), foreign.clone(), foreign]
+                })
                 .chain([upgraded])
                 .map(|log| eth::Log {
                     address: bytes(&log.address),
@@ -272,6 +275,10 @@ impl Engine {
             self.slots.insert(key, value);
         }
         self.index_changes(&changes);
+        for pair in &created.pairs {
+            let attributes = &self.indexed[&component_id(&pair.address)].attributes;
+            assert_eq!(attributes["paused"], "0x01", "the factory creates a pair paused");
+        }
     }
 
     /// An attribute is created while absent, and updated or deleted while present.

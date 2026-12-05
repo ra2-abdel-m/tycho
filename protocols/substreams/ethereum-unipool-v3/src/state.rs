@@ -292,6 +292,8 @@ pub fn pair_tx_changes(
 
 #[cfg(test)]
 mod tests {
+    use hex_literal::hex;
+
     use super::*;
 
     struct Map(HashMap<Word, Word>);
@@ -351,6 +353,24 @@ mod tests {
             .attributes
             .iter()
             .all(|a| a.change == ChangeType::Deletion as i32));
+    }
+
+    /// The idle tokens of USDC/USDT's cell at tick -49 follow its first word, which transaction 110
+    /// of Ethereum block 26529683 writes (`tests/fixtures/ethereum.json`).
+    #[test]
+    fn a_cell_holds_its_idle_tokens() {
+        let slot = hex!("89a5263555ffa95b74cc8c96e3eeb0470ca687f586d38a01273cd154ae15b20d");
+        let mut idle = with_byte(31, 7);
+        idle[15] = 9;
+        let writes = HashMap::from([(slot, idle)]);
+        let empty = Map(HashMap::new());
+        let changes = pair_tx_changes(&empty, &writes, &[-49], &scalar_slots(), false);
+        let created: Vec<(&str, u8)> = changes
+            .attributes
+            .iter()
+            .map(|a| (a.name.as_str(), a.value[15]))
+            .collect();
+        assert_eq!(created, vec![("cells/-49/idle0", 7), ("cells/-49/idle1", 9)]);
     }
 
     /// A transaction that writes only a tick's bitmap word still updates `populated`.
