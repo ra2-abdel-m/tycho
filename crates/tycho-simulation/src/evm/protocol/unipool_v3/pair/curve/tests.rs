@@ -10,7 +10,10 @@ use super::{
         },
         Pair, Result, Token, U256,
     },
-    basis::{solve_d_and_spot, walked_anchor},
+    basis::{
+        apply_execution_basis, basis_in_domain, execution_pick, get_p_on_cached_d,
+        solve_d_and_spot, walked_anchor,
+    },
     cryptoswap::{
         cardano_y_seed, get_dynamic_fee_pips, get_fee_rate, get_p, get_xcp, get_y, get_y_seeded,
         try_dy_at_y, try_get_d, try_get_dy, try_get_dy_on, try_get_y, try_get_y_seeded,
@@ -108,6 +111,30 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
             vec![U256::from(status as u8), d, spot]
         }
         "_walkedAnchor" => vec![walked_anchor(a[0], a[1], a[2], flag(3))],
+        "executionBasis" => {
+            // the basis the swap's curve leg prices on (`sweepBasis` runs these steps inline): the
+            // domain, the solve, the pick, then the basis at the picked price
+            let mut c = curve();
+            let is_token0_out = flag(8);
+            if basis_in_domain(&c) && try_solve_reserve_d(&c)?.1 {
+                let anchor = if is_token0_out { a[10] } else { a[9] };
+                let get_p = get_p_on_cached_d(&c)?;
+                let pick = execution_pick(get_p, c.price_scale, is_token0_out, anchor)?;
+                if !pick.is_zero() {
+                    apply_execution_basis(&mut c, is_token0_out, pick)?;
+                }
+            }
+            vec![
+                c.ann,
+                c.gamma,
+                c.price_scale,
+                c.d,
+                c.precision0,
+                c.precision1,
+                c.reserve0,
+                c.reserve1,
+            ]
+        }
         "_canonicalBracket" => {
             let (lo, hi, p_lo, p_hi) = canonical_bracket(a[0], a[1], a[2])?;
             vec![lo, hi, p_lo, p_hi]
