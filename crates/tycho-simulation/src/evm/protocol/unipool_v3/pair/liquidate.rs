@@ -883,11 +883,6 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairLiquidate._tickDue (UniPoolPairLiquidate.sol:1598).
     fn tick_due(&self, side: Side, start_tick: i32, current_tick: i32) -> bool {
-        crate::evm::protocol::unipool_v3::gas::due_scan(
-            self.has_loans(side),
-            start_tick,
-            current_tick,
-        );
         if !self.has_loans(side) || start_tick > current_tick {
             return false;
         }

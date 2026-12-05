@@ -2826,8 +2826,7 @@
      "solves": 5,
      "iterations": 45,
      "loan_ticks": 1,
-     "loan_sides": 2,
-     "due_scans": 1
+     "loan_sides": 2
     },
     0
    ]
