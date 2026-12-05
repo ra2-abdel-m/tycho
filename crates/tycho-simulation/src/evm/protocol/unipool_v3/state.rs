@@ -120,7 +120,7 @@ impl ProtocolSim for UniPoolV3State {
     }
 
     /// What one unit of `base` costs in `quote` at the smallest size, fee included
-    /// ([`marginal_price`]). A pair that refuses to trade this way has no price in it.
+    /// (`marginal_price`). A pair that refuses to trade this way has no price in it.
     fn spot_price(&self, base: &Token, quote: &Token) -> Result<f64, SimulationError> {
         self.require_known_implementation()?;
         let is_token0_out = self.is_token0_out(&quote.address, &base.address)?;
@@ -154,7 +154,7 @@ impl ProtocolSim for UniPoolV3State {
         ))
     }
 
-    /// The input [`max_input`] finds over the swap's own acceptance, which is not monotone, and
+    /// The input `max_input` finds over the swap's own acceptance, which is not monotone, and
     /// that input's output. `(0, 0)` when the pair refuses every input, as a paused pair does.
     fn get_limits(
         &self,
