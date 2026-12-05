@@ -53,6 +53,7 @@ impl ExecBucket {
         custody_debit: U256,
         is_lent: bool,
     ) -> Result<()> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.partials);
         self.filled_yield_value =
             fixedpoint::zero_floor_sub(self.filled_yield_value, custody_debit);
         self.output_owed = fixedpoint::add(self.output_owed, kept_proceeds)?;
@@ -65,6 +66,7 @@ impl ExecBucket {
     ///
     /// port of UniPoolPairSlot._writeFreshCustody (UniPoolPairSlot.sol:182).
     pub fn write_fresh_custody(&mut self, custody_debit: U256) {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.partials);
         self.filled_yield_value = fixedpoint::zero_floor_sub(self.pot_norm, custody_debit);
     }
 
@@ -72,6 +74,7 @@ impl ExecBucket {
     ///
     /// port of UniPoolPairSlot._joinPot (UniPoolPairSlot.sol:295).
     pub fn join_pot(&mut self, custody: U256) -> Result<()> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.joins);
         self.filled_yield_value = fixedpoint::add(self.filled_yield_value, custody)?;
         Ok(())
     }
@@ -117,6 +120,7 @@ pub fn close(
     custody_debit: U256,
     is_lent: bool,
 ) -> Result<()> {
+    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.closes);
     let pot = fixedpoint::add(bucket.output_owed, kept_proceeds)?;
     if !is_lent {
         let custody_residue = fixedpoint::zero_floor_sub(bucket.filled_yield_value, custody_debit);
@@ -143,6 +147,7 @@ pub fn drain(
     custody_debit: U256,
     fresh: bool,
 ) -> Result<()> {
+    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.drains);
     let custody = if fresh { bucket.pot_norm } else { bucket.filled_yield_value };
     let residue = fixedpoint::zero_floor_sub(custody, custody_debit);
     input_side.order_balance = fixedpoint::zero_floor_sub(input_side.order_balance, residue);

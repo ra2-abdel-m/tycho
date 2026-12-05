@@ -107,6 +107,7 @@ impl Call<'_> {
         n_ticks: u64,
         p: Pass,
     ) -> Result<(u64, U256, U256, U256)> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.books);
         let mut ctx = ctx;
         let mut plan = open_plan(&mut ctx, ticks, start, n_ticks, &p)?;
         if plan.count == 0 {

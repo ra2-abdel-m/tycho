@@ -35,7 +35,6 @@ impl Call<'_> {
         reserved_output: U256,
         fresh: bool,
     ) -> Result<(U256, U256)> {
-        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.flips);
         let (flipped, kept);
         if fresh {
             // a FRESH slot's plain norm is zero: the pot's tranche is the whole output
@@ -107,6 +106,7 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairFlip._book (UniPoolPairFlip.sol:690).
     fn book(&mut self, tick: i32, leg: &Leg, amount: U256, norm: U256) -> Result<()> {
+        crate::evm::protocol::unipool_v3::gas::booking(self.s, leg.is_token0, tick, norm.is_zero());
         if amount.is_zero() {
             return Ok(());
         }
