@@ -8,22 +8,23 @@
 //! buying EV on the EV/WETH pair costs 8,375 more than the call alone, 32,875 more than the
 //! target.
 //!
-//! The port counts the steps whose number varies between swaps; each costs a constant. The read of
-//! the order book's budgets and a word a fill writes from zero were measured on their own call
-//! frames, a cell's booking on the flip library's, scaled down to their median. The others were
-//! fitted on 6,640 swaps traced on 207 states of the three pairs (live ones, after trades, with
-//! orders and liquidity cells around the price, with loans, and later swaps of a transaction) by
-//! least squares of the relative error, an estimate over the measure weighing 1.5 times one under
-//! it: where the estimate misses, it reads low rather than high.
+//! The port counts the steps whose number varies between swaps; each costs a constant. A solve of
+//! the curve costs its steps, each kind its own, and a lookup of the spot cache that misses costs
+//! the solve it runs again. The read of the order book's budgets and a word a fill writes from zero
+//! were measured on their own call frames, a cell's booking on the flip library's, scaled down to
+//! their median. The others were fitted on 12,983 swaps traced on 408 states of the three pairs
+//! (live ones, after trades, with orders and liquidity cells around the price, with loans, and
+//! later swaps of a transaction) by least squares of the relative error, an estimate over the
+//! measure weighing twice one under it: where the estimate misses, it reads low rather than high.
 //!
-//! On 10,212 first swaps of 330 other states, the median error is -0.3%, half of the estimates are
-//! within 1.2% and 9 in 10 within 3.6%. None is more than 10% over; ten are more than 10% under, by
-//! 10.1%, all liquidating loans of USDC/USDT after 182 iterations of the curve's solvers. On states
-//! with loans, the median error goes from -2% to +3% with the pair.
+//! On 9,841 first swaps of 202 other states, the median error is -0.15%, half of the estimates are
+//! within 0.9% and 9 in 10 within 2.4%; none is more than 6% under or 7% over. By pair and kind of
+//! state, the median goes from -1.2% to +0.6%.
 //!
 //! A later swap saves what the first one warmed, more when it walks the order book or reads its
-//! budgets, as the first one most often did too. Of 2,661 later swaps, the median error is -2.2%
-//! and half are within 3.8%; one reaching a book the first swap left cold reads up to 20% low.
+//! budgets, as the first one most often did too. Of 2,392 later swaps, the median error is -1.6%
+//! and half are within 3.9%; one reaching a book the first swap left cold reads up to 26% low, one
+//! on a pair holding loans up to 33% high.
 
 use std::cell::Cell;
 
@@ -265,25 +266,29 @@ pub(super) fn counted<T>(swap: impl FnOnce() -> T) -> (T, Work) {
 }
 
 /// The accrual, the commit and both token transfers.
-const SWAP: u64 = 82_200;
+const SWAP: u64 = 39_500;
 /// What a later swap of the same transaction on the pair saves: the storage the first one warmed.
-const WARM: u64 = 116_800;
+const WARM: u64 = 78_100;
 /// What a later swap that walks the order book saves on top: the first one walked it too.
-const WARM_WALK: u64 = 4_300;
+const WARM_WALK: u64 = 5_300;
 /// What a later swap that reads the order book's budgets saves on top: the first one read them
 /// too, most often.
-const WARM_BOOK: u64 = 40_800;
-const SPOT_LOOKUP: u64 = 54_500;
-const SOLVE: u64 = 3_100;
-/// A step of the curve's solvers, of any kind.
-const SOLVER_STEP: u64 = 2_400;
+const WARM_BOOK: u64 = 42_000;
+const SPOT_LOOKUP: u64 = 20_100;
+const SPOT_MISS: u64 = 69_900;
+const SOLVE: u64 = 3_000;
+const D_STEP: u64 = 3_000;
+const Y_STEP: u64 = 1_800;
+const CUBIC_SEED: u64 = 10_400;
+const TARGET_POINT: u64 = 4_200;
+const DYNAMIC_FEE: u64 = 7_800;
 const BUDGETS: u64 = 25_100;
-const BOOK: u64 = 26_200;
-const BOUNDARY: u64 = 56_600;
-const ORDER_TICK: u64 = 12_000;
-const CLOSE: u64 = 35_400;
-const DRAIN: u64 = 22_400;
-const PARTIAL: u64 = 32_000;
+const BOOK: u64 = 19_000;
+const BOUNDARY: u64 = 23_200;
+const ORDER_TICK: u64 = 11_700;
+const CLOSE: u64 = 34_600;
+const DRAIN: u64 = 21_800;
+const PARTIAL: u64 = 30_100;
 const FILL_WORD: u64 = 20_300;
 /// The first booking of a swap: the flip's library is cold.
 const FLIP: u64 = 12_800;
@@ -291,11 +296,11 @@ const BOOKING: u64 = 19_100;
 const JOIN: u64 = 6_800;
 const FRESH_WORD: u64 = 15_700;
 const BITMAP_WORD: u64 = 26_400;
-const LOAN_TICK: u64 = 41_200;
-const WALK: u64 = 8_500;
-const COLLECTED: u64 = 1_100;
-const LENT_LEG: u64 = 5_500;
-const LOAN_SIDE: u64 = 1_700;
+const LOAN_TICK: u64 = 41_000;
+const WALK: u64 = 3_100;
+const COLLECTED: u64 = 1_200;
+const LENT_LEG: u64 = 5_900;
+const LOAN_SIDE: u64 = 18_600;
 
 /// The part of a swap's gas its bookings of liquidity cells' shares cost, the call frames of the
 /// flip's library: measured on those frames.
@@ -312,11 +317,13 @@ pub(super) fn flip_gas(work: Work) -> u64 {
 pub(super) fn swap_gas(work: Work, later: bool) -> u64 {
     let gas = SWAP +
         SPOT_LOOKUP * u64::from(work.spot_lookups) +
+        SPOT_MISS * u64::from(work.spot_misses) +
         SOLVE * u64::from(work.solves) +
-        SOLVER_STEP * u64::from(work.d_steps) +
-        SOLVER_STEP * u64::from(work.y_steps) +
-        SOLVER_STEP * u64::from(work.cubic_seeds) +
-        SOLVER_STEP * u64::from(work.target_points) +
+        D_STEP * u64::from(work.d_steps) +
+        Y_STEP * u64::from(work.y_steps) +
+        CUBIC_SEED * u64::from(work.cubic_seeds) +
+        TARGET_POINT * u64::from(work.target_points) +
+        DYNAMIC_FEE * u64::from(work.dynamic_fees) +
         BUDGETS * u64::from(work.budgets) +
         BOOK * u64::from(work.books) +
         BOUNDARY * u64::from(work.boundaries) +
@@ -650,7 +657,7 @@ mod tests {
             lent_legs: 1,
             loan_sides: 2,
         };
-        assert_eq!(swap_gas(every, false), 800_300);
-        assert_eq!(swap_gas(every, true), 638_400);
+        assert_eq!(swap_gas(every, false), 813_000);
+        assert_eq!(swap_gas(every, true), 687_600);
     }
 }

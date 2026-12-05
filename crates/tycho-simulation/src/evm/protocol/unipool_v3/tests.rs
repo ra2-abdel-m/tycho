@@ -592,7 +592,7 @@ fn steps(work: Work) -> HashMap<String, u32> {
 /// trades crossed them, and through loans fallen due, against the traced calls less what the router
 /// saves. Each counts the steps recorded: a tick holding both kinds fills both, a cell's share
 /// books into a slot from zero, into a drained one or joins one no longer fresh, a fill writes its
-/// slot's first words; none is more than 10% under or 5% over, and the bookings' part is at most
+/// slot's first words; none is more than 6% under or 4% over, and the bookings' part is at most
 /// 10% under their frames and at most 30% over (a share kept idle is priced as a booking that
 /// writes its word from zero).
 #[test]
@@ -671,16 +671,16 @@ fn swap(state: &UniPoolV3State, side_in: usize, amount_in: &str) -> (String, u64
     (quote.amount.to_string(), quote.gas.to_u64().unwrap())
 }
 
-/// An estimate at most 10% under the measure and at most 5% over: where it misses it reads low, as
+/// An estimate at most 6% under the measure and at most 4% over: where it misses it reads low, as
 /// an estimate over the cost makes the pair look dearer than it is.
 fn expect_gas(gas: u64, measured: u64) {
-    expect_gas_within(gas, measured, 0.10);
+    expect_gas_within(gas, measured, 0.06);
 }
 
-/// An estimate at most `under` below the measure and at most 5% over.
+/// An estimate at most `under` below the measure and at most 4% over.
 fn expect_gas_within(gas: u64, measured: u64, under: f64) {
     let error = gas as f64 / measured as f64 - 1.0;
-    assert!((-under..=0.05).contains(&error), "gas {gas}, measured {measured}");
+    assert!((-under..=0.04).contains(&error), "gas {gas}, measured {measured}");
 }
 
 /// `SwapParams.amountIn` is a `uint128`: the pair answers 0 and 2^128 - 1, a wider input is
