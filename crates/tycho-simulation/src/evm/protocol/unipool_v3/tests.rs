@@ -572,6 +572,11 @@ fn steps(work: Work) -> HashMap<String, u32> {
         ("fresh_words", work.fresh_words),
         ("bitmap_words", work.bitmap_words),
         ("loan_ticks", work.loan_ticks),
+        ("walks", work.walks),
+        ("collected", work.collected),
+        ("lent_legs", work.lent_legs),
+        ("loan_sides", work.loan_sides),
+        ("due_scans", work.due_scans),
     ]
     .into_iter()
     .filter(|&(_, n)| n != 0)

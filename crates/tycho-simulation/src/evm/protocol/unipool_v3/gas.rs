@@ -68,6 +68,18 @@ pub(super) struct Work {
     pub(super) bitmap_words: u32,
     /// Ticks of loans the liquidation reaches, a tick its gate refuses included.
     pub(super) loan_ticks: u32,
+    /// Walks of the order bitmap of the side the swap takes from, at most one: orders rest on the
+    /// side and a tick may fill.
+    pub(super) walks: u32,
+    /// Ticks those walks collect, best price first, at most `maxFillTicks`.
+    pub(super) collected: u32,
+    /// Fills of a lent sub-bucket that move something: the lent orders' shares come back to the
+    /// lending side.
+    pub(super) lent_legs: u32,
+    /// Sides holding loans when the swap looks for loans due: each prices its lending tick.
+    pub(super) loan_sides: u32,
+    /// Searches of a side's loans for one due.
+    pub(super) due_scans: u32,
 }
 
 thread_local! {
@@ -187,6 +199,38 @@ pub(super) fn claiming(state: &State, is_token0_out: bool, fill: &OrderFill) {
         .token(Side::of(!is_token0_out))
         .fill_claims_owed;
     add(|work| &mut work.fill_words, u32::from(owed.is_zero()));
+}
+
+/// Counts a walk of the order bitmap, which searches it only when a tick may fill.
+pub(super) fn walk(max_fill_ticks: u16) {
+    if max_fill_ticks != 0 {
+        add(|work| &mut work.walks, 1);
+    }
+}
+
+/// Counts the ticks a walk of the order bitmap collected.
+pub(super) fn collected(ticks: u64) {
+    add(|work| &mut work.collected, u32::try_from(ticks).unwrap_or(u32::MAX));
+}
+
+/// Counts the fill of a sub-bucket when it is lent and moves something.
+pub(super) fn lent_leg(is_lent: bool, fill: &OrderFill) {
+    if is_lent && !(fill.filled_input.is_zero() && fill.maker_output.is_zero()) {
+        add(|work| &mut work.lent_legs, 1);
+    }
+}
+
+/// Counts the sides holding loans when the swap looks for loans due.
+pub(super) fn loan_sides(loans0: bool, loans1: bool) {
+    add(|work| &mut work.loan_sides, u32::from(loans0) + u32::from(loans1));
+}
+
+/// Counts a search of a side's loans for one due between `start_tick` and `current_tick`: it runs
+/// when the side holds loans and the range is not empty.
+pub(super) fn due_scan(has_loans: bool, start_tick: i32, current_tick: i32) {
+    if has_loans && start_tick <= current_tick {
+        add(|work| &mut work.due_scans, 1);
+    }
 }
 
 /// What `swap` returns, and the work it ran on this thread.
@@ -450,6 +494,48 @@ mod tests {
         filling(&never, word(3), false);
         fresh_custody(&fresh, word(3));
         claiming(&State::default(), true, &fill);
+        assert_eq!(WORK.get(), before);
+    }
+
+    /// A walk counts only when a tick may fill, with the ticks it collected; a lent fill only when
+    /// it moves something; the check for loans due, each side holding loans, and each search of a
+    /// side holding loans over a range that is not empty.
+    #[test]
+    fn test_walks_lent_fills_and_loan_checks_count_on_their_own_predicates() {
+        let ((), work) = counted(|| {
+            walk(0);
+            walk(1);
+            collected(7);
+            collected(0);
+        });
+        assert_eq!(work, Work { walks: 1, collected: 7, ..Work::default() });
+        let word = |n: u64| U256::from(n);
+        let taken = OrderFill { filled_input: word(2), ..OrderFill::default() };
+        let delivered = OrderFill { maker_output: word(2), ..OrderFill::default() };
+        let ((), work) = counted(|| {
+            lent_leg(true, &taken);
+            lent_leg(true, &delivered);
+            lent_leg(false, &taken);
+            lent_leg(true, &OrderFill::default());
+        });
+        assert_eq!(work, Work { lent_legs: 2, ..Work::default() });
+        let ((), work) = counted(|| {
+            loan_sides(true, true);
+            loan_sides(false, true);
+            loan_sides(false, false);
+            due_scan(true, 5, 5);
+            due_scan(true, 6, 5);
+            due_scan(false, 5, 9);
+            due_scan(true, -3, 9);
+        });
+        assert_eq!(work, Work { loan_sides: 3, due_scans: 2, ..Work::default() });
+        // outside a quote, nothing counts
+        let before = WORK.get();
+        walk(1);
+        collected(3);
+        lent_leg(true, &taken);
+        loan_sides(true, true);
+        due_scan(true, 1, 2);
         assert_eq!(WORK.get(), before);
     }
 
