@@ -35,6 +35,7 @@ impl Call<'_> {
         reserved_output: U256,
         fresh: bool,
     ) -> Result<(U256, U256)> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.flips);
         let (flipped, kept);
         if fresh {
             // a FRESH slot's plain norm is zero: the pot's tranche is the whole output

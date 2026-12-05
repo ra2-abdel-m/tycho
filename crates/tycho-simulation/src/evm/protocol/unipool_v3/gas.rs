@@ -10,10 +10,14 @@
 //!
 //! The port counts the steps whose number varies between swaps; each costs a constant, fitted by
 //! least squares of the relative error on 1,351 swaps traced on states of the three pairs: live
-//! ones, after trades, with orders around the price, with loans, and second swaps of a
-//! transaction. An estimate under the measure weighs four times one over it. On 1,351 swaps of
-//! other states, half of the estimates are within 3.5%, 9 in 10 within 9.4%, and 1% are more than
-//! 10% under.
+//! ones, after trades, with orders and liquidity cells around the price, with loans, and second
+//! swaps of a transaction. An estimate under the measure weighs four times one over it. On 1,351
+//! swaps of other states, half of the estimates are within 3.4%, 9 in 10 within 9.5%, and 10 are
+//! more than 10% under.
+//!
+//! A later swap is priced as if the first one had warmed what it reads. The order ticks it fills
+//! cost more when the first swap filled none: of the 45 such swaps measured, 12 are more than 10%
+//! under, by up to 32%; after a first swap that filled orders, they are over by 12% at the median.
 
 use std::cell::Cell;
 
@@ -33,6 +37,8 @@ pub(super) struct Work {
     pub(super) order_ticks: u32,
     /// Ticks of loans the liquidation reaches, a tick its gate refuses included.
     pub(super) loan_ticks: u32,
+    /// Fills of an order tick whose liquidity cell's share rests again on the other side of it.
+    pub(super) flips: u32,
 }
 
 thread_local! {
@@ -68,15 +74,16 @@ pub(super) fn counted<T>(swap: impl FnOnce() -> T) -> (T, Work) {
 }
 
 /// The accrual, the commit and both token transfers.
-const SWAP: u64 = 64_500;
+const SWAP: u64 = 61_000;
 /// What a later swap of the same transaction on the pair saves: the storage the first one warmed.
-const WARM: u64 = 113_000;
-const SPOT_LOOKUP: u64 = 51_700;
-const SOLVE: u64 = 12_700;
-const ITERATION: u64 = 2_250;
-const BOUNDARY: u64 = 69_600;
-const ORDER_TICK: u64 = 67_600;
-const LOAN_TICK: u64 = 42_600;
+const WARM: u64 = 111_500;
+const SPOT_LOOKUP: u64 = 54_600;
+const SOLVE: u64 = 12_100;
+const ITERATION: u64 = 2_180;
+const BOUNDARY: u64 = 76_200;
+const ORDER_TICK: u64 = 57_800;
+const LOAN_TICK: u64 = 41_500;
+const FLIP: u64 = 25_800;
 
 /// The gas a swap that ran `work` adds to a route through Tycho's router; `later` when an earlier
 /// swap of the same transaction ran on the pair.
@@ -87,7 +94,8 @@ pub(super) fn swap_gas(work: Work, later: bool) -> u64 {
         ITERATION * u64::from(work.iterations) +
         BOUNDARY * u64::from(work.boundaries) +
         ORDER_TICK * u64::from(work.order_ticks) +
-        LOAN_TICK * u64::from(work.loan_ticks);
+        LOAN_TICK * u64::from(work.loan_ticks) +
+        FLIP * u64::from(work.flips);
     if later {
         gas.saturating_sub(WARM)
     } else {
