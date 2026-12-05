@@ -646,7 +646,9 @@ mod tests {
         assert_eq!(swap_gas(lent, false) - swap_gas(lent, true), warm);
         let loans = Work { loan_sides: 2, ..lent };
         assert_eq!(swap_gas(loans, false) - swap_gas(loans, true), warm + WARM_LOAN_SIDE);
+        // one that ran less than what the first one warmed costs nothing, its lookups included
         assert_eq!(swap_gas(Work::default(), true), 0);
+        assert_eq!(swap_gas(Work { spot_lookups: 1, ..Work::default() }, true), 0);
     }
 
     /// The gas of a swap that runs every step the port counts, first and later in its transaction:
