@@ -557,8 +557,10 @@ pub fn open_plan(
     // each bracket end is solved at most once per pass
     live_cert(ctx, p)?;
     let mut plan = SplitPlan { start, ..SplitPlan::default() };
-    // plan_.prices = new uint256[](nTicks - start), here as long as the walk it is filled from
-    plan.prices = vec![U256::ZERO; ticks.len()];
+    // plan_.prices = new uint256[](nTicks - start)
+    let n = usize::try_from(sub_idx(n_ticks, start)?)
+        .map_err(|_too_long| Revert::Panic(PANIC_ALLOC))?;
+    plan.prices = vec![U256::ZERO; n];
     while add_idx(start, plan.count)? < n_ticks {
         let b = tickmath::price_at_tick(at(ticks, add_idx(start, plan.count)?)?, ctx.grid)?;
         put(&mut plan.prices, plan.count, b)?;
@@ -592,7 +594,8 @@ pub fn open_plan(
         return Ok(plan);
     }
 
-    plan.cum_w = vec![U256::ZERO; plan.prices.len()];
+    let count = usize::try_from(plan.count).map_err(|_too_long| Revert::Panic(PANIC_ALLOC))?;
+    plan.cum_w = vec![U256::ZERO; count];
     plan.bad = add_idx(plan.count, 1)?;
     plan.proj = Pass {
         in_remaining: UNBOUNDED_FLOW,
@@ -616,6 +619,10 @@ pub fn open_plan(
     };
     Ok(plan)
 }
+
+/// `Panic(0x41)`: a memory allocation past the EVM's limit (a length that does not fit the
+/// platform's `usize`).
+const PANIC_ALLOC: u64 = 0x41;
 
 /// Whether the walls up to the bracket's last count, at the projected mean, and the curve fit what
 /// is left, so the last count is the next probe.
