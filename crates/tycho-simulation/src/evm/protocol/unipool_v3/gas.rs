@@ -8,28 +8,25 @@
 //! buying EV on the EV/WETH pair costs 8,375 more than the call alone, 32,875 more than the
 //! target.
 //!
-//! The port counts the steps whose number varies between swaps; each costs a constant, fitted by
-//! least squares of the relative error, an estimate under the measure weighing four times one over
-//! it. The curve's constants come from 1,351 swaps; the order book's were fitted the same way, the
-//! curve's kept, on 5,021 swaps traced on 170 states of the three pairs: live ones, after trades,
+//! The port counts the steps whose number varies between swaps; each costs a constant. A cell's
+//! booking, the read of the order book's budgets and a word a fill writes from zero were measured
+//! on their own call frames. The others were fitted by least squares of the relative error, an
+//! estimate under the measure weighing four times one over it: the curve's on 1,351 swaps, the
+//! order book's on 6,640 swaps traced on 207 states of the three pairs: live ones, after trades,
 //! with loans, with orders and liquidity cells around the price, alone or on the same ticks, before
-//! and after a trade crossed them, and second swaps of a transaction. On 6,396 swaps of 208 other
-//! states, half of the estimates are within 2.9%, 9 in 10 within 8.2%, and 25 are more than 10%
-//! under, in two cases.
+//! and after trades crossed them, and second swaps of a transaction.
 //!
-//! A first swap that fills orders a trade has just left behind the price (the liquidity cells it
-//! flipped) fills them before any plan, and what that fill sets up is priced by no counter: of 103
-//! such swaps measured, 11 are more than 10% under, by up to 16%.
+//! On 7,418 first swaps of 279 other states, half of the estimates are within 2.9%, 9 in 10 within
+//! 6.9%, and one is more than 10% under, by 10.6%: it searches the split's boundary, then fills a
+//! slot of orders for the first time, its words written from zero.
 //!
-//! A later swap is priced as if the first one had warmed what it reads. When it fills orders, its
-//! estimate is between what it costs after a first swap that filled orders and after one that
-//! filled none: of the 290 such swaps measured, 10 are more than 10% under, by up to 22%, and the
-//! median is 7% over. Of 991 later swaps that fill no order, 4 are more than 10% under, by up to
-//! 11%.
+//! A later swap is priced as if the first one had run the other way and had not reached the order
+//! book: it saves what the first swap warms either way, less when it reaches the book itself. Of
+//! 2,065 later swaps measured, none is more than 10% under and half are more than 9.7% over.
 
 use std::cell::Cell;
 
-use super::pair::{Side, State};
+use super::pair::{sweep::OrderFill, ExecBucket, Side, State, U256};
 
 /// The steps of a swap whose number varies from one swap to another and drives its gas. The port
 /// counts them as it runs.
@@ -41,6 +38,8 @@ pub(super) struct Work {
     pub(super) solves: u32,
     /// Iterations of the curve's solvers, and evaluations of the seed one of them starts from.
     pub(super) iterations: u32,
+    /// Reads of the order book's delivery budgets, at most one: the swap reaches the book.
+    pub(super) budgets: u32,
     /// Plans of how the input splits between the orders on its path and the curve, at most one.
     pub(super) books: u32,
     /// Searches of that split's boundary.
@@ -54,12 +53,19 @@ pub(super) struct Work {
     pub(super) drains: u32,
     /// Fills that leave their slot resting.
     pub(super) partials: u32,
-    /// Liquidity cells' shares a fill books into a slot that is no longer fresh, one that holds
-    /// orders or the rest of a share a fill already took part of: they join its bucket.
+    /// Storage words the fills write from zero: a slot's first proceeds and accumulator, a fresh
+    /// slot's custody and factor, the first claim on the output side.
+    pub(super) fill_words: u32,
+    /// Liquidity cells' shares a fill books again on the other side of their tick.
+    pub(super) bookings: u32,
+    /// Those of them booked into a slot that is no longer fresh, one that holds orders or the rest
+    /// of a share a fill already took part of: they join its bucket.
     pub(super) joins: u32,
-    /// Storage words a liquidity cell's share writes from zero as it rests again on the other side
-    /// of its tick, once filled.
+    /// Storage words those bookings write from zero in their slot (its pot, the versions of its
+    /// tick pair) or their cell (its idle word).
     pub(super) fresh_words: u32,
+    /// Words of the side's bitmap those bookings write from zero.
+    pub(super) bitmap_words: u32,
     /// Ticks of loans the liquidation reaches, a tick its gate refuses included.
     pub(super) loan_ticks: u32,
 }
@@ -89,23 +95,23 @@ pub(super) fn count(step: impl FnOnce(&mut Work) -> &mut u32) {
 /// The bitmap region `execBitmap` never records in `top`: the one of every 16-bit tick.
 const HOME_REGION: i64 = 0x80;
 
-/// Counts the storage words a liquidity cell's booking into its leg of `is_token0` at `tick` is
-/// about to write from zero, read from the state before it: a word set from zero costs 20,000
-/// gas, one already set 2,900. A booking into the leg's pot writes the slot's pot, the versions
-/// of the two ticks that share a word, and the bit of the side's `execBitmap`, whose word, bit of
-/// `mid` and bit of `top` are written when the bit is the first one of each; a booking kept idle
-/// writes the cell's idle word.
+/// Counts a liquidity cell's booking into its leg of `is_token0` at `tick`, and the storage words
+/// it is about to write from zero, read from the state before it: a word set from zero costs
+/// 20,000 gas, one already set 2,900. A booking into the leg's pot writes the slot's pot, the
+/// versions of the two ticks that share a word, and the bit of the side's `execBitmap`, whose word,
+/// bit of `mid` and bit of `top` are written when the bit is the first one of each; a booking kept
+/// idle writes the cell's idle word.
 pub(super) fn booking(state: &State, is_token0: bool, tick: i32, idle: bool) {
     if !COUNTING.get() {
         return;
     }
-    let fresh: u32 = if idle {
+    let (fresh, bitmap) = if idle {
         let cell = state
             .cells
             .binary_search_by_key(&tick, |c| c.tick)
             .map(|i| state.cells[i].cell)
             .unwrap_or_default();
-        u32::from(cell.idle0.is_zero() && cell.idle1.is_zero())
+        (u32::from(cell.idle0.is_zero() && cell.idle1.is_zero()), 0)
     } else {
         let grid = state.exec(Side::of(is_token0));
         let pot = grid
@@ -136,12 +142,51 @@ pub(super) fn booking(state: &State, is_token0: bool, tick: i32, idle: bool) {
         let word = none_set(&|i| i >> 8 == at >> 8);
         let mid = none_set(&|i| i >> 16 == at >> 16);
         let top = at >> 16 != HOME_REGION && none_set(&|i| i >> 16 != HOME_REGION);
-        [pot, versions, word, mid, top]
-            .into_iter()
-            .map(u32::from)
-            .sum()
+        (u32::from(pot) + u32::from(versions), u32::from(word) + u32::from(mid) + u32::from(top))
     };
+    add(|work| &mut work.bookings, 1);
     add(|work| &mut work.fresh_words, fresh);
+    add(|work| &mut work.bitmap_words, bitmap);
+}
+
+/// Counts the storage words a fill that leaves `bucket` resting is about to write from zero: its
+/// proceeds, when the slot holds none yet, and its accumulator, when it is zero and the fill
+/// advances it (the members hold a norm).
+pub(super) fn filling(bucket: &ExecBucket, kept_proceeds: U256, is_lent: bool) {
+    if !COUNTING.get() || kept_proceeds.is_zero() {
+        return;
+    }
+    let norm = if is_lent { bucket.order_norm_shares } else { bucket.order_fixed_norm };
+    let proceeds = bucket.output_owed.is_zero();
+    let acc = bucket.yield_fill_acc.is_zero() && !norm.is_zero();
+    add(|work| &mut work.fill_words, u32::from(proceeds) + u32::from(acc));
+}
+
+/// Counts the storage words a fill that leaves a FRESH `bucket` resting is about to write from
+/// zero: its custody, over a word never written, and the word of its factor and scale, when its
+/// tag carried them alone.
+pub(super) fn fresh_custody(bucket: &ExecBucket, custody_debit: U256) {
+    if !COUNTING.get() {
+        return;
+    }
+    let custody = bucket.filled_yield_value.is_zero() && bucket.pot_norm > custody_debit;
+    let factor = bucket.remaining_factor.is_zero() && bucket.count == 0 && bucket.scale == 0;
+    add(|work| &mut work.fill_words, u32::from(custody) + u32::from(factor));
+}
+
+/// Counts the output side's claims word (`fillClaimsOwed`) a fill reserving `fill`'s output is
+/// about to write from zero: when nothing is owed there yet.
+pub(super) fn claiming(state: &State, is_token0_out: bool, fill: &OrderFill) {
+    if !COUNTING.get() ||
+        fill.kept_proceeds.is_zero() ||
+        (fill.filled_input.is_zero() && fill.maker_output.is_zero())
+    {
+        return;
+    }
+    let owed = state
+        .token(Side::of(!is_token0_out))
+        .fill_claims_owed;
+    add(|work| &mut work.fill_words, u32::from(owed.is_zero()));
 }
 
 /// What `swap` returns, and the work it ran on this thread.
@@ -161,20 +206,39 @@ pub(super) fn counted<T>(swap: impl FnOnce() -> T) -> (T, Work) {
 
 /// The accrual, the commit and both token transfers.
 const SWAP: u64 = 61_000;
-/// What a later swap of the same transaction on the pair saves: the storage the first one warmed.
-const WARM: u64 = 111_500;
+/// What a later swap of the same transaction on the pair saves: the storage the first one warmed,
+/// whichever way it ran.
+const WARM: u64 = 98_000;
+/// What a later swap that reaches the order book saves less: the first one may not have read it.
+const COLD_BOOK: u64 = 15_500;
 const SPOT_LOOKUP: u64 = 54_600;
 const SOLVE: u64 = 12_100;
 const ITERATION: u64 = 2_180;
-const BOOK: u64 = 47_600;
-const BOUNDARY: u64 = 33_800;
-const ORDER_TICK: u64 = 8_300;
-const CLOSE: u64 = 41_900;
-const DRAIN: u64 = 25_000;
-const PARTIAL: u64 = 73_100;
-const JOIN: u64 = 39_900;
-const FRESH_WORD: u64 = 28_400;
+const BUDGETS: u64 = 25_100;
+const BOOK: u64 = 6_300;
+const BOUNDARY: u64 = 44_400;
+const ORDER_TICK: u64 = 10_400;
+const CLOSE: u64 = 38_700;
+const DRAIN: u64 = 18_500;
+const PARTIAL: u64 = 6_700;
+const FILL_WORD: u64 = 20_300;
+/// The first booking of a swap: the flip's library is cold.
+const FLIP: u64 = 13_200;
+const BOOKING: u64 = 19_700;
+const JOIN: u64 = 7_000;
+const FRESH_WORD: u64 = 16_200;
+const BITMAP_WORD: u64 = 27_200;
 const LOAN_TICK: u64 = 41_500;
+
+/// The part of a swap's gas its bookings of liquidity cells' shares cost, the call frames of the
+/// flip's library: measured on those frames.
+pub(super) fn flip_gas(work: Work) -> u64 {
+    FLIP * u64::from(work.bookings.min(1)) +
+        BOOKING * u64::from(work.bookings) +
+        JOIN * u64::from(work.joins) +
+        FRESH_WORD * u64::from(work.fresh_words) +
+        BITMAP_WORD * u64::from(work.bitmap_words)
+}
 
 /// The gas a swap that ran `work` adds to a route through Tycho's router; `later` when an earlier
 /// swap of the same transaction ran on the pair.
@@ -183,20 +247,21 @@ pub(super) fn swap_gas(work: Work, later: bool) -> u64 {
         SPOT_LOOKUP * u64::from(work.spot_lookups) +
         SOLVE * u64::from(work.solves) +
         ITERATION * u64::from(work.iterations) +
+        BUDGETS * u64::from(work.budgets) +
         BOOK * u64::from(work.books) +
         BOUNDARY * u64::from(work.boundaries) +
         ORDER_TICK * u64::from(work.order_ticks) +
         CLOSE * u64::from(work.closes) +
         DRAIN * u64::from(work.drains) +
         PARTIAL * u64::from(work.partials) +
-        JOIN * u64::from(work.joins) +
-        FRESH_WORD * u64::from(work.fresh_words) +
+        FILL_WORD * u64::from(work.fill_words) +
+        flip_gas(work) +
         LOAN_TICK * u64::from(work.loan_ticks);
-    if later {
-        gas.saturating_sub(WARM)
-    } else {
-        gas
+    if !later {
+        return gas;
     }
+    let warm = if work.budgets == 0 { WARM } else { WARM - COLD_BOOK };
+    gas.saturating_sub(warm)
 }
 
 #[cfg(test)]
@@ -204,7 +269,7 @@ mod tests {
     use std::panic;
 
     use super::{
-        super::pair::{CellAt, ExecBucket, ExecTick, FlipCell, SubBucket, U256},
+        super::pair::{CellAt, ExecTick, FlipCell, SubBucket},
         *,
     };
 
@@ -236,11 +301,15 @@ mod tests {
         assert_eq!(WORK.get(), left);
     }
 
-    /// The words a booking into token1's grid at `tick` writes from zero, counted in a quote.
-    fn fresh_words(state: &State, tick: i32, idle: bool) -> u32 {
+    /// The words a booking into token1's grid at `tick` writes from zero, in its slot or cell and
+    /// in the bitmap, counted in a quote.
+    fn fresh_words(state: &State, tick: i32, idle: bool) -> (u32, u32) {
         let ((), work) = counted(|| booking(state, false, tick, idle));
-        assert_eq!(work, Work { fresh_words: work.fresh_words, ..Work::default() });
-        work.fresh_words
+        let words = (work.fresh_words, work.bitmap_words);
+        let only =
+            Work { bookings: 1, fresh_words: words.0, bitmap_words: words.1, ..Work::default() };
+        assert_eq!(work, only);
+        words
     }
 
     /// A state whose token1 grid holds `ticks`.
@@ -259,37 +328,37 @@ mod tests {
     /// of `top`; a booking kept idle, the cell's idle word.
     #[test]
     fn test_a_booking_counts_the_words_it_writes_from_zero() {
-        // nothing at all: pot, versions, the word and its `mid` bit (the home region keeps no
+        // nothing at all: pot and versions, the word and its `mid` bit (the home region keeps no
         // `top`)
-        assert_eq!(fresh_words(&State::default(), 100, false), 4);
+        assert_eq!(fresh_words(&State::default(), 100, false), (2, 2));
         // the tick sharing the versions word holds a version
         let versioned = ExecTick {
             tick: 101,
             lent: SubBucket { version: 1, ..SubBucket::default() },
             ..ExecTick::default()
         };
-        assert_eq!(fresh_words(&grid(&[versioned]), 100, false), 3);
+        assert_eq!(fresh_words(&grid(&[versioned]), 100, false), (1, 2));
         // ticks pair by `tick >> 1`, an arithmetic shift: -3 shares a word with -4, not with -2
         let below = ExecTick {
             tick: -4,
             dead: SubBucket { tag: 1, ..SubBucket::default() },
             ..ExecTick::default()
         };
-        assert_eq!(fresh_words(&grid(&[below]), -3, false), 3);
+        assert_eq!(fresh_words(&grid(&[below]), -3, false), (1, 2));
         let above = ExecTick {
             tick: -2,
             dead: SubBucket { tag: 1, ..SubBucket::default() },
             ..ExecTick::default()
         };
-        assert_eq!(fresh_words(&grid(&[above]), -3, false), 4);
+        assert_eq!(fresh_words(&grid(&[above]), -3, false), (2, 2));
         // another bit of the same 256-tick word is set: only the slot's pot and versions
-        assert_eq!(fresh_words(&grid(&[populated(150)]), 100, false), 2);
+        assert_eq!(fresh_words(&grid(&[populated(150)]), 100, false), (2, 0));
         // a set bit in another word of the region: the word, not `mid`
-        assert_eq!(fresh_words(&grid(&[populated(400)]), 100, false), 3);
+        assert_eq!(fresh_words(&grid(&[populated(400)]), 100, false), (2, 1));
         // the bitmap index runs down from 0x807fff: 0x7fff and 0x7f00 share a word, 0x7eff starts
         // the next
-        assert_eq!(fresh_words(&grid(&[populated(0x7fff)]), 0x7f00, false), 2);
-        assert_eq!(fresh_words(&grid(&[populated(0x7fff)]), 0x7eff, false), 3);
+        assert_eq!(fresh_words(&grid(&[populated(0x7fff)]), 0x7f00, false), (2, 0));
+        assert_eq!(fresh_words(&grid(&[populated(0x7fff)]), 0x7eff, false), (2, 1));
         // a drained slot keeps its stale pot and its version: nothing is written from zero
         let drained = ExecTick {
             tick: 100,
@@ -300,25 +369,102 @@ mod tests {
             },
             ..ExecTick::default()
         };
-        assert_eq!(fresh_words(&grid(&[drained, populated(101)]), 100, false), 0);
+        assert_eq!(fresh_words(&grid(&[drained, populated(101)]), 100, false), (0, 0));
         // outside the home region: the region's bit of `top` too, unless another region outside it
         // has one
-        assert_eq!(fresh_words(&State::default(), 40_000, false), 5);
-        assert_eq!(fresh_words(&grid(&[populated(100)]), 40_000, false), 5);
-        assert_eq!(fresh_words(&grid(&[populated(-40_000)]), 40_000, false), 4);
+        assert_eq!(fresh_words(&State::default(), 40_000, false), (2, 3));
+        assert_eq!(fresh_words(&grid(&[populated(100)]), 40_000, false), (2, 3));
+        assert_eq!(fresh_words(&grid(&[populated(-40_000)]), 40_000, false), (2, 2));
         // the other grid's bits are not this booking's
         let mut other = State::default();
         other.exec[0].ticks = vec![populated(150)];
-        assert_eq!(fresh_words(&other, 100, false), 4);
+        assert_eq!(fresh_words(&other, 100, false), (2, 2));
         // kept idle: the cell's idle word, unless it holds idle already
-        assert_eq!(fresh_words(&State::default(), 100, true), 1);
+        assert_eq!(fresh_words(&State::default(), 100, true), (1, 0));
         let cell = FlipCell { idle1: U256::from(5), ..FlipCell::default() };
         let idle = State { cells: vec![CellAt { tick: 100, cell }], ..State::default() };
-        assert_eq!(fresh_words(&idle, 100, true), 0);
-        assert_eq!(fresh_words(&idle, 101, true), 1);
+        assert_eq!(fresh_words(&idle, 100, true), (0, 0));
+        assert_eq!(fresh_words(&idle, 101, true), (1, 0));
         // outside a quote, nothing counts
         let before = WORK.get();
         booking(&State::default(), false, 100, false);
         assert_eq!(WORK.get(), before);
+    }
+
+    /// The fill words `fill` counts in a quote, and nothing else.
+    fn fill_words(fill: impl FnOnce()) -> u32 {
+        let ((), work) = counted(fill);
+        assert_eq!(work, Work { fill_words: work.fill_words, ..Work::default() });
+        work.fill_words
+    }
+
+    /// A fill leaving its slot resting writes its proceeds from zero when it holds none, and its
+    /// accumulator when it is zero and the members hold a norm; a fresh slot's partial fill, its
+    /// custody and its factor's word; a reserved output, the output side's first claim.
+    #[test]
+    fn test_a_fill_counts_the_words_it_writes_from_zero() {
+        let word = |n: u64| U256::from(n);
+        let never = ExecBucket { order_fixed_norm: word(9), ..ExecBucket::default() };
+        assert_eq!(fill_words(|| filling(&never, word(3), false)), 2);
+        // nothing kept: nothing written
+        assert_eq!(fill_words(|| filling(&never, U256::ZERO, false)), 0);
+        // no plain member: the accumulator stays
+        assert_eq!(fill_words(|| filling(&ExecBucket::default(), word(3), false)), 1);
+        let filled = ExecBucket { output_owed: word(4), yield_fill_acc: word(5), ..never };
+        assert_eq!(fill_words(|| filling(&filled, word(3), false)), 0);
+        // a lent slot's norm is its shares
+        let lent = ExecBucket { order_norm_shares: word(2), ..ExecBucket::default() };
+        assert_eq!(fill_words(|| filling(&lent, word(3), true)), 2);
+        assert_eq!(fill_words(|| filling(&lent, word(3), false)), 1);
+
+        let fresh = ExecBucket { pot_norm: word(9), ..ExecBucket::default() };
+        assert_eq!(fill_words(|| fresh_custody(&fresh, word(3))), 2);
+        // the whole pot debited: the custody word stays zero
+        assert_eq!(fill_words(|| fresh_custody(&fresh, word(9))), 1);
+        // a drained slot reopened FRESH keeps its stale custody and factor
+        let reopened =
+            ExecBucket { filled_yield_value: word(1), remaining_factor: word(8), ..fresh };
+        assert_eq!(fill_words(|| fresh_custody(&reopened, word(3))), 0);
+        assert_eq!(fill_words(|| fresh_custody(&ExecBucket { scale: 1, ..fresh }, word(3))), 1);
+        assert_eq!(fill_words(|| fresh_custody(&ExecBucket { count: 1, ..fresh }, word(3))), 1);
+
+        let fill =
+            OrderFill { filled_input: word(2), kept_proceeds: word(3), ..OrderFill::default() };
+        let mut state = State::default();
+        assert_eq!(fill_words(|| claiming(&state, true, &fill)), 1);
+        // the output side is the other one
+        state.token[1].fill_claims_owed = word(1);
+        assert_eq!(fill_words(|| claiming(&state, true, &fill)), 0);
+        assert_eq!(fill_words(|| claiming(&state, false, &fill)), 1);
+        // a fill that moved nothing, or kept nothing, reserves nothing
+        let none = OrderFill { kept_proceeds: word(3), ..OrderFill::default() };
+        assert_eq!(fill_words(|| claiming(&State::default(), true, &none)), 0);
+        let moved =
+            OrderFill { maker_output: word(2), kept_proceeds: word(3), ..OrderFill::default() };
+        assert_eq!(fill_words(|| claiming(&State::default(), true, &moved)), 1);
+        let kept_none = OrderFill { kept_proceeds: U256::ZERO, ..fill };
+        assert_eq!(fill_words(|| claiming(&State::default(), true, &kept_none)), 0);
+
+        // outside a quote, nothing counts
+        let before = WORK.get();
+        filling(&never, word(3), false);
+        fresh_custody(&fresh, word(3));
+        claiming(&State::default(), true, &fill);
+        assert_eq!(WORK.get(), before);
+    }
+
+    /// A later swap saves what the first one warmed, less when it reaches the order book; the
+    /// first booking of a swap pays for the flip's library once.
+    #[test]
+    fn test_a_later_swap_saves_less_on_the_order_book() {
+        let curve = Work { spot_lookups: 2, solves: 4, iterations: 30, ..Work::default() };
+        assert_eq!(swap_gas(curve, false) - swap_gas(curve, true), WARM);
+        let book = Work { budgets: 1, books: 1, order_ticks: 1, partials: 1, ..curve };
+        assert_eq!(swap_gas(book, false) - swap_gas(book, true), WARM - COLD_BOOK);
+        let one = Work { bookings: 1, ..book };
+        let two = Work { bookings: 2, ..book };
+        assert_eq!(swap_gas(one, false) - swap_gas(book, false), FLIP + BOOKING);
+        assert_eq!(swap_gas(two, false) - swap_gas(one, false), BOOKING);
+        assert_eq!(swap_gas(Work::default(), true), 0);
     }
 }

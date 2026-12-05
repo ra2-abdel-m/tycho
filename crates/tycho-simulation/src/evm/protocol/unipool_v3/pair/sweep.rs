@@ -297,6 +297,7 @@ impl Call<'_> {
         ctx: &mut Ctx,
         p: &mut Pass,
     ) -> Result<bool> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.budgets);
         let receivable_room;
         (
             p.dead_budget,
@@ -689,6 +690,7 @@ impl Call<'_> {
         tick: i32,
         is_lent: bool,
     ) -> Result<()> {
+        crate::evm::protocol::unipool_v3::gas::claiming(self.s, ctx.is_token0_out, o);
         if o.filled_input.is_zero() && o.maker_output.is_zero() {
             return Ok(());
         }

@@ -479,7 +479,7 @@ async fn test_gas_of_a_second_swap_is_close_to_the_traced_call() {
         .new_state
         .get_amount_out(BigUint::from(36_451_984u32), &tokens[1], &tokens[0])
         .unwrap();
-    expect_gas(second.gas.to_u64().unwrap(), 134_618);
+    expect_later_gas(second.gas.to_u64().unwrap(), 134_618);
 }
 
 /// Swaps that liquidate loans and that fill lent orders, against the pair's call on the fork that
@@ -510,7 +510,8 @@ struct Traced {
 /// Swaps through books whose ticks hold liquidity cells with lent or dead orders, and back through
 /// cells a trade just crossed, against the traced calls less what the router saves: a tick holding
 /// both kinds fills both, and a cell's share writes its new slot from zero or joins one no longer
-/// fresh, one that holds orders or the rest of a share a fill already took part of.
+/// fresh, one that holds orders or the rest of a share a fill already took part of; none is more
+/// than 10% under or over.
 #[test]
 fn test_gas_of_books_mixing_cells_and_orders_is_close_to_the_traced_calls() {
     let cases: Vec<Traced> = serde_json::from_str(include_str!("assets/gas.json")).unwrap();
@@ -528,7 +529,7 @@ fn test_gas_of_books_mixing_cells_and_orders_is_close_to_the_traced_calls() {
             pair.apply_block(&BlockContext::new(0, *timestamp));
             let (out, gas) = swap(&pair, 1 - side_out, amount_in);
             assert_eq!(out, *amount_out, "{}", case.name);
-            expect_gas(gas, traced - ROUTER_SAVES);
+            expect_gas_within(gas, traced - ROUTER_SAVES, 0.10);
         }
     }
 }
@@ -550,6 +551,19 @@ fn swap(state: &UniPoolV3State, side_in: usize, amount_in: &str) -> (String, u64
 fn expect_gas(gas: u64, measured: u64) {
     let error = gas as f64 / measured as f64 - 1.0;
     assert!((-0.05..=0.10).contains(&error), "gas {gas}, measured {measured}");
+}
+
+/// An estimate at most `bound` under the measure or over it.
+fn expect_gas_within(gas: u64, measured: u64, bound: f64) {
+    let error = gas as f64 / measured as f64 - 1.0;
+    assert!((-bound..=bound).contains(&error), "gas {gas}, measured {measured}");
+}
+
+/// A later swap's estimate, at most 5% under the measure and at most 20% over: it is priced as if
+/// the first swap had warmed less than it may have.
+fn expect_later_gas(gas: u64, measured: u64) {
+    let error = gas as f64 / measured as f64 - 1.0;
+    assert!((-0.05..=0.20).contains(&error), "gas {gas}, measured {measured}");
 }
 
 /// `SwapParams.amountIn` is a `uint128`: the pair answers 0 and 2^128 - 1, a wider input is

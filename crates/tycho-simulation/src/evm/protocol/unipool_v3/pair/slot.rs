@@ -53,6 +53,7 @@ impl ExecBucket {
         custody_debit: U256,
         is_lent: bool,
     ) -> Result<()> {
+        crate::evm::protocol::unipool_v3::gas::filling(self, kept_proceeds, is_lent);
         crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.partials);
         self.filled_yield_value =
             fixedpoint::zero_floor_sub(self.filled_yield_value, custody_debit);
@@ -66,6 +67,7 @@ impl ExecBucket {
     ///
     /// port of UniPoolPairSlot._writeFreshCustody (UniPoolPairSlot.sol:182).
     pub fn write_fresh_custody(&mut self, custody_debit: U256) {
+        crate::evm::protocol::unipool_v3::gas::fresh_custody(self, custody_debit);
         crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.partials);
         self.filled_yield_value = fixedpoint::zero_floor_sub(self.pot_norm, custody_debit);
     }
