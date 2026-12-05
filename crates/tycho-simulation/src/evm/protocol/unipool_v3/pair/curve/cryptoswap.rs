@@ -9,6 +9,7 @@ use ruint::uint;
 use super::{
     super::{
         fixedpoint::{self as fp, WAD},
+        revert::PANIC_ARRAY_INDEX,
         Result, Revert, U256,
     },
     types::{
@@ -565,6 +566,23 @@ pub fn get_fee_rate(
     fp::div(fp::sub(fp::add(n, WAD)?, ONE)?, WAD)
 }
 
+/// A `uint256[2] memory` element: `Panic(0x32)` past the array.
+fn bal_at(bal: &[U256; 2], i: usize) -> Result<U256> {
+    bal.get(i)
+        .copied()
+        .ok_or(Revert::Panic(PANIC_ARRAY_INDEX))
+}
+
+/// `bal[i] += dx` on a `uint256[2] memory`: the index checked (`Panic(0x32)`), then the checked
+/// addition.
+fn bal_add(bal: &mut [U256; 2], i: usize, dx: U256) -> Result<()> {
+    let slot = bal
+        .get_mut(i)
+        .ok_or(Revert::Panic(PANIC_ARRAY_INDEX))?;
+    *slot = fp::add(*slot, dx)?;
+    Ok(())
+}
+
 /// The dynamic fee for a gross exact-in `dx` of coin `i`, on the fee-free post-swap balances at the
 /// cached `d`; an unpriceable post-state is `outFeePips`.
 ///
@@ -581,8 +599,8 @@ pub fn get_dynamic_fee_pips(
         return Err(Revert::CryptoSwapInvalidCoin);
     }
     let mut bal = [st.reserve0, st.reserve1];
-    bal[i] = fp::add(bal[i], dx)?;
-    let xi = to_value_unit(bal[i], i, st)?;
+    bal_add(&mut bal, i, dx)?;
+    let xi = to_value_unit(bal_at(&bal, i)?, i, st)?;
     let (y, ok) = try_get_y(st.ann, st.gamma, xi, st.d)?;
     if !ok {
         return Ok(out_fee_pips);
@@ -629,9 +647,9 @@ pub fn try_get_dy_on(
 /// port of CryptoSwapMath._tryGetDyAtD (CryptoSwapMath.sol:932).
 fn try_get_dy_at_d(st: &State, i: usize, j: usize, dx: U256, d: U256) -> Result<(U256, bool)> {
     let mut bal = [st.reserve0, st.reserve1];
-    bal[i] = fp::add(bal[i], dx)?;
-    let xi = to_value_unit(bal[i], i, st)?;
-    let xj = to_value_unit(bal[j], j, st)?;
+    bal_add(&mut bal, i, dx)?;
+    let xi = to_value_unit(bal_at(&bal, i)?, i, st)?;
+    let xj = to_value_unit(bal_at(&bal, j)?, j, st)?;
     let (y, ok_y) = try_get_y(st.ann, st.gamma, xi, d)?;
     if !ok_y {
         return Ok((ZERO, false));
@@ -652,8 +670,8 @@ fn try_get_dy_at_d(st: &State, i: usize, j: usize, dx: U256, d: U256) -> Result<
 /// port of CryptoSwapMath._tryDyAtY (CryptoSwapMath.sol:968).
 pub fn try_dy_at_y(st: &State, i: usize, j: usize, dx: U256, y: U256) -> Result<(U256, bool)> {
     let mut bal = [st.reserve0, st.reserve1];
-    bal[i] = fp::add(bal[i], dx)?;
-    let xj = to_value_unit(bal[j], j, st)?;
+    bal_add(&mut bal, i, dx)?;
+    let xj = to_value_unit(bal_at(&bal, j)?, j, st)?;
     if y > xj {
         return Ok((ZERO, false));
     }
