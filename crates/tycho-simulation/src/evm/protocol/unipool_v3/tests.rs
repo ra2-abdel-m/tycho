@@ -372,8 +372,27 @@ fn test_spot_price_of_the_best_order(
     #[case] side: usize,
     #[case] amount_in: u64,
 ) {
-    let state = case(name, timestamp);
-    let tokens = tokens(&state);
+    expect_spot_paid(&case(name, timestamp), side, amount_in);
+}
+
+/// A swap passes over a lent order the pair cannot deliver, whatever its size, for the curve: here
+/// the best order, in the state the third recorded transaction on "a surplus advance standing"
+/// left. A small swap pays the curve's price, 0.1% worse than the order's.
+#[test]
+fn test_spot_price_passes_over_an_order_the_pair_cannot_deliver() {
+    let (_, mut state, transactions) = cases()
+        .into_iter()
+        .find(|case| case.0 == "a surplus advance standing")
+        .unwrap();
+    set(&mut state.state, transactions[2].after.as_ref().unwrap());
+    state.apply_block(&BlockContext::new(0, transactions[2].timestamp));
+    expect_spot_paid(&state, 0, 1_000_003);
+}
+
+/// The spot price is what a swap of `amount_in` taking out the `side` token pays, to 0.001%, and no
+/// more.
+fn expect_spot_paid(state: &UniPoolV3State, side: usize, amount_in: u64) {
+    let tokens = tokens(state);
     let (token_in, token_out) = (&tokens[1 - side], &tokens[side]);
     let spot = state
         .spot_price(token_out, token_in)
