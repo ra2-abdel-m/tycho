@@ -222,7 +222,7 @@ pub struct Token {
 }
 
 /// The limit orders of one side, ascending by tick: every tick whose `execBitmap` bit is set or
-/// whose storage is not zero, and every tick of a cell.
+/// whose storage is not zero.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct ExecGrid {
     pub ticks: Vec<ExecTick>,
@@ -257,7 +257,7 @@ pub struct ExecBucket {
     pub count: u64,
     pub scale: u64,
     pub output_owed: U256,
-    /// Bit 255 is `UniPoolPairSlot.PARKED`.
+    /// The bucket's custody, held in its side's `order_balance`.
     pub filled_yield_value: U256,
     pub order_fixed_norm: U256,
     pub resting_shares: U256,

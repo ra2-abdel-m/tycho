@@ -134,20 +134,14 @@ impl Call<'_> {
         // runs in between
         let pot_norm = fp::add(leg.pot_norm, norm)?;
         bucket.pot_norm = pot_norm;
-        if fresh {
-            bucket.assert_live_slot()?;
+        if !fresh {
+            bucket.join_pot(amount)?;
+            // State.emitExecBucket's sum, which can revert (UniPoolPairSlot._bucketData)
+            fp::add(bucket.order_fixed_norm, bucket.pot_norm)?;
+        } else if leg.tag == SLOT_DRAINED {
             // a drained slot's stale accumulator and plain norm are zeroed, unless it drained
             // FRESH: both are zero
-            if leg.tag == SLOT_DRAINED {
-                bucket.clear_drained();
-            }
-        } else {
-            bucket.join_pot(amount)?;
-        }
-        if !fresh {
-            // State.emitExecBucket's reads that can revert (UniPoolPairSlot._bucketData)
-            bucket.assert_live_slot()?;
-            fp::add(bucket.order_fixed_norm, bucket.pot_norm)?;
+            bucket.clear_drained();
         }
         sub.tag = SLOT_OPEN | SLOT_POT | if fresh { SLOT_FRESH } else { 0 };
         grid.set_populated(tick, true);

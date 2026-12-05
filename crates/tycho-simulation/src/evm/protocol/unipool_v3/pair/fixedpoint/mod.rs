@@ -17,11 +17,7 @@ pub use checked::{
     add, add128, add_u, div, div_u, mul, neg, rem, sadd, sdiv, sgt, slt, smul, ssub, sub,
 };
 pub use exp::{exp_wad, ln_wad};
-pub use muldiv::{
-    div_up, full_mul_div, full_mul_div_up, mul_div_unchecked, mul_div_up, raw_sub128,
-};
+pub use muldiv::{div_up, full_mul_div, full_mul_div_up, mul_div_up, raw_sub128};
 pub use roots::{cbrt_wad, sqrt, sqrt_wad};
-pub use safecast::{
-    to_int128, to_int256, to_uint128, to_uint16, to_uint24, to_uint256, to_uint40, to_uint64,
-};
+pub use safecast::{to_int128, to_int256, to_uint128, to_uint16, to_uint24, to_uint40, to_uint64};
 pub use units::*;

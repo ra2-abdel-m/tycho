@@ -70,16 +70,6 @@ pub fn to_int256(x: U256) -> Result<U256> {
     Ok(x)
 }
 
-/// The int256 word `x` when non-negative, else `Overflow()`.
-///
-/// port of SafeCastLib.toUint256(int256) (SafeCastLib.sol:655): `if (x >= 0) return uint256(x)`.
-pub fn to_uint256(x: U256) -> Result<U256> {
-    if evm::is_neg(x) {
-        return Err(Revert::Overflow);
-    }
-    Ok(x)
-}
-
 /// The int256 word `x` when in `[−2^127, 2^127)`, else `Overflow()`; the result stays a
 /// sign-extended int256 word.
 ///

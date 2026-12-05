@@ -31,9 +31,9 @@ impl Call<'_> {
             return Err(Revert::UniPoolPairInsufficientSwapLiquidity);
         }
 
-        // protocolFee_ = amountIn.mulDivUnchecked(s.protocolSwapFeePips, PIPS)
+        // protocolFee_ = amountIn.mulDivUnchecked(s.protocolSwapFeePips, PIPS), never past amountIn
         let protocol_fee =
-            fp::mul_div_unchecked(amount_in, word(self.s.pair.protocol_swap_fee_pips), PIPS)?;
+            fp::full_mul_div(amount_in, word(self.s.pair.protocol_swap_fee_pips), PIPS)?;
         // lpFee_ = (uint256(amountIn) - protocolFee_ - net - sw.makerFeeReserved).toUint128()
         let lp_fee =
             fp::sub(fp::sub(fp::sub(amount_in, protocol_fee)?, net)?, sw.maker_fee_reserved)?;

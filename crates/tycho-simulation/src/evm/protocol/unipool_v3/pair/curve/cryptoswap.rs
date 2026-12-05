@@ -363,7 +363,7 @@ pub fn cardano_y_seed(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> 
     if !fp::sgt(y_wad, ZERO) {
         return Ok(ZERO);
     }
-    fp::full_mul_div(fp::to_uint256(y_wad)?, d, WAD)
+    fp::full_mul_div(y_wad, d, WAD)
 }
 
 /// The monic cubic `Y³ + b·Y² + c·Y + e`, signed WAD words.
@@ -413,12 +413,11 @@ fn cardano_root(b: U256, c: U256, e: U256) -> Result<U256> {
     let bc = fp::sdiv(fp::sdiv(fp::smul(b, c)?, IWAD)?, THREE)?;
     let q = fp::sadd(fp::ssub(t, bc)?, e)?;
 
-    // pAbs = toUint256(p); qAbs = toUint256(q < 0 ? -q : q)
-    let p_abs = fp::to_uint256(p)?;
-    let q_abs = fp::to_uint256(if fp::slt(q, ZERO) { fp::neg(q)? } else { q })?;
+    // pAbs = toUint256(p), which is p; qAbs = toUint256(q < 0 ? -q : q)
+    let q_abs = if fp::slt(q, ZERO) { fp::neg(q)? } else { q };
     // delta = (qAbs * qAbs / WAD) / 4 + (pAbs * pAbs / 27).fullMulDiv(pAbs, 1e36)
     let qq = fp::div(fp::div(fp::mul(q_abs, q_abs)?, WAD)?, FOUR)?;
-    let pp = fp::full_mul_div(fp::div(fp::mul(p_abs, p_abs)?, TWENTY_SEVEN)?, p_abs, WAD_SQ)?;
+    let pp = fp::full_mul_div(fp::div(fp::mul(p, p)?, TWENTY_SEVEN)?, p, WAD_SQ)?;
     let delta = fp::add(qq, pp)?;
     let s = fp::sqrt_wad(delta);
 
