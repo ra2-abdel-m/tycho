@@ -8,7 +8,8 @@
 //!   output or its revert, on states of the pairs and states reached by real calls on a fork.
 //!   `after` is what the transaction left changed.
 //! - `assets/curve.json`: the curve's math, for `pair/curve/tests.rs`.
-//! - `assets/gas.json`: swaps on states real calls built, and the gas of the pair's call traced.
+//! - `assets/gas.json`: swaps on states real calls built, the gas of the pair's call traced (and of
+//!   its flips' frames), and the steps each swap counts.
 //!
 //! A state is written as the attributes the package emits for it, zero ones left out.
 
@@ -38,6 +39,7 @@ use tycho_common::{
 
 use super::{
     attributes::apply,
+    gas::{counted, flip_gas, Work},
     pair::{State, IMPLEMENTATION, U256},
     state::UniPoolV3State,
 };
@@ -497,39 +499,150 @@ fn test_gas_is_close_to_the_calls(
     expect_gas(gas, measured - ROUTER_SAVES);
 }
 
-/// Swaps on a state real calls of the pair built, each the first of its transaction, and their
-/// calls alone traced on the node (net of the transaction's intrinsic, calldata and L1 data gas).
+/// Swaps on a state real calls of the pair built and their calls traced on the node: each the first
+/// of its transaction, the pair called alone (net of the transaction's intrinsic, calldata and L1
+/// data gas), or a later one inside the route that made both.
 #[derive(Deserialize)]
 struct Traced {
     name: String,
     state: HashMap<String, Bytes>,
-    /// The time, the side that comes out, the input, the output and the gas traced.
-    swaps: Vec<(u64, usize, String, String, u64)>,
+    swaps: Vec<TracedSwap>,
+    #[serde(default)]
+    later: Vec<TracedLater>,
 }
 
-/// Swaps through books whose ticks hold liquidity cells with lent or dead orders, and back through
-/// cells a trade just crossed, against the traced calls less what the router saves: a tick holding
-/// both kinds fills both, and a cell's share writes its new slot from zero or joins one no longer
-/// fresh, one that holds orders or the rest of a share a fill already took part of; none is more
-/// than 10% under or over.
+/// A first swap: the time, the side that comes out, the input, the output, the gas traced, the
+/// steps the swap counts (the others none) and the gas of its flips' frames.
+#[derive(Deserialize)]
+struct TracedSwap(u64, usize, String, String, u64, HashMap<String, u32>, u64);
+
+/// A later swap: the time, the first swap's side out and input, the later one's side out, input
+/// and output, its gas in the route and the steps it counts.
+#[derive(Deserialize)]
+struct TracedLater(u64, usize, String, usize, String, String, u64, HashMap<String, u32>);
+
+/// The fixture's pairs, their swaps and later swaps.
+fn traced() -> Vec<(String, UniPoolV3State, Traced)> {
+    let cases: Vec<Traced> = serde_json::from_str(include_str!("assets/gas.json")).unwrap();
+    cases
+        .into_iter()
+        .map(|case| {
+            let mut state = State::default();
+            set(&mut state, &case.state);
+            let pair = UniPoolV3State {
+                component_id: PAIR.into(),
+                state,
+                implementation: IMPLEMENTATION.to_vec().into(),
+                timestamp: 0,
+            };
+            (case.name.clone(), pair, case)
+        })
+        .collect()
+}
+
+/// The steps a swap of `amount_in` with the side `side_out` coming out counts on `pair`.
+fn work(pair: &UniPoolV3State, side_out: usize, amount_in: &str) -> Work {
+    let at = pair
+        .timestamp
+        .max(pair.state.pair.last_update_timestamp);
+    let amount = u128::from_str(amount_in).unwrap();
+    counted(|| {
+        pair.state
+            .swap_exact_in(side_out == 0, amount, at)
+    })
+    .1
+}
+
+/// The steps `work` counts, by name, those it counts none of left out.
+fn steps(work: Work) -> HashMap<String, u32> {
+    [
+        ("spot_lookups", work.spot_lookups),
+        ("solves", work.solves),
+        ("iterations", work.iterations),
+        ("budgets", work.budgets),
+        ("books", work.books),
+        ("boundaries", work.boundaries),
+        ("order_ticks", work.order_ticks),
+        ("closes", work.closes),
+        ("drains", work.drains),
+        ("partials", work.partials),
+        ("fill_words", work.fill_words),
+        ("bookings", work.bookings),
+        ("joins", work.joins),
+        ("fresh_words", work.fresh_words),
+        ("bitmap_words", work.bitmap_words),
+        ("loan_ticks", work.loan_ticks),
+    ]
+    .into_iter()
+    .filter(|&(_, n)| n != 0)
+    .map(|(name, n)| (name.to_string(), n))
+    .collect()
+}
+
+/// Swaps through books whose ticks hold liquidity cells with lent or dead orders, before and after
+/// trades crossed them, against the traced calls less what the router saves. Each counts the steps
+/// recorded: a tick holding both kinds fills both, a cell's share books into a slot from zero, into
+/// a drained one or joins one no longer fresh, a fill writes its slot's first words; none is more
+/// than 10% under or over, and the bookings' part is at most 10% under their frames and at most 30%
+/// over (a share kept idle is priced as a booking that writes its word from zero).
 #[test]
 fn test_gas_of_books_mixing_cells_and_orders_is_close_to_the_traced_calls() {
-    let cases: Vec<Traced> = serde_json::from_str(include_str!("assets/gas.json")).unwrap();
-    for case in cases {
-        let mut state = State::default();
-        set(&mut state, &case.state);
-        let pair = UniPoolV3State {
-            component_id: PAIR.into(),
-            state,
-            implementation: IMPLEMENTATION.to_vec().into(),
-            timestamp: 0,
-        };
-        for (timestamp, side_out, amount_in, amount_out, traced) in &case.swaps {
+    for (name, pair, case) in traced() {
+        for TracedSwap(timestamp, side_out, amount_in, amount_out, traced, recorded, flips) in
+            &case.swaps
+        {
             let mut pair = pair.clone();
             pair.apply_block(&BlockContext::new(0, *timestamp));
             let (out, gas) = swap(&pair, 1 - side_out, amount_in);
-            assert_eq!(out, *amount_out, "{}", case.name);
+            assert_eq!(out, *amount_out, "{name}");
+            let work = work(&pair, *side_out, amount_in);
+            assert_eq!(&steps(work), recorded, "{name}");
             expect_gas_within(gas, traced - ROUTER_SAVES, 0.10);
+            let error = flip_gas(work) as f64 / (*flips).max(1) as f64 - 1.0;
+            assert!(
+                (*flips == 0 && flip_gas(work) == 0) || (-0.10..=0.30).contains(&error),
+                "{name}: bookings {}, their frames {flips}",
+                flip_gas(work)
+            );
+        }
+    }
+}
+
+/// Later swaps of a transaction that fill orders the first one did not reach, against the pair's
+/// call traced inside the route: they pay for the book's reads again.
+#[test]
+fn test_gas_of_a_later_swap_reaching_the_book_is_close_to_the_traced_call() {
+    for (name, pair, case) in traced() {
+        for TracedLater(
+            timestamp,
+            first_out,
+            first_in,
+            side_out,
+            amount_in,
+            amount_out,
+            traced,
+            recorded,
+        ) in &case.later
+        {
+            let mut pair = pair.clone();
+            pair.apply_block(&BlockContext::new(0, *timestamp));
+            let tokens = tokens(&pair);
+            let first = pair
+                .get_amount_out(
+                    BigUint::from_str(first_in).unwrap(),
+                    &tokens[1 - first_out],
+                    &tokens[*first_out],
+                )
+                .unwrap();
+            let after = first
+                .new_state
+                .as_any()
+                .downcast_ref::<UniPoolV3State>()
+                .unwrap();
+            let (out, gas) = swap(after, 1 - side_out, amount_in);
+            assert_eq!(out, *amount_out, "{name}");
+            assert_eq!(&steps(work(after, *side_out, amount_in)), recorded, "{name}");
+            expect_later_gas(gas, *traced);
         }
     }
 }
