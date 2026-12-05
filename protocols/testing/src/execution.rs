@@ -245,6 +245,15 @@ mod tests {
     }
 
     #[test]
+    fn unipool_v3_uses_one_runtime_bytecode_on_ethereum_and_arbitrum() {
+        let ethereum = load_executor_bytecode(Chain::Ethereum, "unipool_v3").unwrap();
+        let arbitrum = load_executor_bytecode(Chain::Arbitrum, "unipool_v3").unwrap();
+
+        assert!(!ethereum.is_empty());
+        assert_eq!(ethereum, arbitrum);
+    }
+
+    #[test]
     fn chain_agnostic_executor_uses_default_runtime_bytecode() {
         let ethereum = load_executor_bytecode(Chain::Ethereum, "uniswap_v2").unwrap();
         let bsc = load_executor_bytecode(Chain::Bsc, "uniswap_v2").unwrap();
