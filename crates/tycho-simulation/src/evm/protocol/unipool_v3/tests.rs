@@ -509,8 +509,8 @@ struct Traced {
 
 /// Swaps through books whose ticks hold liquidity cells with lent or dead orders, and back through
 /// cells a trade just crossed, against the traced calls less what the router saves: a tick holding
-/// both kinds fills both, and a cell's share writes its new slot from zero or joins one that holds
-/// orders.
+/// both kinds fills both, and a cell's share writes its new slot from zero or joins one no longer
+/// fresh, one that holds orders or the rest of a share a fill already took part of.
 #[test]
 fn test_gas_of_books_mixing_cells_and_orders_is_close_to_the_traced_calls() {
     let cases: Vec<Traced> = serde_json::from_str(include_str!("assets/gas.json")).unwrap();

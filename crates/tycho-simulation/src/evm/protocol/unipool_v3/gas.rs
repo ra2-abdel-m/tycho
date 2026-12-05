@@ -54,7 +54,8 @@ pub(super) struct Work {
     pub(super) drains: u32,
     /// Fills that leave their slot resting.
     pub(super) partials: u32,
-    /// Liquidity cells' shares a fill books into a slot that holds orders: they join its bucket.
+    /// Liquidity cells' shares a fill books into a slot that is no longer fresh, one that holds
+    /// orders or the rest of a share a fill already took part of: they join its bucket.
     pub(super) joins: u32,
     /// Storage words a liquidity cell's share writes from zero as it rests again on the other side
     /// of its tick, once filled.
