@@ -384,6 +384,25 @@ fn test_fee_adds_the_static_fees() {
     assert_eq!(case("a lent order first", 0).fee(), 72e-6);
 }
 
+/// A loan tick's version is a `uint232` the liquidation increments, checked: the recorded swap
+/// liquidates its first due tick at a version just under the top as at version 0, and overflows at
+/// the top.
+#[test]
+fn test_a_loan_tick_at_its_last_version() {
+    let mut state = case("loans due by price", 1796081868);
+    let [token0, token1] = tokens(&state);
+    for (bits, answer) in [(231, "99681254"), (232, "Panic(17)")] {
+        state.state.loans[0]
+            .tick_mut(70)
+            .version = (U256::ONE << bits) - U256::ONE;
+        let quote = state.get_amount_out(BigUint::from(99_999_877u32), &token1, &token0);
+        match quote {
+            Ok(quote) => assert_eq!(quote.amount.to_string(), answer),
+            refused => assert_eq!(refusal(refused), answer),
+        }
+    }
+}
+
 /// A pair can hold less of a token than it accounts for, once the token's issuer destroyed some of
 /// it. It refuses to pay one unit more than it holds and pays exactly that, as the deployed pair
 /// does (`eth_call` at 26553131, its balance overridden); the limits end there.
