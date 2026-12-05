@@ -560,6 +560,51 @@ mod tests {
         assert_eq!(changes.paused, Some(true));
     }
 
+    /// Six fields of side 0's `TokenStorage` no history so far has held, where the compiler lays
+    /// them out: `surplusAdvanced` (slot 1, byte 31), `unrealizedInterestCut` (slot 2, from byte
+    /// 16), `interestCutFraction` (slot 3, from byte 23, 9 bytes), `reserveDust` (slot 8, from byte
+    /// 16), `collateralBalance` (slot 10, from byte 16), `fillClaimsOwed` (slot 12).
+    #[test]
+    fn token_fields_no_history_holds_at_their_offsets() {
+        let slot = |k: u8| {
+            let mut s = hex!("437b3950e7479785ca551c4cb45c62a70cbd1a37f13845eeab0b7f480290cd16");
+            s[31] += k;
+            s
+        };
+        let writes = HashMap::from([
+            (slot(1), with_byte(0, 1)),
+            (slot(2), with_byte(15, 2)),
+            (slot(3), with_byte(8, 3)),
+            (slot(8), with_byte(15, 4)),
+            (slot(10), with_byte(15, 6)),
+            (slot(12), with_byte(31, 5)),
+        ]);
+        let changes = pair_tx_changes(&Map(HashMap::new()), &writes, &[], &scalar_slots(), false);
+        assert_eq!(
+            last_bytes(&changes),
+            vec![
+                ("token0/collateral_balance", 6),
+                ("token0/fill_claims_owed", 5),
+                ("token0/interest_cut_fraction", 3),
+                ("token0/reserve_dust", 4),
+                ("token0/surplus_advanced", 1),
+                ("token0/unrealized_interest_cut", 2),
+            ]
+        );
+    }
+
+    /// Order tick 40,000's lent bucket at version 0, where the node reads it for
+    /// `getExecBucket(40000, true)`: a tick past 2^15 keeps its 24 bits in its `TickId`.
+    #[test]
+    fn an_order_tick_past_2_15_reads_its_bucket() {
+        let bucket = hex!("213b4d153e6ec2ac57bd55a01e6cf9d794f49e64ffff3ff227e576c8b347a1af");
+        let writes = HashMap::from([(bucket, with_byte(31, 7))]);
+        let changes =
+            pair_tx_changes(&Map(HashMap::new()), &writes, &[40000], &scalar_slots(), false);
+        let shares = value_of(&changes, "exec0/40000/lent/order_norm_shares");
+        assert_eq!(shares, Some(with_byte(31, 7).to_vec()));
+    }
+
     /// An order tick reads each sub-bucket at its own version: the versions word holds a leg per
     /// sub-bucket, its version in bits 4-63 and its tag in bits 0-3, and a version moves on once a
     /// bucket is consumed whole (no history so far holds one past 0). Here tick 6's lent leg is at
