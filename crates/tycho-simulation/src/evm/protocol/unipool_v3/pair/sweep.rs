@@ -30,8 +30,6 @@ pub struct SweepResult {
     pub residual_out: U256,
     /// The LP-fee share redirected to the filled makers.
     pub maker_fee_reserved: U256,
-    /// The in-path walls the split plan filled (`kStar`, 0 when none).
-    pub plan: u64,
     /// The spot where an anchored curve leg stopped (WAD); 0 when the leg priced raw or did not
     /// run.
     pub walk_end: U256,
@@ -435,7 +433,6 @@ impl Call<'_> {
         if k_star == 0 {
             return Ok(());
         }
-        p.res.plan = k_star;
         let true_budget = p.in_remaining;
         // flow sentinel: pre-boundary fills reproduce the projection's UNBOUNDED_FLOW exactly
         p.in_remaining = UNBOUNDED_FLOW;
@@ -568,6 +565,7 @@ impl Call<'_> {
         b: U256,
         p: &mut Pass,
     ) -> Result<()> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.order_ticks);
         let resting_dead = self.fill_sub_bucket(ctx, input_side, tick, b, p, false)?;
         let resting_lent = self.fill_sub_bucket(ctx, input_side, tick, b, p, true)?;
         // un-set the shared bitmap bit only once BOTH sub-buckets are empty

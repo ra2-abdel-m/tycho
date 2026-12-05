@@ -417,25 +417,71 @@ async fn test_an_output_the_pair_does_not_hold_is_refused() {
     assert_eq!(refusal(state.spot_price(&usdt, &usdc)), "OutputNotHeld()");
 }
 
-/// The gas of swaps of USDC/USDT, against the node's `eth_estimateGas` of each (net of the
-/// intrinsic and calldata gas): the curve alone, then orders at one and five ticks.
+/// What a route through Tycho's router saves on the pair's call alone with everything cold: the
+/// router has already touched the tokens and the pair.
+const ROUTER_SAVES: u64 = 24_500;
+
+/// The gas of swaps on states the pairs had, against the pair's `swapWithHint` traced on the node
+/// at that block and time (net of the transaction's intrinsic and calldata gas, and on Arbitrum of
+/// its L1 data), less what the router saves: the curve alone, the pair's own orders, after a trade.
 #[rstest]
-#[case::curve(1, "92975957", 355_722)]
-#[case::one_tick_of_orders(1, "844643646", 721_528)]
-#[case::five_ticks_of_orders(0, "25147442845", 1_641_721)]
+#[case::curve(USDC_USDT, 26547000, 1796269452, 1, "38013533", "37977746", 327_343)]
+#[case::orders(USDC_USDT, 26547000, 1796273051, 0, "32227665079", "32253536176", 1_762_748)]
+#[case::after_a_trade(USDC_USDT, 26541583, 1796204279, 0, "125690999", "125804958", 343_588)]
+#[case::orders_after_a_trade(
+    USDC_USDT,
+    26541583,
+    1796204417,
+    0,
+    "25805155147",
+    "25826468556",
+    1_557_113
+)]
+#[case::ev_weth(
+    EV_WETH,
+    529640000,
+    1796267582,
+    1,
+    "1351936801702148",
+    "14950529607794678302163",
+    321_077
+)]
 #[tokio::test]
-async fn test_gas_is_close_to_the_nodes_estimate(
+async fn test_gas_is_close_to_the_traced_calls(
+    #[case] pair: &str,
+    #[case] block: u64,
+    #[case] timestamp: u64,
     #[case] side_in: usize,
     #[case] amount_in: &str,
-    #[case] estimate: u64,
+    #[case] amount_out: &str,
+    #[case] traced: u64,
 ) {
-    let mut state = streamed(USDC_USDT, 26535749).await;
-    state.apply_block(&BlockContext::new(26541365, 1796201651));
-    expect_gas(&state, side_in, amount_in, estimate);
+    let mut state = streamed(pair, block).await;
+    state.apply_block(&BlockContext::new(block + 1, timestamp));
+    let (out, gas) = swap(&state, side_in, amount_in);
+    assert_eq!(out, amount_out);
+    expect_gas(gas, traced - ROUTER_SAVES);
 }
 
-/// The gas of swaps that liquidate loans and that fill lent orders, against the call's own on the
-/// fork that reached the state.
+/// A second swap of a transaction on the pair, against the pair's call traced inside a route that
+/// made both, where nothing it reads is cold.
+#[tokio::test]
+async fn test_gas_of_a_second_swap_is_close_to_the_traced_call() {
+    let mut state = streamed(USDC_USDT, 26542193).await;
+    state.apply_block(&BlockContext::new(26542194, 1796211589));
+    let tokens = tokens(&state);
+    let first = state
+        .get_amount_out(BigUint::from(87_264_615u32), &tokens[1], &tokens[0])
+        .unwrap();
+    let second = first
+        .new_state
+        .get_amount_out(BigUint::from(36_451_984u32), &tokens[1], &tokens[0])
+        .unwrap();
+    expect_gas(second.gas.to_u64().unwrap(), 134_618);
+}
+
+/// Swaps that liquidate loans and that fill lent orders, against the pair's call on the fork that
+/// reached the state, less what the router saves.
 #[rstest]
 #[case::loans("loans due by price", 1796081868, "99999877", 2_207_025)]
 #[case::lent_orders("flipped liquidity cells", 1796082048, "3476560104", 1_205_662)]
@@ -445,10 +491,12 @@ fn test_gas_is_close_to_the_calls(
     #[case] amount_in: &str,
     #[case] measured: u64,
 ) {
-    expect_gas(&case(name, timestamp), 1, amount_in, measured);
+    let (_, gas) = swap(&case(name, timestamp), 1, amount_in);
+    expect_gas(gas, measured - ROUTER_SAVES);
 }
 
-fn expect_gas(state: &UniPoolV3State, side_in: usize, amount_in: &str, measured: u64) {
+/// The output and the gas of a swap of `amount_in` of the side `side_in`.
+fn swap(state: &UniPoolV3State, side_in: usize, amount_in: &str) -> (String, u64) {
     let tokens = tokens(state);
     let quote = state
         .get_amount_out(
@@ -457,8 +505,13 @@ fn expect_gas(state: &UniPoolV3State, side_in: usize, amount_in: &str, measured:
             &tokens[1 - side_in],
         )
         .unwrap();
-    let error = quote.gas.to_f64().unwrap() / measured as f64 - 1.0;
-    assert!(error.abs() < 0.06, "gas {}, measured {measured}", quote.gas);
+    (quote.amount.to_string(), quote.gas.to_u64().unwrap())
+}
+
+/// An estimate at most 5% under the measure, and at most 10% over: too low is worse.
+fn expect_gas(gas: u64, measured: u64) {
+    let error = gas as f64 / measured as f64 - 1.0;
+    assert!((-0.05..=0.10).contains(&error), "gas {gas}, measured {measured}");
 }
 
 /// `SwapParams.amountIn` is a `uint128`: the pair answers 0 and 2^128 - 1, a wider input is

@@ -16,7 +16,7 @@ use tycho_common::{
 
 use super::{
     attributes::{apply, apply_balances, delete},
-    gas::swap_gas,
+    gas::{counted, swap_gas},
     limits::max_input,
     pair::{Revert, State, SwapResult, TxScratch, IMPLEMENTATION},
     price::marginal_price,
@@ -140,8 +140,9 @@ impl ProtocolSim for UniPoolV3State {
         token_in: &Token,
         token_out: &Token,
     ) -> Result<GetAmountOutResult, SimulationError> {
-        let swap = self.swap(&amount_in, &token_in.address, &token_out.address)?;
-        let gas = swap_gas(&self.state, &swap);
+        let (swap, work) = counted(|| self.swap(&amount_in, &token_in.address, &token_out.address));
+        let swap = swap?;
+        let gas = swap_gas(work, self.state.tx != TxScratch::default());
         Ok(GetAmountOutResult::new(
             u256_to_biguint(swap.amount_out),
             BigUint::from(gas),

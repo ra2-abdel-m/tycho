@@ -18,8 +18,6 @@ const PAUSE_SWAP: u64 = 1;
 #[derive(Clone, Debug)]
 pub struct SwapResult {
     pub amount_out: U256,
-    /// The ticks of orders in the swap's path it filled (`SweepResult.plan`).
-    pub plan: u64,
     /// The state after the swap, for the next one of the same transaction.
     pub post: State,
 }
@@ -39,11 +37,11 @@ impl State {
         amount_in: u128,
         now: u64,
     ) -> Result<SwapResult> {
-        let ((amount_out, plan), post) = self.call(now, |x| {
+        let (amount_out, post) = self.call(now, |x| {
             x.require_not_paused()?;
             x.swap(is_token0_out, U256::from(amount_in))
         })?;
-        Ok(SwapResult { amount_out, plan, post })
+        Ok(SwapResult { amount_out, post })
     }
 }
 
@@ -57,7 +55,7 @@ impl Call<'_> {
     }
 
     /// port of UniPoolPairSwap._swap (UniPoolPairSwap.sol:102).
-    fn swap(&mut self, is_token0_out: bool, amount_in: U256) -> Result<(U256, u64)> {
+    fn swap(&mut self, is_token0_out: bool, amount_in: U256) -> Result<U256> {
         if amount_in.is_zero() {
             return Err(Revert::UniPoolPairInvalidAmount);
         }
@@ -84,6 +82,6 @@ impl Call<'_> {
         }
         token_out.balance_of = evm::sub(token_out.balance_of, amount_out);
         token_in.balance_of = evm::add(token_in.balance_of, amount_in);
-        Ok((amount_out, sw.plan))
+        Ok(amount_out)
     }
 }

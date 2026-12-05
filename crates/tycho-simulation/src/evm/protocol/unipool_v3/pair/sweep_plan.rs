@@ -274,6 +274,7 @@ impl Call<'_> {
         p: &Pass,
         k0: u64,
     ) -> Result<(u64, U256)> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.boundaries);
         if k0 > plan.good && k0 < plan.bad {
             self.probe_det(ctx, input_side, ticks, plan, p, k0, false)?;
         }

@@ -1021,6 +1021,7 @@ impl Call<'_> {
         tick: i32,
         effects: &mut LiquidationEffects,
     ) -> Result<bool> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.loan_ticks);
         let loan = self.s.loans_mut(side).tick_mut(tick);
         // ONE storage->memory copy of the closing tick
         let td = loan.data;
