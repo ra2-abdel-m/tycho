@@ -198,6 +198,8 @@ struct Transaction {
     /// The side that comes out, the input, and the pair's answer.
     swaps: Vec<(usize, String, String)>,
     after: Option<HashMap<String, Bytes>>,
+    /// The sides the transaction left parked, in its transient storage, where recorded.
+    parked: Option<[bool; 2]>,
 }
 
 /// Sets the attributes of `values`, an empty one to zero.
@@ -230,7 +232,8 @@ fn cases() -> Vec<(String, UniPoolV3State, Vec<Transaction>)> {
         .collect()
 }
 
-/// Every recorded swap is answered as the pair answered it, and leaves what the pair left.
+/// Every recorded swap is answered as the pair answered it, and leaves what the pair left, its park
+/// verdict included.
 #[test]
 fn test_swaps_match_the_chain() {
     for (name, pair, transactions) in cases() {
@@ -248,15 +251,18 @@ fn test_swaps_match_the_chain() {
                     refused => assert_eq!(refusal(refused), *answer, "{name}, transaction {i}"),
                 }
             }
+            let left = state
+                .as_any()
+                .downcast_ref::<UniPoolV3State>()
+                .unwrap();
             if let Some(after) = &transaction.after {
-                let left = state
-                    .as_any()
-                    .downcast_ref::<UniPoolV3State>()
-                    .unwrap();
                 let mut expected = pair.state.clone();
                 set(&mut expected, after);
                 expected.tx = left.state.tx;
                 assert_eq!(left.state, expected, "after {name}, transaction {i}");
+            }
+            if let Some(parked) = transaction.parked {
+                assert_eq!(left.state.tx.parked, parked, "parked after {name}, transaction {i}");
             }
         }
     }
