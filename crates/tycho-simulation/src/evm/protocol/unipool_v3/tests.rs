@@ -8,6 +8,7 @@
 //!   output or its revert, on states of the pairs and states reached by real calls on a fork.
 //!   `after` is what the transaction left changed.
 //! - `assets/curve.json`: the curve's math, for `pair/curve/tests.rs`.
+//! - `assets/gas.json`: swaps on states real calls built, and the gas of the pair's call traced.
 //!
 //! A state is written as the attributes the package emits for it, zero ones left out.
 
@@ -494,6 +495,42 @@ fn test_gas_is_close_to_the_calls(
 ) {
     let (_, gas) = swap(&case(name, timestamp), 1, amount_in);
     expect_gas(gas, measured - ROUTER_SAVES);
+}
+
+/// Swaps on a state real calls of the pair built, each the first of its transaction, and their
+/// calls alone traced on the node (net of the transaction's intrinsic, calldata and L1 data gas).
+#[derive(Deserialize)]
+struct Traced {
+    name: String,
+    state: HashMap<String, Bytes>,
+    /// The time, the side that comes out, the input, the output and the gas traced.
+    swaps: Vec<(u64, usize, String, String, u64)>,
+}
+
+/// Swaps through books whose ticks hold liquidity cells with lent or dead orders, and back through
+/// cells a trade just crossed, against the traced calls less what the router saves: a tick holding
+/// both kinds fills both, and a cell's share writes its new slot from zero or joins one that holds
+/// orders.
+#[test]
+fn test_gas_of_books_mixing_cells_and_orders_is_close_to_the_traced_calls() {
+    let cases: Vec<Traced> = serde_json::from_str(include_str!("assets/gas.json")).unwrap();
+    for case in cases {
+        let mut state = State::default();
+        set(&mut state, &case.state);
+        let pair = UniPoolV3State {
+            component_id: PAIR.into(),
+            state,
+            implementation: IMPLEMENTATION.to_vec().into(),
+            timestamp: 0,
+        };
+        for (timestamp, side_out, amount_in, amount_out, traced) in &case.swaps {
+            let mut pair = pair.clone();
+            pair.apply_block(&BlockContext::new(0, *timestamp));
+            let (out, gas) = swap(&pair, 1 - side_out, amount_in);
+            assert_eq!(out, *amount_out, "{}", case.name);
+            expect_gas(gas, traced - ROUTER_SAVES);
+        }
+    }
 }
 
 /// The output and the gas of a swap of `amount_in` of the side `side_in`.
