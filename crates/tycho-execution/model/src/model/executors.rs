@@ -1091,16 +1091,21 @@ mod tests {
         assert!(matches!(result, Err(Error::Ignore { .. })), "{result:?}");
     }
 
-    /// The factory's `isPair` is false for a pair the sender controls: the transfer data reverts
-    /// before the router approves or calls it. A pair the factory created is not modeled.
+    /// The router model draws every swap's executor from `VARIANTS`, and the executor expects the
+    /// funds at the router. The factory's `isPair` is false for a pair the sender controls: the
+    /// transfer data reverts before the router approves or calls it. A pair the factory created is
+    /// not modeled.
     #[test]
     fn test_unipool_v3_pairs() {
+        assert!(Executor::VARIANTS.contains(&Executor::UniPoolV3));
         let created = Address::Named("unipool-v3-factory-pair");
         for pair in [created, Address::SenderControlled] {
             let mut params = ParamsInner::default();
             params.insert(ParamKey::ProtocolData { swap_index: 0, start: 0, end: 20 }, pair.into());
             let params = Params::from(params);
             let mut state = State::default();
+            let receiver = Executor::UniPoolV3.funds_expected_address(&params, &mut state, 0);
+            assert_eq!(receiver.ok(), Some(Address::Router));
 
             let transfer = Executor::UniPoolV3.get_transfer_data(&params, &mut state, 0);
             let swap = Executor::UniPoolV3.swap(
