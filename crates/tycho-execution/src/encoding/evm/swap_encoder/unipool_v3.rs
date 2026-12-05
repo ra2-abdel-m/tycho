@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn refuses_a_token_the_pair_does_not_trade() {
-        let weth = "0xc02aaa39b3c756cc2c3c3e8cfd4b5d2f8d0c4a1e";
+        let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
         assert!(matches!(encode_swap(&swap(USDC, weth)), Err(EncodingError::InvalidInput(_))));
     }
 
