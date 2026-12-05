@@ -557,8 +557,13 @@ fn work(pair: &UniPoolV3State, side_out: usize, amount_in: &str) -> Work {
 fn steps(work: Work) -> HashMap<String, u32> {
     [
         ("spot_lookups", work.spot_lookups),
+        ("spot_misses", work.spot_misses),
         ("solves", work.solves),
-        ("iterations", work.iterations),
+        ("d_steps", work.d_steps),
+        ("y_steps", work.y_steps),
+        ("cubic_seeds", work.cubic_seeds),
+        ("target_points", work.target_points),
+        ("dynamic_fees", work.dynamic_fees),
         ("budgets", work.budgets),
         ("books", work.books),
         ("boundaries", work.boundaries),

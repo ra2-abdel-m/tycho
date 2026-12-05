@@ -27,7 +27,7 @@
 
 use std::cell::Cell;
 
-use super::pair::{sweep::OrderFill, ExecBucket, Side, State, U256};
+use super::pair::{sweep::OrderFill, ExecBucket, Side, SpotCache, SpotKey, State, U256};
 
 /// The steps of a swap whose number varies from one swap to another and drives its gas. The port
 /// counts them as it runs.
@@ -35,10 +35,20 @@ use super::pair::{sweep::OrderFill, ExecBucket, Side, State, U256};
 pub(super) struct Work {
     /// Lookups of the curve's spot cache, one before each pricing of the curve.
     pub(super) spot_lookups: u32,
+    /// Those of them that miss the cache: the curve is solved again.
+    pub(super) spot_misses: u32,
     /// Runs of the curve's solvers.
     pub(super) solves: u32,
-    /// Iterations of the curve's solvers, and evaluations of the seed one of them starts from.
-    pub(super) iterations: u32,
+    /// Newton steps of the invariant's solver.
+    pub(super) d_steps: u32,
+    /// Newton steps of a balance's solver.
+    pub(super) y_steps: u32,
+    /// Cubic seeds a balance's solver starts from.
+    pub(super) cubic_seeds: u32,
+    /// Points the root-find of the effective state evaluates at a target price.
+    pub(super) target_points: u32,
+    /// LP fees of a pair whose fee is dynamic: each solves a balance once more.
+    pub(super) dynamic_fees: u32,
     /// Reads of the order book's delivery budgets, at most one: the swap reaches the book.
     pub(super) budgets: u32,
     /// Plans of how the input splits between the orders on its path and the curve, at most one.
@@ -224,6 +234,21 @@ pub(super) fn loan_sides(loans0: bool, loans1: bool) {
     add(|work| &mut work.loan_sides, u32::from(loans0) + u32::from(loans1));
 }
 
+/// Counts a lookup of the spot cache for `key` that misses: the cache holds no solve, or another
+/// state's.
+pub(super) fn spot_miss(cache: Option<&SpotCache>, key: &SpotKey) {
+    if !cache.is_some_and(|cache| cache.key == *key) {
+        count(|work| &mut work.spot_misses);
+    }
+}
+
+/// Counts an LP fee the pair computes dynamically: its `swapFeeGamma` is not the static 0.
+pub(super) fn dynamic_fee(swap_fee_gamma: u64) {
+    if swap_fee_gamma != 0 {
+        count(|work| &mut work.dynamic_fees);
+    }
+}
+
 /// What `swap` returns, and the work it ran on this thread.
 pub(super) fn counted<T>(swap: impl FnOnce() -> T) -> (T, Work) {
     /// Ends the count when `counted` returns or unwinds.
@@ -250,7 +275,8 @@ const WARM_WALK: u64 = 4_300;
 const WARM_BOOK: u64 = 40_800;
 const SPOT_LOOKUP: u64 = 54_500;
 const SOLVE: u64 = 3_100;
-const ITERATION: u64 = 2_400;
+/// A step of the curve's solvers, of any kind.
+const SOLVER_STEP: u64 = 2_400;
 const BUDGETS: u64 = 25_100;
 const BOOK: u64 = 26_200;
 const BOUNDARY: u64 = 56_600;
@@ -287,7 +313,10 @@ pub(super) fn swap_gas(work: Work, later: bool) -> u64 {
     let gas = SWAP +
         SPOT_LOOKUP * u64::from(work.spot_lookups) +
         SOLVE * u64::from(work.solves) +
-        ITERATION * u64::from(work.iterations) +
+        SOLVER_STEP * u64::from(work.d_steps) +
+        SOLVER_STEP * u64::from(work.y_steps) +
+        SOLVER_STEP * u64::from(work.cubic_seeds) +
+        SOLVER_STEP * u64::from(work.target_points) +
         BUDGETS * u64::from(work.budgets) +
         BOOK * u64::from(work.books) +
         BOUNDARY * u64::from(work.boundaries) +
@@ -314,7 +343,7 @@ mod tests {
     use std::panic;
 
     use super::{
-        super::pair::{CellAt, ExecTick, FlipCell, SubBucket},
+        super::pair::{curve::Priceability, CellAt, ExecTick, FlipCell, SubBucket},
         *,
     };
 
@@ -535,12 +564,46 @@ mod tests {
         assert_eq!(WORK.get(), before);
     }
 
+    /// A lookup of the spot cache misses when the cache is empty or holds another state's solve; an
+    /// LP fee counts when the pair's fee is dynamic.
+    #[test]
+    fn test_spot_misses_and_dynamic_fees_count_on_their_own_predicates() {
+        let key = SpotKey { value0: U256::from(5), ..SpotKey::default() };
+        let other = SpotKey { value1: U256::from(5), ..key };
+        let solve = |key| SpotCache {
+            key,
+            status: Priceability::Priced,
+            d: U256::from(9),
+            live_spot_wad: U256::from(7),
+        };
+        let ((), work) = counted(|| {
+            spot_miss(None, &key);
+            spot_miss(Some(&solve(other)), &key);
+            spot_miss(Some(&solve(key)), &key);
+            dynamic_fee(0);
+            dynamic_fee(1);
+        });
+        assert_eq!(work, Work { spot_misses: 2, dynamic_fees: 1, ..Work::default() });
+        // outside a quote, nothing counts
+        let before = WORK.get();
+        spot_miss(None, &key);
+        dynamic_fee(1);
+        assert_eq!(WORK.get(), before);
+    }
+
     /// A later swap saves what the first one warmed, more when it walks the order book and more
     /// again when it reads the book's budgets; a walk costs its ticks too, and the first booking of
     /// a swap pays for the flip's library once.
     #[test]
     fn test_a_later_swap_saves_more_on_the_order_book() {
-        let curve = Work { spot_lookups: 2, solves: 4, iterations: 30, ..Work::default() };
+        let curve = Work {
+            spot_lookups: 2,
+            spot_misses: 1,
+            solves: 4,
+            d_steps: 20,
+            y_steps: 10,
+            ..Work::default()
+        };
         assert_eq!(swap_gas(curve, false) - swap_gas(curve, true), WARM);
         let walk = Work { walks: 1, collected: 3, ..curve };
         assert_eq!(swap_gas(walk, false) - swap_gas(curve, false), WALK + 3 * COLLECTED);
@@ -562,8 +625,13 @@ mod tests {
     fn test_a_swap_running_every_step_costs_the_fitted_prices() {
         let every = Work {
             spot_lookups: 3,
+            spot_misses: 2,
             solves: 5,
-            iterations: 40,
+            d_steps: 20,
+            y_steps: 14,
+            cubic_seeds: 2,
+            target_points: 4,
+            dynamic_fees: 1,
             budgets: 1,
             books: 1,
             boundaries: 1,

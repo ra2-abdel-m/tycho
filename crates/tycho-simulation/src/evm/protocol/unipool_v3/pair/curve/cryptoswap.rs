@@ -140,7 +140,7 @@ pub fn classify_d(gamma: U256, hi: U256, lo: U256, d: U256) -> Result<(U256, boo
 ///
 /// port of CryptoSwapMath._newtonDStep (CryptoSwapMath.sol:235).
 fn newton_d_step(ann: U256, gamma: U256, hi: U256, lo: U256, d: U256) -> Result<U256> {
-    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.iterations);
+    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.d_steps);
     let s = fp::add(hi, lo)?;
     // k0 = (4 * WAD_SQ).fullMulDiv(hi, d).fullMulDiv(lo, d)
     let k0 = fp::full_mul_div(fp::full_mul_div(FOUR_WAD_SQ, hi, d)?, lo, d)?;
@@ -372,7 +372,7 @@ pub fn cardano_y_seed(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> 
 ///
 /// port of CryptoSwapMath._cardanoCoeffs (CryptoSwapMath.sol:477).
 fn cardano_coeffs(ann: U256, gamma: U256, xr: U256) -> Result<(U256, U256, U256)> {
-    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.iterations);
+    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.cubic_seeds);
     let g1 = fp::add(WAD, gamma)?;
     // n4a = ann * (gamma * gamma) / (A_MULTIPLIER * WAD)
     let n4a = fp::div(fp::mul(ann, fp::mul(gamma, gamma)?)?, A_MUL_WAD)?;
@@ -450,7 +450,7 @@ fn newton_y_step(
     k0i: U256,
     y: U256,
 ) -> Result<(U256, bool)> {
-    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.iterations);
+    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.y_steps);
     // k0 = (k0i * 2).fullMulDiv(y, d)
     let k0 = fp::full_mul_div(fp::mul(k0i, TWO)?, y, d)?;
     if k0 > half_gamma_cap(gamma)? {
