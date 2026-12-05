@@ -133,7 +133,7 @@ impl Call<'_> {
     fn advance_anchor_to_walk_end(&mut self, is_token0_out: bool, walk_end: U256) -> Result<()> {
         let anchor = if is_token0_out { self.s.pair.price_sell } else { self.s.pair.price_buy };
         // (uint256 spot,) = PriceEma.spotWadAndD(s, false): the committed spot
-        let spot = self.spot_wad()?;
+        let (spot, _) = self.spot_wad_and_d(false)?;
         let walked = curve::walked_anchor(anchor, walk_end, spot, is_token0_out);
         if walked == anchor {
             return Ok(());

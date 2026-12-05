@@ -132,12 +132,10 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
                 pair(a).call(a[14].to(), |call| call.current_a_gamma_and_d())?;
             vec![ann, gamma, d]
         }
-        // the spot alone
-        "spotWadAndD" => vec![
-            pair(a)
-                .call(a[15].to(), |call| call.spot_wad())?
-                .0,
-        ],
+        "spotWadAndD" => {
+            let ((spot, d), _) = pair(a).call(a[15].to(), |call| call.spot_wad_and_d(flag(14)))?;
+            vec![spot, d]
+        }
         _ => vec![],
     })
 }

@@ -192,15 +192,18 @@ impl Call<'_> {
         Ok((basis, reserve_d, spot_ok, spot))
     }
 
-    /// The live marginal spot on the committed reserves, rounded down.
+    /// The live marginal spot on the committed reserves and the D the same solve produced. `(spot,
+    /// d)`.
     ///
     /// port of UniPoolPairPriceEma.spotWadAndD (UniPoolPairPriceEma.sol:573).
-    pub fn spot_wad(&self) -> Result<U256> {
-        let (status, spot) = self.try_spot_committed()?;
+    pub fn spot_wad_and_d(&self, round_up: bool) -> Result<(U256, U256)> {
+        let c = self.curve_from_storage()?;
+        let (solved, d, live_spot_wad) = self.try_solve_committed(&c)?;
+        let (status, spot) = spot_of(solved, live_spot_wad, c.price_scale, round_up)?;
         if status != Priceability::Priced {
             return Err(Revert::CryptoSwapInvalidInput);
         }
-        Ok(spot)
+        Ok((spot, d))
     }
 
     /// The raw solve of hypothetical pricing reserves, served from the spot cache when that state
