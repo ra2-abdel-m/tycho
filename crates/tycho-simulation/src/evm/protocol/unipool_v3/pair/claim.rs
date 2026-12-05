@@ -59,10 +59,10 @@ impl Call<'_> {
     /// Books an interest leg onto the signed front ledger: a negative ledger absorbs it whole, a
     /// positive excursion stops at the positive front ceiling, the `int128` edge saturates; growth
     /// paid past the booking, or a rising front while a surplus advance stands, settles the
-    /// advance.
+    /// advance. The ledger's increase (`legBooked`, a `uint128`).
     ///
     /// port of UniPoolPairClaim._bookInterestLeg (UniPoolPairClaim.sol:211).
-    pub fn book_interest_leg(&mut self, side: Side, leg: U256, paid: U256) -> Result<()> {
+    pub fn book_interest_leg(&mut self, side: Side, leg: U256, paid: U256) -> Result<U256> {
         let current = self.token(side).fronted_yield;
         let mut booked = current;
         let mut advance_stands = false;
@@ -81,7 +81,7 @@ impl Call<'_> {
         if paid > leg_booked || (advance_stands && fp::sgt(booked, current)) {
             self.settle_surplus_advance(side, fp::sub(paid, leg_booked)?, booked)?;
         }
-        Ok(())
+        Ok(leg_booked)
     }
 
     /// Grows the side's surplus advance by `unbooked`, then keeps it inside the receivable the
@@ -254,7 +254,7 @@ impl Call<'_> {
     }
 
     /// One fill's custody legs: the delivered growth's booking, then the `orderBalance` and
-    /// `lentOrderTotal` debits, each floored at zero.
+    /// `lentOrderTotal` debits, each floored at zero. The booking's ledger increase.
     ///
     /// port of UniPoolPairClaim._applyFillCustody (UniPoolPairClaim.sol:683).
     pub fn apply_fill_custody(
@@ -264,9 +264,10 @@ impl Call<'_> {
         growth: U256,
         custody_debit: U256,
         yield_principal_filled: U256,
-    ) -> Result<()> {
+    ) -> Result<U256> {
+        let mut leg_booked = U256::ZERO;
         if !growth_paid.is_zero() {
-            self.book_interest_leg(side, growth, growth_paid)?;
+            leg_booked = self.book_interest_leg(side, growth, growth_paid)?;
         }
         let t = self.s.token_mut(side);
         // uint128(uint256(side.orderBalance).zeroFloorSub(custodyDebit)): never above the uint128
@@ -274,7 +275,7 @@ impl Call<'_> {
         t.order_balance = fp::zero_floor_sub(t.order_balance, custody_debit) & MAX_UINT128;
         t.lent_order_total =
             fp::zero_floor_sub(t.lent_order_total, yield_principal_filled) & MAX_UINT128;
-        Ok(())
+        Ok(leg_booked)
     }
 
     /// Backing plus gross debt less every booked claim on the side, zero-floored, and the same with

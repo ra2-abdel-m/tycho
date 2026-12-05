@@ -35,6 +35,12 @@ pub struct SweepResult {
     /// The spot where an anchored curve leg stopped (WAD); 0 when the leg priced raw or did not
     /// run.
     pub walk_end: U256,
+    /// The maker-input custody the fills consume (quote-only: zero on the swap).
+    pub custody_debit: U256,
+    /// The admitted-lent order principal the fills consume (quote-only).
+    pub lent_principal_filled: U256,
+    /// The growth the fills book onto `frontedYield` (quote-only).
+    pub growth_booked: U256,
 }
 
 /// `UniPoolPairSweep.Pass` (UniPoolPairSweep.sol:87): the single mutable pass state.
@@ -73,6 +79,8 @@ pub struct Pass {
     pub reserve_d: U256,
     /// The accumulating result.
     pub res: SweepResult,
+    /// The fills' ledger increases on `frontedYield`.
+    pub front_booked: U256,
     /// Whether a quoted sub-bucket filled short of its whole resting since the flag was cleared.
     pub under_filled: bool,
 }
@@ -704,13 +712,14 @@ impl Call<'_> {
                 .bucket;
             let (custody_debit, yield_principal_filled, growth_booked, growth_paid) =
                 consume_fill_budgets(&bucket, o, p, is_lent)?;
-            self.apply_fill_custody(
+            let booked = self.apply_fill_custody(
                 input_side,
                 growth_paid,
                 growth_booked,
                 custody_debit,
                 yield_principal_filled,
             )?;
+            p.front_booked = fp::add(p.front_booked, booked)?;
             o.custody_debit = custody_debit;
         }
         if is_lent {

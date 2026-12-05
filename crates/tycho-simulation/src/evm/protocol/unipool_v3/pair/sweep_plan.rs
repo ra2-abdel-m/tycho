@@ -499,7 +499,11 @@ impl Call<'_> {
             .s
             .exec(input_side)
             .sub(tick, is_lent);
-        sweep::consume_fill_budgets(&sub.bucket, &o, p, is_lent)?;
+        let (custody_debit, yield_principal_filled, growth_booked, _) =
+            sweep::consume_fill_budgets(&sub.bucket, &o, p, is_lent)?;
+        p.res.custody_debit = fp::add(p.res.custody_debit, custody_debit)?;
+        p.res.lent_principal_filled = fp::add(p.res.lent_principal_filled, yield_principal_filled)?;
+        p.res.growth_booked = fp::add(p.res.growth_booked, growth_booked)?;
         p.res.taker_out = fp::add(p.res.taker_out, o.filled_input)?;
         p.in_remaining = fp::sub(p.in_remaining, f.flow_used)?;
         p.res.maker_fee_reserved = fp::add(p.res.maker_fee_reserved, o.maker_fee)?;
@@ -607,6 +611,7 @@ pub fn open_plan(
         curve: p.curve,
         reserve_d: p.reserve_d,
         res: SweepResult::default(),
+        front_booked: U256::ZERO,
         under_filled: false,
     };
     Ok(plan)
