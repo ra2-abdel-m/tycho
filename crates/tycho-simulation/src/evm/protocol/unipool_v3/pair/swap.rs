@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
 //! `UniPoolPairSwap.swapWithHint`, the pair's exact-in swap as the executor calls it.
 //!
-//! What changes no number is left out: the recipient check, the events, the reentrancy guard, and
-//! the hint and the output floor, which the quote asks none of. The tokens move exactly the
-//! amounts the pair transfers.
+//! What changes no number is left out: the recipient check, the events (not their reads that can
+//! revert), the reentrancy guard, and the hint and the output floor, which the quote asks none of.
+//! The tokens move exactly the amounts the pair transfers.
 
 use super::{
     call::word,
@@ -83,6 +83,11 @@ impl Call<'_> {
             return Err(Revert::OutputNotHeld);
         }
         token_out.balance_of = evm::sub(token_out.balance_of, amount_out);
+        // _emitSwap's two reads that can revert, after the transfers (the input's credit below
+        // cannot fail): d.makerFee = sw.makerFeeReserved.toUint128(); d.wallOut = sw.takerOut -
+        // sw.residualOut
+        fp::to_uint128(sw.maker_fee_reserved)?;
+        fp::sub(sw.taker_out, sw.residual_out)?;
         token_in.balance_of = evm::add(token_in.balance_of, amount_in);
         Ok((amount_out, sw.plan))
     }
