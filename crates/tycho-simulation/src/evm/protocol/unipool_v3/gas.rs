@@ -1,14 +1,19 @@
 //! The gas of a swap, from the work it ran.
 //!
 //! The target is what the swap adds to a route through Tycho's router: the pair's `swapWithHint`
-//! called alone with everything cold, less the 24,500 gas the route saves on it (the router has
-//! already touched the tokens and the pair), or for a later swap of the same transaction on the
-//! pair, the pair's call inside the route. The port counts the steps whose number varies between
-//! swaps; each costs a constant, fitted by least squares of the relative error on 1,351 swaps
-//! traced on states of the three pairs: live ones, after trades, with orders around the price,
-//! with loans, and second swaps of a transaction. An estimate under the measure weighs four times
-//! one over it. On 1,351 swaps of other states, half of the estimates are within 3.5%, 9 in 10
-//! within 9.4%, and 1% are more than 10% under.
+//! called alone with everything cold, less the 24,500 gas the route saves on it, or for a later
+//! swap of the same transaction on the pair, the pair's call inside the route. The route saves
+//! that much because its router has already touched the pair and the input token, and holds some
+//! of the output token the pair pays it. A router that holds none pays for a new balance instead:
+//! buying EV on the EV/WETH pair costs 8,375 more than the call alone, 32,875 more than the
+//! target.
+//!
+//! The port counts the steps whose number varies between swaps; each costs a constant, fitted by
+//! least squares of the relative error on 1,351 swaps traced on states of the three pairs: live
+//! ones, after trades, with orders around the price, with loans, and second swaps of a
+//! transaction. An estimate under the measure weighs four times one over it. On 1,351 swaps of
+//! other states, half of the estimates are within 3.5%, 9 in 10 within 9.4%, and 1% are more than
+//! 10% under.
 
 use std::cell::Cell;
 
@@ -20,13 +25,13 @@ pub(super) struct Work {
     pub(super) spot_lookups: u32,
     /// Runs of the curve's solvers.
     pub(super) solves: u32,
-    /// Iterations of the curve's solvers.
+    /// Iterations of the curve's solvers, and evaluations of the seed one of them starts from.
     pub(super) iterations: u32,
     /// Searches of how the input splits between the orders on its path and the curve.
     pub(super) boundaries: u32,
-    /// Ticks of orders filled.
+    /// Ticks of orders the swap's fill reaches.
     pub(super) order_ticks: u32,
-    /// Ticks of loans liquidated.
+    /// Ticks of loans the liquidation reaches, a tick its gate refuses included.
     pub(super) loan_ticks: u32,
 }
 

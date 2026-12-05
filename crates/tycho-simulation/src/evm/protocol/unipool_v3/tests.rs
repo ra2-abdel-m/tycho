@@ -418,7 +418,8 @@ async fn test_an_output_the_pair_does_not_hold_is_refused() {
 }
 
 /// What a route through Tycho's router saves on the pair's call alone with everything cold: the
-/// router has already touched the tokens and the pair.
+/// router has already touched the pair and the input token, and holds some of the output token.
+/// It holds no EV: a route buying EV costs 8,375 more than the call alone.
 const ROUTER_SAVES: u64 = 24_500;
 
 /// The gas of swaps on states the pairs had, against the pair's `swapWithHint` traced on the node
