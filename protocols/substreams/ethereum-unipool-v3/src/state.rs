@@ -355,6 +355,47 @@ mod tests {
             .all(|a| a.change == ChangeType::Deletion as i32));
     }
 
+    /// A loan tick enters its grid with the three `TickData` words at its version, its bitmap bit
+    /// and its version: a `uint232` alone in its slot, whose top 24 bits are not version (no
+    /// history so far holds a loan).
+    #[test]
+    fn a_loan_tick_holds_its_data_at_its_version() {
+        let (side, tick) = (0, 7);
+        let slots = side_slots(side, tick);
+        let mut version = with_byte(31, 2);
+        version[0] = 0xab;
+        let data = tick_data_base(side, tick, &version);
+        let index = bitmap_index(tick) & 0xff;
+        let mut map_word = [0u8; 32];
+        map_word[31 - (index / 8) as usize] = 1 << (index % 8);
+        // loans | scaledDebt, amount | collateral, lentCollateral | collateralShares
+        let mut tick_data = [with_byte(31, 3), with_byte(31, 7), with_byte(31, 11)];
+        (tick_data[0][23], tick_data[1][15], tick_data[2][15]) = (5, 9, 13);
+        let mut writes = HashMap::from([(slots.tick_version, version), (slots.loan_map, map_word)]);
+        writes.extend((0..3).map(|k| (add(&data, k), tick_data[k as usize])));
+        let changes =
+            pair_tx_changes(&Map(HashMap::new()), &writes, &[tick], &scalar_slots(), false);
+        let created: Vec<(&str, usize, u8)> = changes
+            .attributes
+            .iter()
+            .map(|a| (a.name.as_str(), a.value.len(), a.value[a.value.len() - 1]))
+            .collect();
+        assert_eq!(
+            created,
+            vec![
+                ("loans0/7/amount", 16, 7),
+                ("loans0/7/collateral", 16, 9),
+                ("loans0/7/collateral_shares", 16, 13),
+                ("loans0/7/lent_collateral", 16, 11),
+                ("loans0/7/loans", 8, 3),
+                ("loans0/7/populated", 1, 1),
+                ("loans0/7/scaled_debt", 24, 5),
+                ("loans0/7/version", 29, 2),
+            ]
+        );
+        assert_eq!(changes.attributes[7].value[..28], [0; 28]);
+    }
+
     /// The idle tokens of USDC/USDT's cell at tick -49 follow its first word, which transaction 110
     /// of Ethereum block 26529683 writes (`tests/fixtures/ethereum.json`).
     #[test]
