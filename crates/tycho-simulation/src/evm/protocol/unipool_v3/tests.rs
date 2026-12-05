@@ -591,7 +591,8 @@ async fn test_a_deleted_tick_is_gone() {
     }
 }
 
-/// A new implementation stops the quotes; an attribute this version does not know does not.
+/// A new implementation stops the quotes, before the tokens are looked at; an attribute this
+/// version does not know does not.
 #[tokio::test]
 async fn test_a_new_implementation_stops_the_quotes() {
     let mut state = streamed(USDC_USDT, 26553131).await;
@@ -610,6 +611,15 @@ async fn test_a_new_implementation_stops_the_quotes() {
                 assert!(message.contains(error), "{message}")
             }
             (other, _) => panic!("{name}: {other:?}"),
+        }
+    }
+    let quote = state.get_amount_out(BigUint::from(1_000_000u32), &usdc, &usdc);
+    let limits = state.get_limits(usdc.address.clone(), usdc.address.clone());
+    let price = state.spot_price(&usdc, &usdc);
+    for result in [quote.map(drop), limits.map(drop), price.map(drop)] {
+        match result {
+            Err(SimulationError::FatalError(message)) => assert!(message.contains("0x11")),
+            other => panic!("{other:?}"),
         }
     }
 }
