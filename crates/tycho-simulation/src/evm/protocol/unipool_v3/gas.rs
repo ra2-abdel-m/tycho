@@ -31,22 +31,35 @@ pub(super) struct Work {
 }
 
 thread_local! {
-    /// The work of the swap running on this thread.
+    /// Whether `counted` runs on this thread: only then does a step count.
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+    /// The work of the swap `counted` runs on this thread.
     static WORK: Cell<Work> = Cell::new(Work::default());
 }
 
-/// Counts one more step of the swap running on this thread.
+/// Counts one more step of the swap `counted` runs on this thread. The limits and the spot price
+/// run the same functions outside it, and count nothing.
 pub(super) fn count(step: impl FnOnce(&mut Work) -> &mut u32) {
-    let mut work = WORK.get();
-    *step(&mut work) += 1;
-    WORK.set(work);
+    if COUNTING.get() {
+        let mut work = WORK.get();
+        *step(&mut work) += 1;
+        WORK.set(work);
+    }
 }
 
 /// What `swap` returns, and the work it ran on this thread.
 pub(super) fn counted<T>(swap: impl FnOnce() -> T) -> (T, Work) {
+    /// Ends the count when `counted` returns or unwinds.
+    struct Stop;
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            COUNTING.set(false);
+        }
+    }
     WORK.take();
-    let value = swap();
-    (value, WORK.take())
+    COUNTING.set(true);
+    let _stop = Stop;
+    (swap(), WORK.take())
 }
 
 /// The accrual, the commit and both token transfers.
@@ -74,5 +87,40 @@ pub(super) fn swap_gas(work: Work, later: bool) -> u64 {
         gas.saturating_sub(WARM)
     } else {
         gas
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic;
+
+    use super::*;
+
+    fn solve(work: &mut Work) -> &mut u32 {
+        &mut work.solves
+    }
+
+    /// The limits and the spot price run counted functions outside a quote: nothing counts there,
+    /// not even after a quote that unwound.
+    #[test]
+    fn test_steps_count_only_inside_a_quote() {
+        let before = WORK.get();
+        count(solve);
+        assert_eq!(WORK.get(), before);
+        let ((), work) = counted(|| {
+            count(solve);
+            count(solve);
+        });
+        assert_eq!(work, Work { solves: 2, ..Work::default() });
+        let unwound = panic::catch_unwind(|| {
+            counted(|| {
+                count(solve);
+                panic!("the swap unwinds");
+            })
+        });
+        assert!(unwound.is_err());
+        let left = WORK.get();
+        count(solve);
+        assert_eq!(WORK.get(), left);
     }
 }
