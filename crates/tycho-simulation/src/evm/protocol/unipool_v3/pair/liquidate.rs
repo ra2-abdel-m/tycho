@@ -36,6 +36,8 @@ pub const MIN_INT128: U256 = U256::from_limbs([0, 0x8000_0000_0000_0000, u64::MA
 pub struct LiquidationResult {
     pub liquidated_ticks0: U256,
     pub liquidated_ticks1: U256,
+    pub total_positions0: U256,
+    pub total_positions1: U256,
     pub total_amount0: U256,          // uint128
     pub total_amount1: U256,          // uint128
     pub total_collateral0: U256,      // uint128
@@ -48,6 +50,8 @@ pub struct LiquidationResult {
     pub reserve1: U256,               // uint128
     pub debt_before0: U256,
     pub debt_before1: U256,
+    pub front_loss0: U256, // uint128
+    pub front_loss1: U256, // uint128
     pub parked0: bool,
     pub parked1: bool,
 }
@@ -111,6 +115,7 @@ pub struct PreviewPass {
 /// `UniPoolPairLiquidate.LiquidationEffects` (UniPoolPairLiquidate.sol:47): one walk's accumulator.
 #[derive(Clone, Copy, Debug, Default)]
 struct LiquidationEffects {
+    total_loans: U256,
     decrease_borrowed_reserve: U256,        // uint128
     increase_collateral_reserve: U256,      // uint128
     increase_lent_collateral_reserve: U256, // uint128
@@ -238,7 +243,7 @@ impl Call<'_> {
         let last_liq_tick1 =
             self.process_liquidation(false, max_iter, entry.tick1, entry.priced1, &mut result)?;
         if last_liq_tick0 != INT24_MAX || last_liq_tick1 != INT24_MAX {
-            self.commit_liquidation(last_liq_tick0, last_liq_tick1, &result)?;
+            self.commit_liquidation(last_liq_tick0, last_liq_tick1, &mut result)?;
             // the plan solved the reserves this commit leaves: its cold solve serves the checkpoint
             // re-solve
             if self.token(Side::Token0).pricing_reserve == settled.reserve0 &&
@@ -361,6 +366,22 @@ impl Call<'_> {
         let (second, unpriceable) = self.liquidate(max_iter, state, entry, &solves.settled)?;
         result.liquidated_ticks0 = fp::add(result.liquidated_ticks0, second.liquidated_ticks0)?;
         result.liquidated_ticks1 = fp::add(result.liquidated_ticks1, second.liquidated_ticks1)?;
+        result.total_positions0 = fp::add(result.total_positions0, second.total_positions0)?;
+        result.total_positions1 = fp::add(result.total_positions1, second.total_positions1)?;
+        result.total_amount0 = fp::add128(result.total_amount0, second.total_amount0)?;
+        result.total_amount1 = fp::add128(result.total_amount1, second.total_amount1)?;
+        result.total_collateral0 = fp::add128(result.total_collateral0, second.total_collateral0)?;
+        result.total_collateral1 = fp::add128(result.total_collateral1, second.total_collateral1)?;
+        result.total_lent_collateral0 =
+            fp::add128(result.total_lent_collateral0, second.total_lent_collateral0)?;
+        result.total_lent_collateral1 =
+            fp::add128(result.total_lent_collateral1, second.total_lent_collateral1)?;
+        result.collateral_shares0 =
+            fp::add128(result.collateral_shares0, second.collateral_shares0)?;
+        result.collateral_shares1 =
+            fp::add128(result.collateral_shares1, second.collateral_shares1)?;
+        result.front_loss0 = fp::add128(result.front_loss0, second.front_loss0)?;
+        result.front_loss1 = fp::add128(result.front_loss1, second.front_loss1)?;
         // the LAST walk's outcome, not the OR
         result.parked0 = second.parked0;
         result.parked1 = second.parked1;
@@ -1067,6 +1088,7 @@ impl Call<'_> {
         loan.version = version;
         loan.data = TickData::default();
         loan.populated = false;
+        effects.total_loans = fp::add(effects.total_loans, word(td.loans))?;
         effects.decrease_borrowed_reserve =
             fp::add128(effects.decrease_borrowed_reserve, td.amount)?;
         effects.increase_collateral_reserve =
@@ -1446,20 +1468,24 @@ fn preview_commit(
         project_seized_collateral(&mut pass.p0, effects1)?;
     }
     if liq0 {
-        result.reserve0 = preview_write_down(
+        let front_loss;
+        (result.reserve0, front_loss) = preview_write_down(
             &mut pass.p0,
             result.reserve0,
             debt_before0,
             effects0.decrease_borrowed_reserve,
         )?;
+        result.front_loss0 = fp::add128(result.front_loss0, front_loss)?;
     }
     if liq1 {
-        result.reserve1 = preview_write_down(
+        let front_loss;
+        (result.reserve1, front_loss) = preview_write_down(
             &mut pass.p1,
             result.reserve1,
             debt_before1,
             effects1.decrease_borrowed_reserve,
         )?;
+        result.front_loss1 = fp::add128(result.front_loss1, front_loss)?;
     }
     Ok(())
 }
@@ -1508,8 +1534,8 @@ fn project_seized_collateral(p: &mut SideProjection, effects: &LiquidationEffect
 }
 
 /// The view twin of the commit's junior write-down: the reserve after the dead-interest charge, the
-/// front write-off and the claim cap; it settles the projection's cut, shares, dust and front for
-/// the next pass.
+/// front write-off and the claim cap, and the front written off (`(reserve, frontLoss)`, two
+/// `uint128`s); it settles the projection's cut, shares, dust and front for the next pass.
 ///
 /// port of UniPoolPairLiquidate._previewWriteDown (UniPoolPairLiquidate.sol:1452).
 fn preview_write_down(
@@ -1517,7 +1543,7 @@ fn preview_write_down(
     reserve: U256,
     debt_before: U256,
     principal_removed: U256,
-) -> Result<U256> {
+) -> Result<(U256, U256)> {
     let (pricing_reserve, surviving_supplier_interest, loss) =
         preview_charge(p, reserve, debt_before, principal_removed)?;
     let fronted_after =
@@ -1534,7 +1560,7 @@ fn preview_write_down(
         fronted_after,
         fp::zero_floor_sub(fp::sub(reserve, reserve_out)?, front_loss),
     );
-    Ok(reserve_out)
+    Ok((reserve_out, front_loss))
 }
 
 /// `_retainableFront` off a side projection.
@@ -1657,6 +1683,7 @@ fn update_state_and_result(
             low128(fp::zero_floor_sub(result.reserve0, effects.decrease_borrowed_reserve));
         result.reserve1 = fp::add128(result.reserve1, effects.increase_collateral_reserve)?;
         result.liquidated_ticks0 = fp::add(result.liquidated_ticks0, liquidated_ticks)?;
+        result.total_positions0 = fp::add(result.total_positions0, effects.total_loans)?;
     } else {
         result.total_amount1 = fp::add128(result.total_amount1, effects.decrease_borrowed_reserve)?;
         result.total_collateral0 =
@@ -1669,6 +1696,7 @@ fn update_state_and_result(
             low128(fp::zero_floor_sub(result.reserve1, effects.decrease_borrowed_reserve));
         result.reserve0 = fp::add128(result.reserve0, effects.increase_collateral_reserve)?;
         result.liquidated_ticks1 = fp::add(result.liquidated_ticks1, liquidated_ticks)?;
+        result.total_positions1 = fp::add(result.total_positions1, effects.total_loans)?;
     }
     Ok(())
 }
@@ -1685,6 +1713,7 @@ fn compute_tick_liquidation(
     if gate.armed && !gate_admits_tick(gate, effects, tick_data)? {
         return Ok(false);
     }
+    effects.total_loans = fp::add(effects.total_loans, word(tick_data.loans))?;
     effects.decrease_borrowed_reserve =
         fp::add128(effects.decrease_borrowed_reserve, tick_data.amount)?;
     effects.increase_collateral_reserve =

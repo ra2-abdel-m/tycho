@@ -22,7 +22,7 @@ impl Call<'_> {
         &mut self,
         last_liq_tick0: i32,
         last_liq_tick1: i32,
-        result: &LiquidationResult,
+        result: &mut LiquidationResult,
     ) -> Result<()> {
         let liq0 = last_liq_tick0 != INT24_MAX;
         let liq1 = last_liq_tick1 != INT24_MAX;
@@ -54,10 +54,12 @@ impl Call<'_> {
         }
         // STEP 3: junior write-downs off the SETTLED ledger
         if liq0 {
-            self.commit_junior_write_down(Side::Token0, true, result)?;
+            let front_loss = self.commit_junior_write_down(Side::Token0, true, result)?;
+            result.front_loss0 = fp::add128(result.front_loss0, front_loss)?;
         }
         if liq1 {
-            self.commit_junior_write_down(Side::Token1, false, result)?;
+            let front_loss = self.commit_junior_write_down(Side::Token1, false, result)?;
+            result.front_loss1 = fp::add128(result.front_loss1, front_loss)?;
         }
         Ok(())
     }
@@ -105,7 +107,8 @@ impl Call<'_> {
     }
 
     /// One side's phase-3 commit on the settled ledger: the cut settled first, then the front
-    /// write-off, the dead-interest charge and the junior write-down.
+    /// write-off, the dead-interest charge and the junior write-down. The front written off
+    /// (`frontLoss`, a `uint128`).
     ///
     /// port of UniPoolPairLiquidateCommit._commitJuniorWriteDown
     /// (UniPoolPairLiquidateCommit.sol:156).
@@ -114,7 +117,7 @@ impl Call<'_> {
         side: Side,
         is_token0: bool,
         result: &LiquidationResult,
-    ) -> Result<()> {
+    ) -> Result<U256> {
         let debt_before = if is_token0 { result.debt_before0 } else { result.debt_before1 };
         let principal_removed = if is_token0 { result.total_amount0 } else { result.total_amount1 };
         // one post-settle aggregate for every leg
@@ -127,7 +130,7 @@ impl Call<'_> {
     }
 
     /// The front write-off, the dead-interest charge and the junior write-down, then the booking of
-    /// the reserve they moved off the curve beyond the front loss.
+    /// the reserve they moved off the curve beyond the front loss. The front written off.
     ///
     /// port of UniPoolPairLiquidateCommit._chargeAndWriteDown (UniPoolPairLiquidateCommit.sol:182).
     fn charge_and_write_down(
@@ -137,7 +140,7 @@ impl Call<'_> {
         debt_before: U256,
         principal_removed: U256,
         dead_cut: U256,
-    ) -> Result<()> {
+    ) -> Result<U256> {
         let reserve_before = self.token(side).pricing_reserve;
         // front first: the charge is capped at the dead interest the front write-off leaves
         let front_loss = self.write_off_front(side, debt_after)?;
@@ -162,7 +165,8 @@ impl Call<'_> {
             fp::sub(reserve_before, self.token(side).pricing_reserve)?,
             front_loss,
         );
-        self.book_held_reserve(side, held)
+        self.book_held_reserve(side, held)?;
+        Ok(front_loss)
     }
 
     /// Commits `_juniorLoss` to one side's reserve, share and dust ledgers.
