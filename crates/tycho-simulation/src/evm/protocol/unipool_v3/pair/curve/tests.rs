@@ -17,11 +17,11 @@ use super::{
         solve_d_and_spot, walked_anchor,
     },
     cryptoswap::{
-        cardano_y_seed, get_dynamic_fee_pips, get_fee_rate, get_p, get_xcp, get_y, get_y_seeded,
-        try_dy_at_y, try_get_d, try_get_dy, try_get_dy_on, try_get_y, try_get_y_seeded,
-        try_solve_reserve_d,
+        cardano_y_seed, get_dynamic_fee_pips, get_fee_rate, get_p, get_xcp, get_y, get_y_analytic,
+        get_y_seeded, try_dy_at_y, try_get_d, try_get_dy, try_get_dy_on, try_get_y,
+        try_get_y_seeded, try_solve_reserve_d,
     },
-    cryptoswap_verified::{root_k, root_residual, try_get_d_verified},
+    cryptoswap_verified::{d_within, root_k, root_residual, try_get_d_verified},
     effective_state::{
         bracket_hi, bracket_lo, canonical_bracket, canonical_point, solve_positioning,
         try_fast_canonical, try_fast_reconstruct, try_reconstruct_for_credit,
@@ -101,6 +101,7 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         }
         "_getY" => vec![get_y(a[0], a[1], a[2], a[3])?],
         "_getYSeeded" => vec![get_y_seeded(a[0], a[1], a[2], a[3], a[4])?],
+        "getYAnalytic" => vec![get_y_analytic(a[0], a[1], a[2], a[3])?],
         "_getP" => vec![get_p(a[0], a[1], a[2], a[3], a[4])?],
         "_rootK" => vec![U256::from(root_k(a[0])?)],
         "_rootResidual" => {
@@ -108,6 +109,7 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         }
         "_tryGetD" => solved(try_get_d(a[0], a[1], a[2], a[3])?),
         "_tryGetDVerified" => solved(try_get_d_verified(a[0], a[1], a[2], a[3], a[4])?),
+        "_dWithin" => vec![U256::from(d_within(a[0], a[1], a[2], a[3], a[4], a[5], a[6])?)],
         "_tryGetY" => solved(try_get_y(a[0], a[1], a[2], a[3])?),
         "_tryGetYSeeded" => solved(try_get_y_seeded(a[0], a[1], a[2], a[3], a[4])?),
         "_trySolveReserveD" => solved(try_solve_reserve_d(&curve())?),
@@ -120,6 +122,7 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
             vec![U256::from(status as u8), d, spot]
         }
         "_walkedAnchor" => vec![walked_anchor(a[0], a[1], a[2], flag(3))],
+        "_executionPick" => vec![execution_pick(a[0], a[1], flag(2), a[3])?],
         "executionBasis" => {
             // the basis the swap's curve leg prices on (`sweepBasis` runs these steps inline): the
             // domain, the solve, the pick, then the basis at the picked price
