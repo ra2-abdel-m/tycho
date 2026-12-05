@@ -6,8 +6,8 @@ use super::{
     fixedpoint as fp,
     lending_ticks::INT24_MAX,
     liquidate::{
-        dead_supplier_charge, pass_loss, positive, retainable_front, senior_growth, split_pass_cut,
-        surviving_supplier_interest, LiquidationResult, MIN_INT128,
+        dead_supplier_charge, int128_of, low128, low96, pass_loss, positive, retainable_front,
+        senior_growth, split_pass_cut, surviving_supplier_interest, LiquidationResult, MIN_INT128,
     },
     supplyindex, Call, Result, Side, U256,
 };
@@ -68,7 +68,8 @@ impl Call<'_> {
     /// port of UniPoolPairLiquidateCommit._settleBorrowedSide (UniPoolPairLiquidateCommit.sol:114).
     fn settle_borrowed_side(&mut self, side: Side, total_amount: U256, last_liquidated_tick: i32) {
         let t = self.s.token_mut(side);
-        t.total_borrowed = fp::zero_floor_sub(t.total_borrowed, total_amount);
+        // uint128(uint256(token.totalBorrowed).zeroFloorSub(totalAmount))
+        t.total_borrowed = low128(fp::zero_floor_sub(t.total_borrowed, total_amount));
         self.s.token_mut(side).lowest_tick = self.find_lowest_tick(side, last_liquidated_tick);
     }
 
@@ -86,8 +87,8 @@ impl Call<'_> {
         seized_shares: U256,
     ) -> Result<()> {
         let t = self.s.token_mut(side);
-        t.lent_collat_total = fp::zero_floor_sub(t.lent_collat_total, lent_seized);
-        let non_lent_seized = fp::zero_floor_sub(seized_collateral, lent_seized);
+        t.lent_collat_total = low128(fp::zero_floor_sub(t.lent_collat_total, lent_seized));
+        let non_lent_seized = low128(fp::zero_floor_sub(seized_collateral, lent_seized));
         let (unrepresented, unrepresented_fraction) =
             supplyindex::unrepresented(lent_seized, seized_shares, self.token(side).supply_index)?;
         // State._creditReserveInflow(collateralToken, uint256(nonLentSeized) + unrepresented,
@@ -180,12 +181,13 @@ impl Call<'_> {
                 t.supply_index,
             )?;
         let t = self.s.token_mut(side);
-        t.pricing_reserve = capped_reserve;
+        t.pricing_reserve = low128(capped_reserve);
+        let absorbed = low128(absorbed);
         // checked subtractions (uint128, uint160)
         t.reserve_shares = fp::sub(t.reserve_shares, absorbed)?;
         t.total_supply_shares = fp::sub(t.total_supply_shares, absorbed)?;
-        t.reserve_dust = reserve_dust;
-        t.reserve_dust_fraction = reserve_dust_fraction;
+        t.reserve_dust = low128(reserve_dust);
+        t.reserve_dust_fraction = low96(reserve_dust_fraction);
         Ok(())
     }
 
@@ -258,7 +260,7 @@ impl Call<'_> {
         }
         // clamp chain: one depleting reserve across every charge
         let t = self.s.token_mut(side);
-        t.pricing_reserve = fp::zero_floor_sub(t.pricing_reserve, senior_net);
+        t.pricing_reserve = low128(fp::zero_floor_sub(t.pricing_reserve, senior_net));
         Ok(())
     }
 
@@ -279,10 +281,11 @@ impl Call<'_> {
             t.unrealized_interest_cut,
             t.interest_cut_fraction,
         )?;
-        let front_loss = fp::zero_floor_sub(front, retainable);
-        let fronted_after = fp::min(front, retainable);
+        let front_loss = low128(fp::zero_floor_sub(front, retainable));
+        let fronted_after = low128(fp::min(front, retainable));
         if positive(front_signed) {
-            self.s.token_mut(side).fronted_yield = fronted_after;
+            // token.frontedYield = int128(frontedAfter)
+            self.s.token_mut(side).fronted_yield = int128_of(fronted_after);
         }
         Ok(front_loss)
     }
@@ -311,7 +314,8 @@ impl Call<'_> {
         if fp::slt(front, U256::ZERO) && abandoned > released {
             // min(abandoned - released_, uint256(-int256(front)))
             let from_credit = fp::min(fp::sub(abandoned, released)?, fp::neg(front)?);
-            self.s.token_mut(side).fronted_yield = fp::sadd(front, from_credit)?;
+            // token.frontedYield = int128(int256(front) + int256(fromCredit))
+            self.s.token_mut(side).fronted_yield = int128_of(fp::sadd(front, from_credit)?);
             credit_returned = true;
         }
         Ok((released, credit_returned))
@@ -364,7 +368,7 @@ impl Call<'_> {
         // token.unrealizedInterestCut = uint128(cutAfter)
         self.s
             .token_mut(side)
-            .unrealized_interest_cut = cut_after;
+            .unrealized_interest_cut = low128(cut_after);
         Ok(dead_cut)
     }
 }

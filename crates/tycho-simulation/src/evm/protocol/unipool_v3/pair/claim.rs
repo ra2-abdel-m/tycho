@@ -13,6 +13,17 @@ use super::{
 /// `type(int128).max` as an `int256` word, and `uint256(uint128(type(int128).max))`.
 const MAX_INT128: U256 = U256::from_limbs([u64::MAX, u64::MAX >> 1, 0, 0]);
 
+/// The `int128` an `int256` word converts to: its low 128 bits, sign-extended (Solidity's explicit
+/// narrowing, `int128(x)`).
+fn to_int128_truncating(x: U256) -> U256 {
+    let low = x & MAX_UINT128;
+    if x.bit(127) {
+        low | !MAX_UINT128
+    } else {
+        low
+    }
+}
+
 impl Call<'_> {
     /// A sweep pass's delivery budgets off one balance read, each what the matching hand exit may
     /// draw. `(deadBudget, lentBudget, surplus, frontable, headroom, receivableRoom)`.
@@ -60,10 +71,11 @@ impl Call<'_> {
         if !leg.is_zero() {
             (booked, advance_stands) = self.front_after(side, leg)?;
         }
-        self.s.token_mut(side).fronted_yield = booked;
+        // frontedAfter_ = int128(booked)
+        self.s.token_mut(side).fronted_yield = to_int128_truncating(booked);
         // legBooked_ = uint128(uint256(booked - current)): a checked int256 subtraction, then its
         // low 128 bits
-        let leg_booked = fp::ssub(booked, current)?;
+        let leg_booked = fp::ssub(booked, current)? & MAX_UINT128;
         // growth paid past the booking came out of the surplus; a rising front draws on the
         // receivable the advance does
         if paid > leg_booked || (advance_stands && fp::sgt(booked, current)) {
@@ -259,8 +271,9 @@ impl Call<'_> {
         let t = self.s.token_mut(side);
         // uint128(uint256(side.orderBalance).zeroFloorSub(custodyDebit)): never above the uint128
         // it came from
-        t.order_balance = fp::zero_floor_sub(t.order_balance, custody_debit);
-        t.lent_order_total = fp::zero_floor_sub(t.lent_order_total, yield_principal_filled);
+        t.order_balance = fp::zero_floor_sub(t.order_balance, custody_debit) & MAX_UINT128;
+        t.lent_order_total =
+            fp::zero_floor_sub(t.lent_order_total, yield_principal_filled) & MAX_UINT128;
         Ok(())
     }
 
@@ -314,4 +327,20 @@ pub fn rescale_bucket(bucket: &mut ExecBucket, is_lent: bool) -> Result<()> {
     bucket.scale = next;
     bucket.rescale_norms(is_lent)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `int128(x)` keeps the low 128 bits, sign-extended.
+    #[test]
+    fn test_int128_truncation() {
+        let two = |n: usize| U256::ONE << n;
+        assert_eq!(to_int128_truncating(MAX_INT128), MAX_INT128);
+        assert_eq!(to_int128_truncating(two(126)), two(126));
+        assert_eq!(to_int128_truncating(MAX_INT128 + U256::ONE), !MAX_INT128);
+        assert_eq!(to_int128_truncating(!MAX_INT128 + two(126)), !MAX_INT128 + two(126));
+        assert_eq!(to_int128_truncating(two(128) + U256::ONE), U256::ONE);
+    }
 }

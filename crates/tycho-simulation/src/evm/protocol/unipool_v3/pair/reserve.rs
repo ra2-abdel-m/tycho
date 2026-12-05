@@ -4,7 +4,8 @@
 use super::{
     call::word,
     curve::MAX_D,
-    fixedpoint::{self as fp, MAX_UINT128, WAD},
+    fixedpoint::{self as fp, MAX_UINT128, MAX_UINT160, WAD},
+    liquidate::{low128, low96},
     supplyindex, Call, Result, Side, U256,
 };
 
@@ -35,10 +36,10 @@ impl Call<'_> {
         let t = self.s.token_mut(side);
         // token.reserveShares = uint128(reserveSharesAfter); token.totalSupplyShares =
         // uint160(totalSupplySharesAfter); token.reserveDustFraction = uint96(newFraction)
-        t.reserve_shares = reserve_shares_after;
+        t.reserve_shares = low128(reserve_shares_after);
         t.reserve_dust = reserve_dust_after;
-        t.total_supply_shares = total_supply_shares_after;
-        t.reserve_dust_fraction = new_fraction;
+        t.total_supply_shares = total_supply_shares_after & MAX_UINT160;
+        t.reserve_dust_fraction = low96(new_fraction);
         Ok(())
     }
 
@@ -54,10 +55,11 @@ impl Call<'_> {
             // token.unrealizedInterestCut -= uint128(pot - type(uint128).max): a checked uint128
             // subtraction
             t.unrealized_interest_cut =
-                fp::sub(t.unrealized_interest_cut, fp::sub(pot, MAX_UINT128)?)?;
+                fp::sub(t.unrealized_interest_cut, low128(fp::sub(pot, MAX_UINT128)?))?;
             pot = MAX_UINT128;
         }
-        t.protocol_fees_accumulated = pot;
+        // token.protocolFeesAccumulated = uint128(pot)
+        t.protocol_fees_accumulated = low128(pot);
         Ok(())
     }
 

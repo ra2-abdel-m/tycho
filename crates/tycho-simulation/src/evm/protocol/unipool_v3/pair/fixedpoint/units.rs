@@ -21,3 +21,4 @@ pub const ACC_SCALE: U256 = uint!(1000000000000000000000000000000000000000_U256)
 pub const CUT_FRACTION_SCALE: U256 = uint!(1000000000000000000000_U256);
 
 pub const MAX_UINT128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
+pub const MAX_UINT160: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0xffff_ffff, 0]);
