@@ -185,6 +185,17 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         "UniPoolPairTicks._calcTickAtPrice" => tick(tick_at_price_adjusted(a[0], a[1], grid(2))?),
         "_tryReconstructForCredit" => point(try_reconstruct_for_credit(a[0], a[1], a[2], a[3])?),
         "_tryReconstructForDebt" => point(try_reconstruct_for_debt(a[0], a[1], a[2], a[3])?),
+        "_solvedCheckpoint" => {
+            let pair = Pair {
+                invariant_d: a[0],
+                invariant_d_ann: a[1].to(),
+                invariant_d_gamma: a[2].to(),
+                ..Default::default()
+            };
+            let state = super::super::State { pair, ..Default::default() };
+            let (d, _) = state.call(0, |call| Ok(call.solved_checkpoint(a[3], a[4])))?;
+            vec![d]
+        }
         "currentAGammaAndD" => {
             let ((ann, gamma, d), _) =
                 pair(a).call(a[14].to(), |call| call.current_a_gamma_and_d())?;
