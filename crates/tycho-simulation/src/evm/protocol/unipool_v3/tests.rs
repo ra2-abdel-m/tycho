@@ -11,7 +11,10 @@
 //!
 //! A state is written as the attributes the package emits for it, zero ones left out.
 
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
 
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
@@ -352,28 +355,33 @@ fn test_a_parked_side_has_no_limits_and_no_price() {
     assert_ne!(limits(&state, &token1, &token0).0, BigUint::ZERO);
 }
 
-/// The best order may be one whose maker lends it: with the others gone, the price is the first
-/// lent one's, which a small swap pays.
-#[test]
-fn test_spot_price_of_a_lent_order() {
-    let mut state = case("lent orders", 1797197983);
-    for order in state
-        .state
-        .exec
-        .iter_mut()
-        .flat_map(|grid| &mut grid.ticks)
-    {
-        order.dead.tag = 0;
-    }
-    let [token0, token1] = tokens(&state);
+/// The best tick can hold an order its maker lends, an order its maker does not, or both. A small
+/// swap pays the tick's price, over 1% better than the curve's here.
+#[rstest]
+#[case::lent("a lent order first", 1796533613, 0, 1_000_003)]
+#[case::both("an order of each kind first", 1796386937, 1, 1_000_000_000_000_000_007)]
+fn test_spot_price_of_the_best_order(
+    #[case] name: &str,
+    #[case] timestamp: u64,
+    #[case] side: usize,
+    #[case] amount_in: u64,
+) {
+    let state = case(name, timestamp);
+    let tokens = tokens(&state);
+    let (token_in, token_out) = (&tokens[1 - side], &tokens[side]);
     let spot = state
-        .spot_price(&token0, &token1)
+        .spot_price(token_out, token_in)
         .unwrap();
     let quote = state
-        .get_amount_out(BigUint::from(2_771_866u32), &token1, &token0)
+        .get_amount_out(amount_in.into(), token_in, token_out)
         .unwrap();
-    let premium = 2_771_866.0 / quote.amount.to_f64().unwrap() / spot - 1.0;
-    assert!((-1e-9..1e-4).contains(&premium), "spot {spot}, premium {premium}");
+    let premium = amount_in as f64 / quote.amount.to_f64().unwrap() / spot - 1.0;
+    assert!((-1e-9..1e-5).contains(&premium), "spot {spot}, premium {premium}");
+}
+
+#[test]
+fn test_fee_adds_the_static_fees() {
+    assert_eq!(case("a lent order first", 0).fee(), 72e-6);
 }
 
 /// A pair can hold less of a token than it accounts for, once the token's issuer destroyed some of
@@ -453,11 +461,14 @@ fn expect_gas(state: &UniPoolV3State, side_in: usize, amount_in: &str, measured:
     assert!(error.abs() < 0.06, "gas {}, measured {measured}", quote.gas);
 }
 
-/// `SwapParams.amountIn` is a `uint128`: the pair answers 2^128 - 1, a wider input is refused.
+/// `SwapParams.amountIn` is a `uint128`: the pair answers 0 and 2^128 - 1, a wider input is
+/// refused.
 #[tokio::test]
-async fn test_an_input_past_uint128_is_refused() {
+async fn test_inputs_at_the_ends_of_uint128() {
     let state = streamed(USDC_USDT, 26528434).await;
     let [usdc, usdt] = tokens(&state);
+    let quote = state.get_amount_out(BigUint::ZERO, &usdc, &usdt);
+    assert_eq!(refusal(quote), "UniPoolPairInvalidAmount()");
     let max = BigUint::from(u128::MAX);
     let quote = state.get_amount_out(max.clone(), &usdc, &usdt);
     assert_eq!(refusal(quote), "UniPoolPairInsufficientSwapLiquidity()");
@@ -497,20 +508,43 @@ async fn test_states_survive_json() {
 /// A quote never runs before the pair's last write: here a delta newer than the announced block.
 #[tokio::test]
 async fn test_a_delta_newer_than_the_announced_block() {
-    let mut state = streamed(USDC_USDT, 26553104).await;
+    let mut state = streamed(USDC_USDT, 26528682).await;
     let announced = state.timestamp;
-    let after = streamed(USDC_USDT, 26553105).await;
+    let after = streamed(USDC_USDT, 26528683).await;
     state.state = after.state.clone();
     let [usdc, usdt] = tokens(&state);
     let quote = |state: &UniPoolV3State| {
         state
-            .get_amount_out(BigUint::from(1_000_000_000u32), &usdc, &usdt)
+            .get_amount_out(BigUint::from(10_000_000u32), &usdc, &usdt)
             .unwrap()
             .amount
     };
     assert_eq!(quote(&state), quote(&after));
     assert!(!state.apply_block(&BlockContext::new(0, announced)));
     assert!(state.apply_block(&BlockContext::new(0, after.timestamp)));
+}
+
+/// The state after a tick's deletion is the one before its creation.
+#[tokio::test]
+async fn test_a_deleted_tick_is_gone() {
+    let mut state = streamed(USDC_USDT, 26553131).await;
+    let before = state.clone();
+    for name in ["exec0/7/dead/count", "loans1/7/loans", "cells/7/idle0"] {
+        let created = ProtocolStateDelta {
+            updated_attributes: HashMap::from([(name.into(), Bytes::from(vec![1]))]),
+            ..Default::default()
+        };
+        let deleted = ProtocolStateDelta {
+            deleted_attributes: HashSet::from([name.into()]),
+            ..Default::default()
+        };
+        for (delta, is_gone) in [(created, false), (deleted, true)] {
+            state
+                .delta_transition(delta, &HashMap::new(), &Balances::default())
+                .unwrap();
+            assert_eq!(state == before, is_gone, "{name}");
+        }
+    }
 }
 
 /// A new implementation stops the quotes; an attribute this version does not know does not.

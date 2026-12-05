@@ -3,12 +3,16 @@
 
 use super::{
     super::{
-        fixedpoint::{cbrt_wad, ln_wad, mul_div_up, sqrt_wad, to_uint128, to_uint64},
-        Result, U256,
+        fixedpoint::{
+            cbrt_wad, div_up, exp_wad, full_mul_div_up, ln_wad, log2, mul_div_up, raw_sub128,
+            sqrt_wad, to_int128, to_int256, to_uint128, to_uint64,
+        },
+        Pair, Result, Token, U256,
     },
     basis::{solve_d_and_spot, walked_anchor},
     cryptoswap::{
-        cardano_y_seed, get_fee_rate, get_p, get_y, try_get_y_seeded, try_solve_reserve_d,
+        cardano_y_seed, get_fee_rate, get_p, get_xcp, get_y, get_y_seeded, try_dy_at_y, try_get_dy,
+        try_get_y, try_get_y_seeded, try_solve_reserve_d,
     },
     cryptoswap_verified::{root_residual, try_get_d_verified},
     effective_state::{
@@ -18,38 +22,74 @@ use super::{
     Bracket, State,
 };
 
+/// A pair holding what its ramp and its committed spot read.
+fn pair(a: &[U256]) -> super::super::State {
+    let uint = |i: usize| a[i].to::<u64>();
+    let pair = Pair {
+        initial_ann: uint(0),
+        initial_gamma: uint(1),
+        initial_a_gamma_time: uint(2),
+        future_ann: uint(3),
+        future_gamma: uint(4),
+        future_a_gamma_time: uint(5),
+        invariant_d: a[6],
+        invariant_d_ann: uint(7),
+        invariant_d_gamma: uint(8),
+        precision0: uint(11),
+        precision1: uint(12),
+        price_scale: a[13],
+        ..Default::default()
+    };
+    let token =
+        [a[9], a[10]].map(|pricing_reserve| Token { pricing_reserve, ..Default::default() });
+    super::super::State { pair, token, ..Default::default() }
+}
+
 /// The outputs of a function of the source, every argument and output a word, structs field by
 /// field.
 fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
     let flag = |i: usize| !a[i].is_zero();
     let solved = |(x, ok): (U256, bool)| vec![x, U256::from(ok)];
+    let curve = || State {
+        ann: a[0],
+        gamma: a[1],
+        price_scale: a[2],
+        d: a[3],
+        precision0: a[4],
+        precision1: a[5],
+        reserve0: a[6],
+        reserve1: a[7],
+    };
     let point = |(ok, x0, x1): (bool, U256, U256)| vec![U256::from(ok), x0, x1];
     Ok(match function {
         "cbrtWad" => vec![cbrt_wad(a[0])],
+        "divUp" => vec![div_up(a[0], a[1])?],
+        "expWad" => vec![exp_wad(a[0])?],
+        "fullMulDivUp" => vec![full_mul_div_up(a[0], a[1], a[2])?],
         "lnWad" => vec![ln_wad(a[0])?],
+        "log2" => vec![log2(a[0])],
         "mulDivUp" => vec![mul_div_up(a[0], a[1], a[2])?],
+        "rawSub" => vec![raw_sub128(a[0], a[1])],
         "sqrtWad" => vec![sqrt_wad(a[0])],
+        "toInt128" => vec![to_int128(a[0])?],
+        "toInt256" => vec![to_int256(a[0])?],
         "toUint64" => vec![U256::from(to_uint64(a[0])?)],
         "toUint128" => vec![to_uint128(a[0])?],
         "_cardanoYSeed" => vec![cardano_y_seed(a[0], a[1], a[2], a[3])?],
         "_getFeeRate" => vec![get_fee_rate(a[0], a[1], a[2], a[3], a[4])?],
         "_getY" => vec![get_y(a[0], a[1], a[2], a[3])?],
+        "_getYSeeded" => vec![get_y_seeded(a[0], a[1], a[2], a[3], a[4])?],
         "_getP" => vec![get_p(a[0], a[1], a[2], a[3], a[4])?],
         "_rootResidual" => {
             vec![root_residual(a[0], a[1], a[2], a[3], a[4], flag(5), a[6].to::<u64>())]
         }
         "_tryGetDVerified" => solved(try_get_d_verified(a[0], a[1], a[2], a[3], a[4])?),
+        "_tryGetY" => solved(try_get_y(a[0], a[1], a[2], a[3])?),
         "_tryGetYSeeded" => solved(try_get_y_seeded(a[0], a[1], a[2], a[3], a[4])?),
-        "_trySolveReserveD" => solved(try_solve_reserve_d(&State {
-            ann: a[0],
-            gamma: a[1],
-            price_scale: a[2],
-            d: a[3],
-            precision0: a[4],
-            precision1: a[5],
-            reserve0: a[6],
-            reserve1: a[7],
-        })?),
+        "_trySolveReserveD" => solved(try_solve_reserve_d(&curve())?),
+        "tryGetDy" => solved(try_get_dy(&curve(), a[8].to(), a[9].to(), a[10])?),
+        "_tryDyAtY" => solved(try_dy_at_y(&curve(), a[8].to(), a[9].to(), a[10], a[11])?),
+        "_getXcp" => vec![get_xcp(a[0], a[1])?],
         "_solveDAndSpot" => {
             let (status, d, spot) = solve_d_and_spot(a[0], a[1], a[2], a[3], U256::ZERO)?;
             vec![U256::from(status as u8), d, spot]
@@ -87,6 +127,17 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         }
         "_tryReconstructForCredit" => point(try_reconstruct_for_credit(a[0], a[1], a[2], a[3])?),
         "_tryReconstructForDebt" => point(try_reconstruct_for_debt(a[0], a[1], a[2], a[3])?),
+        "currentAGammaAndD" => {
+            let ((ann, gamma, d), _) =
+                pair(a).call(a[14].to(), |call| call.current_a_gamma_and_d())?;
+            vec![ann, gamma, d]
+        }
+        // the spot alone
+        "spotWadAndD" => vec![
+            pair(a)
+                .call(a[15].to(), |call| call.spot_wad())?
+                .0,
+        ],
         _ => vec![],
     })
 }

@@ -58,6 +58,8 @@ mod tests {
 
     /// The largest input EV/WETH accepts at that block.
     const TOP: u128 = 29820195981163480216152;
+    /// The first input halving asks.
+    const HALF: u128 = u128::MAX >> 1;
     /// The input halving stops at on a pair that accepts everything up to it.
     const HALVED: u128 = (1 << 20) - 1;
     /// The input the first bisection step then asks.
@@ -69,6 +71,7 @@ mod tests {
     #[case::everything(&[(1, u128::MAX)], Some(u128::MAX))]
     #[case::nothing(&[(0, 0)], None)]
     #[case::one_wei(&[(1, 1)], Some(1))]
+    #[case::the_first_half(&[(HALF - 1, HALF)], Some(HALF - 1))]
     #[case::a_hole_at_the_bottom(&[(17, 17), (101, 200)], Some(199))]
     #[case::ev_weth(&[(1, TOP - 10), (TOP - 8, TOP - 5), (TOP - 1, TOP)], Some(TOP - 11))]
     #[case::an_isolated_edge(&[(1, HALVED), (STEP, STEP)], Some(STEP))]

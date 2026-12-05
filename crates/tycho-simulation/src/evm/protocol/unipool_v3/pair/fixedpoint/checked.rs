@@ -3,8 +3,8 @@
 //! reverts with `Panic(0x11)`; a division or modulo by zero reverts with `Panic(0x12)`. Each
 //! function is one operator of one expression: a Solidity expression `a * b / c` is `div(mul(a,
 //! b)?, c)?`, in that order, never fused. The deployment is compiled through via-IR, which
-//! evaluates a binary operator's left operand before its right one: a port writes the left operand'
-//! s `?` first.
+//! evaluates a binary operator's left operand before its right one: a port writes the `?` of the
+//! left operand first.
 //!
 //! An `unchecked` block wraps instead: its operators are [`super::evm`]'s, and the porting code
 //! says so.
@@ -132,10 +132,16 @@ pub fn sgt(x: U256, y: U256) -> bool {
 mod tests {
     use super::*;
 
-    /// `type(int256).min` has no opposite.
+    /// What no recorded swap overflows. `type(int256).min` has no opposite.
     #[test]
-    fn test_the_smallest_int256() {
+    fn test_the_ends_of_the_types() {
+        assert_eq!(add128(MAX_UINT128 - U256::ONE, U256::ONE), Ok(MAX_UINT128));
+        assert_eq!(add128(MAX_UINT128, U256::ONE), Err(OVERFLOW));
         let (min, minus_one) = (evm::MIN_INT256, U256::MAX);
+        assert_eq!(neg(min), Err(OVERFLOW));
+        assert_eq!(sadd(min, minus_one), Err(OVERFLOW));
+        assert_eq!(ssub(min, U256::ONE), Err(OVERFLOW));
+        assert_eq!(sdiv(min, U256::ZERO), Err(DIV_BY_ZERO));
         assert_eq!(smul(min, U256::ONE), Ok(min));
         assert_eq!(smul(min, minus_one), Err(OVERFLOW));
         assert_eq!(sdiv(min, U256::ONE), Ok(min));
