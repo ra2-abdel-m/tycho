@@ -12,15 +12,15 @@ use super::{
 
 impl Call<'_> {
     /// Splits the whole-input fee and commits the sweep's residual: the free-reserve gate on the
-    /// curve leg, the protocol fee to the in side's pot, then both curve legs. `net` is the input
-    /// past the fee, as `_swap` computed it.
+    /// curve leg, the protocol fee to the in side's pot, then both curve legs, at the fee rate
+    /// `_swap` resolved.
     ///
     /// port of UniPoolPairSwap._applyFeesAndResidual (UniPoolPairSwap.sol:538).
     pub fn apply_fees_and_residual(
         &mut self,
         is_token0_out: bool,
         amount_in: U256,
-        net: U256,
+        total_swap_fee_pips: U256,
         sw: &SweepResult,
     ) -> Result<()> {
         let (token_out, token_in) = (Side::of(is_token0_out), Side::of(!is_token0_out));
@@ -34,6 +34,8 @@ impl Call<'_> {
         // protocolFee_ = amountIn.mulDivUnchecked(s.protocolSwapFeePips, PIPS)
         let protocol_fee =
             fp::mul_div_unchecked(amount_in, word(self.s.pair.protocol_swap_fee_pips), PIPS)?;
+        // uint256 net = uint256(amountIn) * (PIPS - totalSwapFeePips) / PIPS, as _swap computed it
+        let net = fp::div(fp::mul(amount_in, fp::sub(PIPS, total_swap_fee_pips)?)?, PIPS)?;
         // lpFee_ = (uint256(amountIn) - protocolFee_ - net - sw.makerFeeReserved).toUint128()
         let lp_fee =
             fp::sub(fp::sub(fp::sub(amount_in, protocol_fee)?, net)?, sw.maker_fee_reserved)?;

@@ -73,7 +73,7 @@ impl Call<'_> {
         if amount_out.is_zero() {
             return Err(Revert::UniPoolPairInsufficientOutput);
         }
-        self.apply_fees_and_residual(is_token0_out, amount_in, net, &sw)?;
+        self.apply_fees_and_residual(is_token0_out, amount_in, total_swap_fee_pips, &sw)?;
 
         let (token_out, token_in) = self
             .s
