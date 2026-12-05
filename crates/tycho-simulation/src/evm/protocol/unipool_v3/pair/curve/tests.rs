@@ -4,20 +4,23 @@
 use super::{
     super::{
         fixedpoint::{
-            cbrt_wad, div_up, exp_wad, full_mul_div_up, ln_wad, log2, mul_div_up, raw_sub128,
-            sqrt_wad, to_int128, to_int256, to_uint128, to_uint64,
+            cbrt_wad, div_up, exp_wad, full_mul_div_up, ln_wad, log2, mul_div_unchecked,
+            mul_div_up, raw_sub128, sqrt_wad, to_int128, to_int256, to_uint128, to_uint24,
+            to_uint256, to_uint40, to_uint64,
         },
         Pair, Result, Token, U256,
     },
     basis::{solve_d_and_spot, walked_anchor},
     cryptoswap::{
-        cardano_y_seed, get_fee_rate, get_p, get_xcp, get_y, get_y_seeded, try_dy_at_y, try_get_dy,
-        try_get_y, try_get_y_seeded, try_solve_reserve_d,
+        cardano_y_seed, get_dynamic_fee_pips, get_fee_rate, get_p, get_xcp, get_y, get_y_seeded,
+        try_dy_at_y, try_get_d, try_get_dy, try_get_dy_on, try_get_y, try_get_y_seeded,
+        try_solve_reserve_d,
     },
-    cryptoswap_verified::{root_residual, try_get_d_verified},
+    cryptoswap_verified::{root_k, root_residual, try_get_d_verified},
     effective_state::{
-        bracket_hi, bracket_lo, canonical_point, solve_positioning, try_fast_canonical,
-        try_fast_reconstruct, try_reconstruct_for_credit, try_reconstruct_for_debt,
+        bracket_hi, bracket_lo, canonical_bracket, canonical_point, solve_positioning,
+        try_fast_canonical, try_fast_reconstruct, try_reconstruct_for_credit,
+        try_reconstruct_for_debt,
     },
     Bracket, State,
 };
@@ -69,25 +72,35 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         "lnWad" => vec![ln_wad(a[0])?],
         "log2" => vec![log2(a[0])],
         "mulDivUp" => vec![mul_div_up(a[0], a[1], a[2])?],
+        "mulDivUnchecked" => vec![mul_div_unchecked(a[0], a[1], a[2])?],
         "rawSub" => vec![raw_sub128(a[0], a[1])],
         "sqrtWad" => vec![sqrt_wad(a[0])],
         "toInt128" => vec![to_int128(a[0])?],
         "toInt256" => vec![to_int256(a[0])?],
+        "toUint24" => vec![U256::from(to_uint24(a[0])?)],
+        "toUint40" => vec![U256::from(to_uint40(a[0])?)],
+        "toUint256" => vec![to_uint256(a[0])?],
         "toUint64" => vec![U256::from(to_uint64(a[0])?)],
         "toUint128" => vec![to_uint128(a[0])?],
         "_cardanoYSeed" => vec![cardano_y_seed(a[0], a[1], a[2], a[3])?],
         "_getFeeRate" => vec![get_fee_rate(a[0], a[1], a[2], a[3], a[4])?],
+        "_getDynamicFeePips" => {
+            vec![get_dynamic_fee_pips(&curve(), a[8].to(), a[9], a[10], a[11], a[12])?]
+        }
         "_getY" => vec![get_y(a[0], a[1], a[2], a[3])?],
         "_getYSeeded" => vec![get_y_seeded(a[0], a[1], a[2], a[3], a[4])?],
         "_getP" => vec![get_p(a[0], a[1], a[2], a[3], a[4])?],
+        "_rootK" => vec![U256::from(root_k(a[0])?)],
         "_rootResidual" => {
             vec![root_residual(a[0], a[1], a[2], a[3], a[4], flag(5), a[6].to::<u64>())]
         }
+        "_tryGetD" => solved(try_get_d(a[0], a[1], a[2], a[3])?),
         "_tryGetDVerified" => solved(try_get_d_verified(a[0], a[1], a[2], a[3], a[4])?),
         "_tryGetY" => solved(try_get_y(a[0], a[1], a[2], a[3])?),
         "_tryGetYSeeded" => solved(try_get_y_seeded(a[0], a[1], a[2], a[3], a[4])?),
         "_trySolveReserveD" => solved(try_solve_reserve_d(&curve())?),
         "tryGetDy" => solved(try_get_dy(&curve(), a[8].to(), a[9].to(), a[10])?),
+        "tryGetDyOn" => solved(try_get_dy_on(&curve(), a[8].to(), a[9].to(), a[10], a[11])?),
         "_tryDyAtY" => solved(try_dy_at_y(&curve(), a[8].to(), a[9].to(), a[10], a[11])?),
         "_getXcp" => vec![get_xcp(a[0], a[1])?],
         "_solveDAndSpot" => {
@@ -95,6 +108,10 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
             vec![U256::from(status as u8), d, spot]
         }
         "_walkedAnchor" => vec![walked_anchor(a[0], a[1], a[2], flag(3))],
+        "_canonicalBracket" => {
+            let (lo, hi, p_lo, p_hi) = canonical_bracket(a[0], a[1], a[2])?;
+            vec![lo, hi, p_lo, p_hi]
+        }
         "bracketLo" => {
             let (lo, y_lo, p_lo) = bracket_lo(a[0], a[1], a[2])?;
             vec![lo, y_lo, p_lo]
