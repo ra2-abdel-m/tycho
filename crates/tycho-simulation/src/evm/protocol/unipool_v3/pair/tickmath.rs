@@ -4,6 +4,7 @@
 
 use super::{
     fixedpoint::{self, evm},
+    revert::PANIC_OVERFLOW,
     Result, Revert, TickGrid, U256,
 };
 
@@ -15,6 +16,10 @@ pub const MAX_PRICE: U256 = ruint::uint!(
 /// `TickMath.PRICE_DIVISOR` (TickMath.sol:33), `FixedPointMathLib.WAD`: the assembly's literal
 /// `1000000000000000000`.
 const PRICE_DIVISOR: U256 = fixedpoint::WAD;
+
+/// `type(int24).min` and `type(int24).max`, the range an int24 operation is checked against.
+const INT24_MIN: i64 = -(1 << 23);
+const INT24_MAX: i64 = (1 << 23) - 1;
 
 /// The int256 word of an `int24` (any `i32`): its two's complement sign-extended to 256 bits, as
 /// Solidity widens an `int24` to `int256` (`tick * lnBase`, TickMath.sol:188) and as the EVM holds
@@ -28,10 +33,29 @@ fn int256(t: i32) -> U256 {
     }
 }
 
-/// The `int24` an in-range `int256` word holds.
+/// An int24 result, or `Panic(0x11)` outside the int24 range.
+fn int24(r: i64) -> Result<i32> {
+    if (INT24_MIN..=INT24_MAX).contains(&r) {
+        i32::try_from(r).map_err(|_outside| Revert::Panic(PANIC_OVERFLOW))
+    } else {
+        Err(Revert::Panic(PANIC_OVERFLOW))
+    }
+}
+
+/// Solidity's checked int24 `a + b`.
+fn add24(a: i32, b: i32) -> Result<i32> {
+    int24(i64::from(a).wrapping_add(i64::from(b)))
+}
+
+/// Solidity's checked int24 `a - b`.
+fn sub24(a: i32, b: i32) -> Result<i32> {
+    int24(i64::from(a).wrapping_sub(i64::from(b)))
+}
+
+/// The explicit `int24(w)` of an `int256` word: its low 24 bits, sign-extended.
 fn low24(w: U256) -> i32 {
-    let [.., a, b, c, d] = w.to_be_bytes::<32>();
-    i32::from_be_bytes([a, b, c, d])
+    let [.., a, b, c] = w.to_be_bytes::<32>();
+    i32::from_be_bytes([a, b, c, 0]) >> 8
 }
 
 /// The grid's lowest price, `PRICE_DIVISOR / lnBase` (the assembly's `div`: 0 for `lnBase` 0).
@@ -58,8 +82,8 @@ pub fn price_at_tick(tick: i32, grid: TickGrid) -> Result<U256> {
     fixedpoint::exp_wad(fixedpoint::smul(int256(tick), ln_base)?)
 }
 
-/// The tick of a price, `ln(price)/lnBase` rounded up when `round_up` (`TickMath.Rounding.Up`,
-/// ordinal 0) and down otherwise (`Rounding.Down`, ordinal 1), within `[minTick, maxTick]`.
+/// The tick of a price, `ln(price)/lnBase` rounded down (`TickMath.Rounding.Down`), within
+/// `[minTick, maxTick]`.
 ///
 /// port of TickMath._calcTickAtPrice (TickMath.sol:196).
 fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
@@ -101,7 +125,7 @@ fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
     // settle it
     if exp_at(tick, ln_base)? > price {
         if tick > min_tick {
-            tick -= 1;
+            tick = sub24(tick, 1)?;
         }
         return Ok(tick);
     }
@@ -110,9 +134,9 @@ fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
     if tick == max_tick {
         return Ok(tick);
     }
-    let next_price = exp_at(tick + 1, ln_base)?;
+    let next_price = exp_at(add24(tick, 1)?, ln_base)?;
     if next_price <= price {
-        tick += 1;
+        tick = add24(tick, 1)?;
     }
     Ok(tick)
 }
@@ -147,7 +171,7 @@ pub fn tick_at_price_adjusted(
     // if (unadjustedPrice < TickMath._minPrice(grid)) return TickMath._minTick(grid) - 1: a checked
     // int24 step
     if unadjusted_price < min_price(grid) {
-        return Ok(grid.min_tick - 1);
+        return sub24(grid.min_tick, 1);
     }
     tick_at_price(unadjusted_price, grid)
 }
