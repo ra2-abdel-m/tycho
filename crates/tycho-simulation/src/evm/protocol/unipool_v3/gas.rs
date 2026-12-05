@@ -9,22 +9,24 @@
 //! target.
 //!
 //! The port counts the steps whose number varies between swaps; each costs a constant. A solve of
-//! the curve costs its steps, each kind its own, and a lookup of the spot cache that misses costs
-//! the solve it runs again. The read of the order book's budgets and a word a fill writes from zero
-//! were measured on their own call frames, a cell's booking on the flip library's, scaled down to
-//! their median. The others were fitted on 12,983 swaps traced on 408 states of the three pairs
-//! (live ones, after trades, with orders and liquidity cells around the price, with loans, and
-//! later swaps of a transaction) by least squares of the relative error, an estimate over the
-//! measure weighing twice one under it: where the estimate misses, it reads low rather than high.
+//! the curve costs its steps, each kind its own. The read of the order book's budgets and a word a
+//! fill writes from zero were measured on their own call frames, a cell's booking on the flip
+//! library's, scaled down to their median. The others were fitted on 31,711 swaps traced on 695
+//! states of the three pairs (live ones, after trades, with orders and liquidity cells around the
+//! price, with loans on one side or both, due or not, and later swaps of a transaction) by least
+//! squares of the relative error, each kind of state, each pair and each direction of a later swap
+//! weighing alike, an estimate over the measure weighing six times one under it for a swap's own
+//! steps, three times for what a later swap saves: where the estimate misses, it reads low.
 //!
-//! On 9,841 first swaps of 202 other states, the median error is -0.15%, half of the estimates are
-//! within 0.9% and 9 in 10 within 2.4%; none is more than 6% under or 7% over. By pair and kind of
-//! state, the median goes from -1.2% to +0.6%.
+//! On 5,562 first swaps of 88 other states, the median error is -0.4%, half of the estimates are
+//! within 0.8% and 9 in 10 within 2.3%; none is more than 7% under or 6% over. By pair and kind of
+//! state, the median goes from -1.7% to +0.3%.
 //!
-//! A later swap saves what the first one warmed, more when it walks the order book, reads its
-//! budgets or checks loans, as the first one most often did too. Of 2,392 later swaps, the median
-//! error is -1.3% and half are within 2.7%; one reaching a book the first swap left cold reads up
-//! to 26% low.
+//! A later swap saves what the first one warmed: more when it walks the order book, reads its
+//! budgets or checks loans, as the first one most often did too, and less the more it prices the
+//! curve. Of 1,364 later swaps, the median error is -1.0% and half are within 2.1%; those back the
+//! other way read 2.5% low at the median, one reaching a book the first swap left cold up to 21%
+//! low.
 
 use std::cell::Cell;
 
@@ -266,31 +268,38 @@ pub(super) fn counted<T>(swap: impl FnOnce() -> T) -> (T, Work) {
 }
 
 /// The accrual, the commit and both token transfers.
-const SWAP: u64 = 39_500;
+const SWAP: u64 = 32_550;
 /// What a later swap of the same transaction on the pair saves: the storage the first one warmed.
-const WARM: u64 = 73_800;
+const WARM: u64 = 82_420;
 /// What a later swap that walks the order book saves on top: the first one walked it too.
-const WARM_WALK: u64 = 4_400;
+const WARM_WALK: u64 = 5_650;
 /// What a later swap that reads the order book's budgets saves on top: the first one read them
 /// too, most often.
-const WARM_BOOK: u64 = 45_600;
+const WARM_BOOK: u64 = 43_290;
 /// What a later swap on a pair holding loans saves on top: the first one checked them too.
-const WARM_LOANS: u64 = 36_200;
-const SPOT_LOOKUP: u64 = 20_100;
-const SPOT_MISS: u64 = 69_900;
-const SOLVE: u64 = 3_000;
-const D_STEP: u64 = 3_000;
-const Y_STEP: u64 = 1_800;
-const CUBIC_SEED: u64 = 10_400;
-const TARGET_POINT: u64 = 4_200;
-const DYNAMIC_FEE: u64 = 7_800;
+const WARM_LOANS: u64 = 14_010;
+/// What it saves for each side holding loans: the first one priced its lending tick too.
+const WARM_LOAN_SIDE: u64 = 17_150;
+/// What each lookup of the spot cache costs a later swap on top: the more it prices the curve,
+/// the more of its path the first one left cold, as on a swap back the other way.
+const LATER_LOOKUP: u64 = 6_270;
+const SPOT_LOOKUP: u64 = 17_300;
+/// A first swap misses twice, three times when it liquidates loans, a later one once: the price
+/// of a miss is mostly what a liquidation costs on top of its ticks.
+const SPOT_MISS: u64 = 73_520;
+const SOLVE: u64 = 3_720;
+const D_STEP: u64 = 3_200;
+const Y_STEP: u64 = 1_680;
+const CUBIC_SEED: u64 = 11_350;
+const TARGET_POINT: u64 = 4_010;
+const DYNAMIC_FEE: u64 = 8_380;
 const BUDGETS: u64 = 25_100;
-const BOOK: u64 = 19_000;
-const BOUNDARY: u64 = 23_200;
-const ORDER_TICK: u64 = 11_700;
-const CLOSE: u64 = 34_600;
-const DRAIN: u64 = 21_800;
-const PARTIAL: u64 = 30_100;
+const BOOK: u64 = 19_470;
+const BOUNDARY: u64 = 15_360;
+const ORDER_TICK: u64 = 11_910;
+const CLOSE: u64 = 33_400;
+const DRAIN: u64 = 20_910;
+const PARTIAL: u64 = 24_580;
 const FILL_WORD: u64 = 20_300;
 /// The first booking of a swap: the flip's library is cold.
 const FLIP: u64 = 12_800;
@@ -298,11 +307,11 @@ const BOOKING: u64 = 19_100;
 const JOIN: u64 = 6_800;
 const FRESH_WORD: u64 = 15_700;
 const BITMAP_WORD: u64 = 26_400;
-const LOAN_TICK: u64 = 41_000;
-const WALK: u64 = 3_100;
-const COLLECTED: u64 = 1_200;
-const LENT_LEG: u64 = 5_900;
-const LOAN_SIDE: u64 = 18_600;
+const LOAN_TICK: u64 = 39_200;
+const WALK: u64 = 3_900;
+const COLLECTED: u64 = 1_160;
+const LENT_LEG: u64 = 5_090;
+const LOAN_SIDE: u64 = 19_290;
 
 /// The part of a swap's gas its bookings of liquidity cells' shares cost, the call frames of the
 /// flip's library: measured on those frames.
@@ -346,8 +355,9 @@ pub(super) fn swap_gas(work: Work, later: bool) -> u64 {
     let warm = WARM +
         WARM_WALK * u64::from(work.walks) +
         WARM_BOOK * u64::from(work.budgets != 0) +
-        WARM_LOANS * u64::from(work.loan_sides != 0);
-    gas.saturating_sub(warm)
+        WARM_LOANS * u64::from(work.loan_sides != 0) +
+        WARM_LOAN_SIDE * u64::from(work.loan_sides);
+    (gas + LATER_LOOKUP * u64::from(work.spot_lookups)).saturating_sub(warm)
 }
 
 #[cfg(test)]
@@ -604,8 +614,9 @@ mod tests {
     }
 
     /// A later swap saves what the first one warmed, more when it walks the order book, more again
-    /// when it reads the book's budgets, and more on a pair holding loans; a walk costs its ticks
-    /// too, and the first booking of a swap pays for the flip's library once.
+    /// when it reads the book's budgets, and more on a pair holding loans, for each side holding
+    /// them; each lookup of the spot cache costs it more. A walk costs its ticks too, and the first
+    /// booking of a swap pays for the flip's library once.
     #[test]
     fn test_a_later_swap_saves_more_on_the_order_book_and_the_loans() {
         let curve = Work {
@@ -616,22 +627,25 @@ mod tests {
             y_steps: 10,
             ..Work::default()
         };
-        assert_eq!(swap_gas(curve, false) - swap_gas(curve, true), WARM);
+        let saved = WARM - 2 * LATER_LOOKUP;
+        assert_eq!(swap_gas(curve, false) - swap_gas(curve, true), saved);
+        let back = Work { spot_lookups: 3, ..curve };
+        assert_eq!(swap_gas(back, true) - swap_gas(curve, true), SPOT_LOOKUP + LATER_LOOKUP);
         let walk = Work { walks: 1, collected: 3, ..curve };
         assert_eq!(swap_gas(walk, false) - swap_gas(curve, false), WALK + 3 * COLLECTED);
-        assert_eq!(swap_gas(walk, false) - swap_gas(walk, true), WARM + WARM_WALK);
+        assert_eq!(swap_gas(walk, false) - swap_gas(walk, true), saved + WARM_WALK);
         let book = Work { budgets: 1, books: 1, order_ticks: 1, partials: 1, ..walk };
-        assert_eq!(swap_gas(book, false) - swap_gas(book, true), WARM + WARM_WALK + WARM_BOOK);
+        assert_eq!(swap_gas(book, false) - swap_gas(book, true), saved + WARM_WALK + WARM_BOOK);
         let one = Work { bookings: 1, ..book };
         let two = Work { bookings: 2, ..book };
         assert_eq!(swap_gas(one, false) - swap_gas(book, false), FLIP + BOOKING);
         assert_eq!(swap_gas(two, false) - swap_gas(one, false), BOOKING);
         let lent = Work { lent_legs: 2, loan_sides: 1, ..book };
         assert_eq!(swap_gas(lent, false) - swap_gas(book, false), 2 * LENT_LEG + LOAN_SIDE);
-        let warm = WARM + WARM_WALK + WARM_BOOK + WARM_LOANS;
+        let warm = saved + WARM_WALK + WARM_BOOK + WARM_LOANS + WARM_LOAN_SIDE;
         assert_eq!(swap_gas(lent, false) - swap_gas(lent, true), warm);
         let loans = Work { loan_sides: 2, ..lent };
-        assert_eq!(swap_gas(loans, false) - swap_gas(loans, true), warm);
+        assert_eq!(swap_gas(loans, false) - swap_gas(loans, true), warm + WARM_LOAN_SIDE);
         assert_eq!(swap_gas(Work::default(), true), 0);
     }
 
@@ -666,7 +680,7 @@ mod tests {
             lent_legs: 1,
             loan_sides: 2,
         };
-        assert_eq!(swap_gas(every, false), 813_000);
-        assert_eq!(swap_gas(every, true), 653_000);
+        assert_eq!(swap_gas(every, false), 797_300);
+        assert_eq!(swap_gas(every, true), 636_440);
     }
 }
