@@ -12,7 +12,7 @@ use super::{
     execmath::{
         self, MIN_ENTRY_FACTOR, RESCALE_FLOOR, SLOT_DRAINED, SLOT_FRESH, SLOT_OPEN, SLOT_POT,
     },
-    fixedpoint::{self as fp, BPS, PIPS, RAY, WAD},
+    fixedpoint::{self as fp, BPS, MAX_UINT160, PIPS, RAY, WAD},
     revert::{PANIC_ARRAY_INDEX, PANIC_OVERFLOW},
     slot, supplyindex, tickmath, Call, ExecBucket, Result, Revert, Side, TickGrid, U256,
 };
@@ -540,7 +540,7 @@ impl Call<'_> {
         // a LENT sub-bucket consumed whole leaves no member resting: its whole custody mirror
         // leaves with the fill
         if is_lent && f.fully_consumed {
-            o.custody_debit = bucket.filled_yield_value;
+            o.custody_debit = bucket.custody();
         }
         // SUB-QUANTUM GUARD: a LENT dust fill consuming no whole supply share is skipped, the wall
         // stays resting
@@ -658,7 +658,7 @@ impl Call<'_> {
             if f.fresh {
                 // a FRESH pot keeps no proceeds: the fill writes the custody, factor and scale its
                 // tag carried
-                bucket.write_fresh_custody(o.custody_debit);
+                bucket.write_fresh_custody(o.custody_debit)?;
                 (bucket.remaining_factor, bucket.scale) = (fp::to_uint128(f.new_factor)?, 0);
                 sub.tag = SLOT_OPEN | SLOT_POT;
             } else {
@@ -769,7 +769,7 @@ impl Call<'_> {
         let t = self.s.token_mut(side);
         // uint160(uint256(token.totalSupplyShares).zeroFloorSub(shares)): never above the uint160
         // it came from
-        t.total_supply_shares = fp::zero_floor_sub(t.total_supply_shares, shares);
+        t.total_supply_shares = fp::zero_floor_sub(t.total_supply_shares, shares) & MAX_UINT160;
     }
 
     /// Collects the populated ticks of the side's grid, best price first (ascending from `minTick`
@@ -1149,7 +1149,7 @@ fn lent_delivery_cap(bucket: &ExecBucket, o: &OrderFill, p: &Pass, factor: U256)
                 o,
                 p,
                 resting_growth,
-                fp::zero_floor_sub(bucket.filled_yield_value, resting_principal),
+                fp::zero_floor_sub(bucket.custody(), resting_principal),
             )?
         };
         cap = fp::min(cap, capacity_cap);
@@ -1429,7 +1429,7 @@ fn growth_free_capacity_cap(bucket: &ExecBucket, value: U256, room: U256) -> Res
     }
     // a whole consume debits the whole custody mirror: a room short of it stops one unit under the
     // value
-    if room >= bucket.filled_yield_value {
+    if room >= bucket.custody() {
         Ok(room)
     } else {
         fp::sub(value, U256::ONE)
