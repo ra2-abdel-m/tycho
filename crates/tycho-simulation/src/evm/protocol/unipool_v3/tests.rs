@@ -618,11 +618,12 @@ fn test_gas_of_books_mixing_cells_and_orders_is_close_to_the_traced_calls() {
     }
 }
 
-/// Later swaps of a transaction that fill orders the first one did not reach, against the pair's
-/// call traced inside the route: they read the book cold, which the estimate prices as a first swap
-/// that reached it would leave it, warm, and are at most 20% under.
+/// Later swaps of a transaction against the pair's call traced inside the route: one on a pair
+/// holding loans, which the first one checked and liquidated, and one filling orders the first one
+/// did not reach. That one reads the book cold, which the estimate prices as a first swap that
+/// reached it would leave it, warm: none is more than 20% under.
 #[test]
-fn test_gas_of_a_later_swap_reaching_the_book_is_close_to_the_traced_call() {
+fn test_gas_of_later_swaps_is_close_to_the_traced_calls() {
     for (name, pair, case) in traced() {
         for TracedLater(
             timestamp,
