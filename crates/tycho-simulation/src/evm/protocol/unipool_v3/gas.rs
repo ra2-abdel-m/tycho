@@ -555,4 +555,34 @@ mod tests {
         assert_eq!(swap_gas(lent, false) - swap_gas(book, false), 2 * LENT_LEG + LOAN_SIDE);
         assert_eq!(swap_gas(Work::default(), true), 0);
     }
+
+    /// The gas of a swap that runs every step the port counts, first and later in its transaction:
+    /// the fitted prices, pinned, which only a refit changes.
+    #[test]
+    fn test_a_swap_running_every_step_costs_the_fitted_prices() {
+        let every = Work {
+            spot_lookups: 3,
+            solves: 5,
+            iterations: 40,
+            budgets: 1,
+            books: 1,
+            boundaries: 1,
+            order_ticks: 2,
+            closes: 1,
+            drains: 1,
+            partials: 1,
+            fill_words: 2,
+            bookings: 2,
+            joins: 1,
+            fresh_words: 2,
+            bitmap_words: 1,
+            loan_ticks: 1,
+            walks: 1,
+            collected: 6,
+            lent_legs: 1,
+            loan_sides: 2,
+        };
+        assert_eq!(swap_gas(every, false), 800_300);
+        assert_eq!(swap_gas(every, true), 638_400);
+    }
 }
