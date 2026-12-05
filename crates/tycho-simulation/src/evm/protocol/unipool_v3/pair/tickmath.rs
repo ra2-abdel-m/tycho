@@ -86,7 +86,7 @@ pub fn price_at_tick(tick: i32, grid: TickGrid) -> Result<U256> {
 /// `[minTick, maxTick]`.
 ///
 /// port of TickMath._calcTickAtPrice (TickMath.sol:196).
-fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
+pub fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
     // lnBase (bits 0-63), minTick (bits 64-87), maxTick (bits 88-111); minPrice := div(1e18,
     // lnBase)
     let ln_base = U256::from(grid.ln_base);

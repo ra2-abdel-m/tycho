@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The curve's math against the deployed code's answers, on steps that recorded swaps rarely take.
+//! The curve's and the ticks' math against the deployed code's answers, on steps that recorded
+//! swaps rarely take.
 
 use super::{
     super::{
@@ -8,7 +9,8 @@ use super::{
             mul_div_up, raw_sub128, sqrt_wad, to_int128, to_int256, to_uint128, to_uint24,
             to_uint256, to_uint40, to_uint64,
         },
-        Pair, Result, Token, U256,
+        tickmath::{tick_at_price, tick_at_price_adjusted},
+        Pair, Result, TickGrid, Token, U256,
     },
     basis::{
         apply_execution_basis, basis_in_domain, execution_pick, get_p_on_cached_d,
@@ -52,9 +54,16 @@ fn pair(a: &[U256]) -> super::super::State {
 }
 
 /// The outputs of a function of the source, every argument and output a word, structs field by
-/// field.
+/// field, a grid as its three fields, an `int24` as its `int256` word.
 fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
     let flag = |i: usize| !a[i].is_zero();
+    let int24 = |i: usize| i32::try_from(a[i].as_limbs()[0].cast_signed()).unwrap();
+    let grid =
+        |i: usize| TickGrid { ln_base: a[i].to(), min_tick: int24(i + 1), max_tick: int24(i + 2) };
+    let tick = |t: i32| {
+        let magnitude = U256::from(t.unsigned_abs());
+        vec![if t < 0 { magnitude.wrapping_neg() } else { magnitude }]
+    };
     let solved = |(x, ok): (U256, bool)| vec![x, U256::from(ok)];
     let curve = || State {
         ann: a[0],
@@ -169,6 +178,8 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
             let (ok, x0, x1, p) = try_fast_reconstruct(a[0], a[1], a[2], a[3], flag(4), a[5])?;
             vec![U256::from(ok), x0, x1, p]
         }
+        "TickMath._calcTickAtPrice" => tick(tick_at_price(a[0], grid(1))?),
+        "UniPoolPairTicks._calcTickAtPrice" => tick(tick_at_price_adjusted(a[0], a[1], grid(2))?),
         "_tryReconstructForCredit" => point(try_reconstruct_for_credit(a[0], a[1], a[2], a[3])?),
         "_tryReconstructForDebt" => point(try_reconstruct_for_debt(a[0], a[1], a[2], a[3])?),
         "currentAGammaAndD" => {
