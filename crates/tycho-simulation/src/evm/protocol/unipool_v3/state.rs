@@ -489,7 +489,7 @@ mod tests {
     }
 
     /// A target price is refused, whatever the pair: no input is the one that moves its price
-    /// there.
+    /// there. `query_supply_to_price`, which asks `query_pool_swap` for a target price, errs too.
     #[test]
     fn test_pool_target_price_is_refused() {
         let state = streamed(USDC_USDT, 26553131);
@@ -500,7 +500,9 @@ mod tests {
             min_amount_in: None,
             max_amount_in: None,
         };
-        let params = QueryPoolSwapParams::new(usdc, usdt, constraint);
+        let params = QueryPoolSwapParams::new(usdc.clone(), usdt.clone(), constraint);
         assert!(matches!(state.query_pool_swap(&params), Err(SimulationError::FatalError(_))));
+        let supply = state.query_supply_to_price(&usdc, &usdt, [999, 0, 0, 0], [1000, 0, 0, 0]);
+        assert!(matches!(supply, Err(SimulationError::FatalError(_))), "{supply:?}");
     }
 }
