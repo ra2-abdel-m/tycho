@@ -61,7 +61,9 @@ walls' delivery budgets, `UniPoolPairClaim.sol:32-33`). It follows every `Transf
 from or to the pair, and WETH's `Deposit` and `Withdrawal`, through
 `tycho_substreams::balances::extract_balance_deltas_from_tx`. Every transaction of a block is read,
 since a plain transfer to the pair moves its `balanceOf` without calling it; the pair lookups are
-cached per block.
+cached per block. A transfer from the pair to itself, which anyone can make with
+`transferFrom(pair, pair, 0)`, is one delta of zero: the balance store refuses two deltas of a pair
+and token at one log.
 
 What would move a balance without such a log, not handled: a token that rebases or charges a fee
 on transfer (USDC, USDT, WETH, USD₮0 and EV do neither today); Ethereum USDT's `destroyBlackFunds`,
