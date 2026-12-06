@@ -29,9 +29,6 @@ contract UniPoolV3ExecutorExposed is UniPoolV3Executor {
     }
 }
 
-// The factory, at the same address on Ethereum and Arbitrum.
-address constant FACTORY = 0x4bD8A625EcF080Ba815bAeC7107CCc0021A25b85;
-
 contract UniPoolV3ExecutorTest is Constants, TestUtils {
     using SafeERC20 for IERC20;
 
@@ -42,7 +39,9 @@ contract UniPoolV3ExecutorTest is Constants, TestUtils {
 
     function setUp() public {
         vm.createSelectFork(vm.rpcUrl("ethereum"), 26542967);
-        executor = new UniPoolV3ExecutorExposed(FACTORY);
+        executor = new UniPoolV3ExecutorExposed(
+            executorDeploymentArgs("ethereum", "unipool_v3")[0]
+        );
     }
 
     function testConstructorRejectsZeroFactory() public {
@@ -171,17 +170,22 @@ contract UniPoolV3ExecutorTest is Constants, TestUtils {
     }
 }
 
-/// @dev Bob's swaps through the calldata the Rust encoder writes, the executor placed where
-/// config/test_executor_addresses.json names it.
+/// @dev Bob's swaps through the router, with the executor config/executor_deployments.json deploys
+/// on the test's chain, placed where config/test_executor_addresses.json names it for the calldata
+/// the Rust encoder writes.
 abstract contract TychoRouterForUniPoolV3TestBase is TychoRouterTestSetup {
     using SafeERC20 for IERC20;
 
+    address internal executorAddr;
+
     function setUp() public override {
         super.setUp();
+        string memory chain = getChain();
+        executorAddr = testExecutorAddress(chain, "unipool_v3");
         deployExecutorAt(
             "UniPoolV3Executor.sol:UniPoolV3Executor",
-            abi.encode(FACTORY),
-            address(uint160(uint256(keccak256("tycho.test.UniPoolV3Executor"))))
+            abi.encode(executorDeploymentArgs(chain, "unipool_v3")[0]),
+            executorAddr
         );
     }
 
@@ -208,6 +212,10 @@ abstract contract TychoRouterForUniPoolV3TestBase is TychoRouterTestSetup {
 }
 
 contract TychoRouterForUniPoolV3Test is TychoRouterForUniPoolV3TestBase {
+    function getChain() public pure override returns (string memory) {
+        return "ethereum";
+    }
+
     function getForkBlock() public pure override returns (uint256) {
         return 26542967;
     }
