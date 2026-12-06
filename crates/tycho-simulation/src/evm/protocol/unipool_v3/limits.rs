@@ -3,7 +3,8 @@
 //! The pair's acceptance is not monotone in the input. Near the top, EV/WETH selling EV at Arbitrum
 //! block 529476092 accepts 29820195981163480216147, refuses the next three inputs and accepts the
 //! two after them (`eth_call` of `swapWithHint`); at the bottom, a pair can refuse an input between
-//! two it accepts. So a bisection ends at an edge, not always at the largest accepted input.
+//! two it accepts. So a bisection ends at an edge, not always at the largest accepted input, and a
+//! search over inputs asks the pair which it takes rather than assume them all taken below a bound.
 
 /// How many inputs below an edge [`max_input`] looks for two consecutive accepted ones.
 const RAGGED_WINDOW: u128 = 256;
@@ -11,32 +12,15 @@ const RAGGED_WINDOW: u128 = 256;
 /// An input near the largest one `accepts` takes, whose successor it takes too:
 ///
 /// 1. the largest `uint128` if it is accepted;
-/// 2. else halving from it to the first accepted input, and bisecting up to an edge: an accepted
-///    input whose successor is refused;
+/// 2. else the edge [`edge_below`] finds under it;
 /// 3. the first two consecutive accepted inputs under the edge, within [`RAGGED_WINDOW`] of it; the
 ///    edge when there are none.
 ///
 /// `None` when halving finds no accepted input.
 pub fn max_input(accepts: impl Fn(u128) -> bool) -> Option<u128> {
-    if accepts(u128::MAX) {
-        return Some(u128::MAX);
-    }
-    let mut refused = u128::MAX;
-    let mut edge = refused >> 1;
-    while edge != 0 && !accepts(edge) {
-        refused = edge;
-        edge >>= 1;
-    }
-    if edge == 0 {
-        return None;
-    }
-    while refused - edge > 1 {
-        let mid = edge + (refused - edge) / 2;
-        if accepts(mid) {
-            edge = mid;
-        } else {
-            refused = mid;
-        }
+    let edge = edge_below(u128::MAX, &accepts)?;
+    if edge == u128::MAX {
+        return Some(edge);
     }
     // whether the input above the candidate is accepted, as the edge is
     let mut above_accepted = true;
@@ -46,6 +30,34 @@ pub fn max_input(accepts: impl Fn(u128) -> bool) -> Option<u128> {
             return Some(candidate);
         }
         above_accepted = accepted;
+    }
+    Some(edge)
+}
+
+/// `top` if `holds` holds there, else an edge under it: halving from `top` to the first input it
+/// holds for, then bisecting up to one it holds for whose successor it does not. `None` when
+/// halving finds none. A hole under the edge, inputs it does not hold for between ones it does,
+/// can end the bisection below the largest input it holds for.
+pub fn edge_below(top: u128, holds: impl Fn(u128) -> bool) -> Option<u128> {
+    if holds(top) {
+        return Some(top);
+    }
+    let mut refused = top;
+    let mut edge = top >> 1;
+    while edge != 0 && !holds(edge) {
+        refused = edge;
+        edge >>= 1;
+    }
+    if edge == 0 {
+        return None;
+    }
+    while refused - edge > 1 {
+        let mid = edge + (refused - edge) / 2;
+        if holds(mid) {
+            edge = mid;
+        } else {
+            refused = mid;
+        }
     }
     Some(edge)
 }
