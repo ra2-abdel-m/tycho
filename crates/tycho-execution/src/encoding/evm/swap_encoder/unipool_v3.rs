@@ -26,9 +26,14 @@ pub struct UniPoolV3SwapEncoder {
 impl SwapEncoder for UniPoolV3SwapEncoder {
     fn new(
         executor_address: Bytes,
-        _chain: Chain,
+        chain: Chain,
         _config: Option<HashMap<String, String>>,
     ) -> Result<Self, EncodingError> {
+        if !matches!(chain, Chain::Ethereum | Chain::Arbitrum) {
+            return Err(EncodingError::FatalError(
+                "UniPool V3 swaps are only supported on Ethereum and Arbitrum".to_string(),
+            ));
+        }
         Ok(Self { executor_address })
     }
 
@@ -146,6 +151,22 @@ mod tests {
     fn test_unipool_v3_refuses_a_token_the_pair_does_not_trade() {
         let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
         assert!(matches!(encode_swap(&swap(USDC, weth)), Err(EncodingError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn test_unipool_v3_encoder_refuses_other_chains() {
+        for chain in [Chain::Ethereum, Chain::Arbitrum] {
+            assert!(UniPoolV3SwapEncoder::new(Bytes::zero(20), chain, None).is_ok(), "{chain}");
+        }
+        for chain in [Chain::Base, Chain::Bsc, Chain::Unichain, Chain::Polygon, Chain::Elysium] {
+            assert!(
+                matches!(
+                    UniPoolV3SwapEncoder::new(Bytes::zero(20), chain, None),
+                    Err(EncodingError::FatalError(_))
+                ),
+                "{chain}"
+            );
+        }
     }
 
     #[test]
