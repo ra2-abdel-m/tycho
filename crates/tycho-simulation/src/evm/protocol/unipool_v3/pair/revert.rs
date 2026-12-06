@@ -22,6 +22,7 @@ pub enum Revert {
     // CryptoSwapMath.sol
     CryptoSwapConvergence,
     CryptoSwapInvalidInput,
+    CryptoSwapInvalidCoin,
     // TickMath.sol
     TickMathInvalidTick,
     TickMathInvalidPrice,

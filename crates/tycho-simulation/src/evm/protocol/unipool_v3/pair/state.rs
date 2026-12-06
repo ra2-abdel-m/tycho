@@ -257,7 +257,8 @@ pub struct ExecBucket {
     pub count: u64,
     pub scale: u64,
     pub output_owed: U256,
-    /// The bucket's custody, held in its side's `order_balance`.
+    /// The bucket's custody, held in its side's `order_balance`; bit 255 is
+    /// `UniPoolPairSlot.PARKED`.
     pub filled_yield_value: U256,
     pub order_fixed_norm: U256,
     pub resting_shares: U256,

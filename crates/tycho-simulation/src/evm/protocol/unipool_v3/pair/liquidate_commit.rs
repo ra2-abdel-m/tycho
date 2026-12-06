@@ -6,8 +6,8 @@ use super::{
     fixedpoint as fp,
     lending_ticks::INT24_MAX,
     liquidate::{
-        dead_supplier_charge, pass_loss, positive, retainable_front, senior_growth, split_pass_cut,
-        surviving_supplier_interest, LiquidationResult, MIN_INT128,
+        dead_supplier_charge, int128_of, low128, low96, pass_loss, positive, retainable_front,
+        senior_growth, split_pass_cut, surviving_supplier_interest, LiquidationResult, MIN_INT128,
     },
     supplyindex, Call, Result, Side, U256,
 };
@@ -22,7 +22,7 @@ impl Call<'_> {
         &mut self,
         last_liq_tick0: i32,
         last_liq_tick1: i32,
-        result: &LiquidationResult,
+        result: &mut LiquidationResult,
     ) -> Result<()> {
         let liq0 = last_liq_tick0 != INT24_MAX;
         let liq1 = last_liq_tick1 != INT24_MAX;
@@ -54,10 +54,12 @@ impl Call<'_> {
         }
         // STEP 3: junior write-downs off the SETTLED ledger
         if liq0 {
-            self.commit_junior_write_down(Side::Token0, true, result)?;
+            let front_loss = self.commit_junior_write_down(Side::Token0, true, result)?;
+            result.front_loss0 = fp::add128(result.front_loss0, front_loss)?;
         }
         if liq1 {
-            self.commit_junior_write_down(Side::Token1, false, result)?;
+            let front_loss = self.commit_junior_write_down(Side::Token1, false, result)?;
+            result.front_loss1 = fp::add128(result.front_loss1, front_loss)?;
         }
         Ok(())
     }
@@ -68,7 +70,8 @@ impl Call<'_> {
     /// port of UniPoolPairLiquidateCommit._settleBorrowedSide (UniPoolPairLiquidateCommit.sol:114).
     fn settle_borrowed_side(&mut self, side: Side, total_amount: U256, last_liquidated_tick: i32) {
         let t = self.s.token_mut(side);
-        t.total_borrowed = fp::zero_floor_sub(t.total_borrowed, total_amount);
+        // uint128(uint256(token.totalBorrowed).zeroFloorSub(totalAmount))
+        t.total_borrowed = low128(fp::zero_floor_sub(t.total_borrowed, total_amount));
         self.s.token_mut(side).lowest_tick = self.find_lowest_tick(side, last_liquidated_tick);
     }
 
@@ -86,8 +89,8 @@ impl Call<'_> {
         seized_shares: U256,
     ) -> Result<()> {
         let t = self.s.token_mut(side);
-        t.lent_collat_total = fp::zero_floor_sub(t.lent_collat_total, lent_seized);
-        let non_lent_seized = fp::zero_floor_sub(seized_collateral, lent_seized);
+        t.lent_collat_total = low128(fp::zero_floor_sub(t.lent_collat_total, lent_seized));
+        let non_lent_seized = low128(fp::zero_floor_sub(seized_collateral, lent_seized));
         let (unrepresented, unrepresented_fraction) =
             supplyindex::unrepresented(lent_seized, seized_shares, self.token(side).supply_index)?;
         // State._creditReserveInflow(collateralToken, uint256(nonLentSeized) + unrepresented,
@@ -104,7 +107,8 @@ impl Call<'_> {
     }
 
     /// One side's phase-3 commit on the settled ledger: the cut settled first, then the front
-    /// write-off, the dead-interest charge and the junior write-down.
+    /// write-off, the dead-interest charge and the junior write-down. The front written off
+    /// (`frontLoss`, a `uint128`).
     ///
     /// port of UniPoolPairLiquidateCommit._commitJuniorWriteDown
     /// (UniPoolPairLiquidateCommit.sol:156).
@@ -113,7 +117,7 @@ impl Call<'_> {
         side: Side,
         is_token0: bool,
         result: &LiquidationResult,
-    ) -> Result<()> {
+    ) -> Result<U256> {
         let debt_before = if is_token0 { result.debt_before0 } else { result.debt_before1 };
         let principal_removed = if is_token0 { result.total_amount0 } else { result.total_amount1 };
         // one post-settle aggregate for every leg
@@ -126,7 +130,7 @@ impl Call<'_> {
     }
 
     /// The front write-off, the dead-interest charge and the junior write-down, then the booking of
-    /// the reserve they moved off the curve beyond the front loss.
+    /// the reserve they moved off the curve beyond the front loss. The front written off.
     ///
     /// port of UniPoolPairLiquidateCommit._chargeAndWriteDown (UniPoolPairLiquidateCommit.sol:182).
     fn charge_and_write_down(
@@ -136,7 +140,7 @@ impl Call<'_> {
         debt_before: U256,
         principal_removed: U256,
         dead_cut: U256,
-    ) -> Result<()> {
+    ) -> Result<U256> {
         let reserve_before = self.token(side).pricing_reserve;
         // front first: the charge is capped at the dead interest the front write-off leaves
         let front_loss = self.write_off_front(side, debt_after)?;
@@ -161,7 +165,8 @@ impl Call<'_> {
             fp::sub(reserve_before, self.token(side).pricing_reserve)?,
             front_loss,
         );
-        self.book_held_reserve(side, held)
+        self.book_held_reserve(side, held)?;
+        Ok(front_loss)
     }
 
     /// Commits `_juniorLoss` to one side's reserve, share and dust ledgers.
@@ -180,12 +185,13 @@ impl Call<'_> {
                 t.supply_index,
             )?;
         let t = self.s.token_mut(side);
-        t.pricing_reserve = capped_reserve;
+        t.pricing_reserve = low128(capped_reserve);
+        let absorbed = low128(absorbed);
         // checked subtractions (uint128, uint160)
         t.reserve_shares = fp::sub(t.reserve_shares, absorbed)?;
         t.total_supply_shares = fp::sub(t.total_supply_shares, absorbed)?;
-        t.reserve_dust = reserve_dust;
-        t.reserve_dust_fraction = reserve_dust_fraction;
+        t.reserve_dust = low128(reserve_dust);
+        t.reserve_dust_fraction = low96(reserve_dust_fraction);
         Ok(())
     }
 
@@ -258,7 +264,7 @@ impl Call<'_> {
         }
         // clamp chain: one depleting reserve across every charge
         let t = self.s.token_mut(side);
-        t.pricing_reserve = fp::zero_floor_sub(t.pricing_reserve, senior_net);
+        t.pricing_reserve = low128(fp::zero_floor_sub(t.pricing_reserve, senior_net));
         Ok(())
     }
 
@@ -279,10 +285,11 @@ impl Call<'_> {
             t.unrealized_interest_cut,
             t.interest_cut_fraction,
         )?;
-        let front_loss = fp::zero_floor_sub(front, retainable);
-        let fronted_after = fp::min(front, retainable);
+        let front_loss = low128(fp::zero_floor_sub(front, retainable));
+        let fronted_after = low128(fp::min(front, retainable));
         if positive(front_signed) {
-            self.s.token_mut(side).fronted_yield = fronted_after;
+            // token.frontedYield = int128(frontedAfter)
+            self.s.token_mut(side).fronted_yield = int128_of(fronted_after);
         }
         Ok(front_loss)
     }
@@ -311,7 +318,8 @@ impl Call<'_> {
         if fp::slt(front, U256::ZERO) && abandoned > released {
             // min(abandoned - released_, uint256(-int256(front)))
             let from_credit = fp::min(fp::sub(abandoned, released)?, fp::neg(front)?);
-            self.s.token_mut(side).fronted_yield = fp::sadd(front, from_credit)?;
+            // token.frontedYield = int128(int256(front) + int256(fromCredit))
+            self.s.token_mut(side).fronted_yield = int128_of(fp::sadd(front, from_credit)?);
             credit_returned = true;
         }
         Ok((released, credit_returned))
@@ -364,7 +372,7 @@ impl Call<'_> {
         // token.unrealizedInterestCut = uint128(cutAfter)
         self.s
             .token_mut(side)
-            .unrealized_interest_cut = cut_after;
+            .unrealized_interest_cut = low128(cut_after);
         Ok(dead_cut)
     }
 }

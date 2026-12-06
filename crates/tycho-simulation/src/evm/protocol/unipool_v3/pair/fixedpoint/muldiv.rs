@@ -80,6 +80,18 @@ pub fn full_mul_div_unchecked(x: U256, y: U256, d: U256) -> U256 {
     )
 }
 
+/// `floor(x·y/d)` on a 256-bit product; `MulDivFailed` when `x·y` overflows or `d == 0`.
+///
+/// port of FixedPointMathLib.mulDiv (FixedPointMathLib.sol:595):
+/// `if iszero(mul(or(iszero(x), eq(div(z, x), y)), d)) revert MulDivFailed(); z := div(z, d)`.
+pub fn mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
+    let (z, overflow) = x.overflowing_mul(y);
+    if overflow || d.is_zero() {
+        return Err(Revert::MulDivFailed);
+    }
+    Ok(div(z, d))
+}
+
 /// `ceil(x·y/d)` on a 256-bit product; `MulDivFailed` when `x·y` overflows or `d == 0`.
 ///
 /// port of FixedPointMathLib.mulDivUp (FixedPointMathLib.sol:610): `z := add(iszero(iszero(mod(z,
@@ -101,6 +113,13 @@ pub fn div_up(x: U256, d: U256) -> Result<U256> {
         return Err(Revert::DivFailed);
     }
     Ok(add(iszero(iszero(rem(x, d))), div(x, d)))
+}
+
+/// [`mul_div`], then the result truncated to its low 128 bits (`uint128(...)`, no check).
+///
+/// port of MathUtils.mulDivUnchecked (MathUtils.sol:35).
+pub fn mul_div_unchecked(x: U256, y: U256, d: U256) -> Result<U256> {
+    Ok(and(mul_div(x, y, d)?, MAX_UINT128))
 }
 
 /// The `uint128` `x − y` of an `unchecked` block: wrapping modulo 2^128.

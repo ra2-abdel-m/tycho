@@ -6,8 +6,11 @@
 //!   liquidity, then only a transfer of USDT to the pair.
 //! - `assets/swaps.json`: transactions of one or more swaps and the pair's answer to each, its
 //!   output or its revert, on states of the pairs and states reached by real calls on a fork.
-//!   `after` is what the transaction left changed.
-//! - `assets/curve.json`: the curve's math, for `pair/curve/tests.rs`.
+//!   `after` is what the transaction left changed, `parked` and `solve` what it left in its
+//!   transient storage, `parked_before` what an earlier call of it left parked. Some transactions
+//!   come without `after`: their source recorded only the answers.
+//! - `assets/curve.json`: the deployed code's answers of the curve's and the pair's pure math, for
+//!   `pair/curve/tests.rs`.
 //! - `assets/gas.json`: swaps on states real calls built, the gas of the pair's call traced (and of
 //!   its flips' frames), and the steps each swap counts.
 //!
@@ -180,11 +183,18 @@ async fn test_a_transfer_to_the_pair_reaches_its_quotes() {
     let after = streamed(USDC_USDT, 26553134).await;
     before.apply_block(&BlockContext::new(26553135, after.timestamp));
     let [usdc, usdt] = tokens(&before);
-    for (state, expected) in [(&before, "21021916640"), (&after, "21021917216")] {
-        let quote = state
-            .get_amount_out(BigUint::from(21_000_000_001u64), &usdc, &usdt)
-            .unwrap();
-        assert_eq!(quote.amount.to_string(), expected);
+    for (amount_in, without, with) in [
+        (1_000_000_007u64, "1001283816", "1001283816"),
+        (9_999_999_967, "10011729172", "10011729518"),
+        (15_000_000_013, "15016473018", "15016473479"),
+        (21_000_000_001, "21021916640", "21021917216"),
+    ] {
+        for (state, expected) in [(&before, without), (&after, with)] {
+            let quote = state
+                .get_amount_out(BigUint::from(amount_in), &usdc, &usdt)
+                .unwrap();
+            assert_eq!(quote.amount.to_string(), expected, "{amount_in} USDC");
+        }
     }
 }
 
@@ -201,6 +211,14 @@ struct Transaction {
     /// The side that comes out, the input, and the pair's answer.
     swaps: Vec<(usize, String, String)>,
     after: Option<HashMap<String, Bytes>>,
+    /// The sides the transaction left parked, in its transient storage, where recorded.
+    parked: Option<[bool; 2]>,
+    /// The sides the transaction had parked before these swaps (an earlier call of the same
+    /// transaction), where it had.
+    parked_before: Option<[bool; 2]>,
+    /// The solve of the curve its transient storage held after it, where recorded: its status, D
+    /// and spot, or none.
+    solve: Option<Vec<String>>,
 }
 
 /// Sets the attributes of `values`, an empty one to zero.
@@ -233,13 +251,18 @@ fn cases() -> Vec<(String, UniPoolV3State, Vec<Transaction>)> {
         .collect()
 }
 
-/// Every recorded swap is answered as the pair answered it, and leaves what the pair left.
+/// Every recorded swap is answered as the pair answered it, and leaves what the pair left, its park
+/// verdict included.
 #[test]
 fn test_swaps_match_the_chain() {
     for (name, pair, transactions) in cases() {
         let tokens = tokens(&pair);
         for (i, transaction) in transactions.iter().enumerate() {
-            let mut state: Box<dyn ProtocolSim> = pair.clone_box();
+            let mut start = pair.clone();
+            if let Some(parked) = transaction.parked_before {
+                start.state.tx.parked = parked;
+            }
+            let mut state: Box<dyn ProtocolSim> = Box::new(start);
             state.apply_block(&BlockContext::new(0, transaction.timestamp));
             for (side, amount_in, answer) in &transaction.swaps {
                 let amount_in = BigUint::from_str(amount_in).unwrap();
@@ -251,15 +274,33 @@ fn test_swaps_match_the_chain() {
                     refused => assert_eq!(refusal(refused), *answer, "{name}, transaction {i}"),
                 }
             }
+            let left = state
+                .as_any()
+                .downcast_ref::<UniPoolV3State>()
+                .unwrap();
             if let Some(after) = &transaction.after {
-                let left = state
-                    .as_any()
-                    .downcast_ref::<UniPoolV3State>()
-                    .unwrap();
                 let mut expected = pair.state.clone();
                 set(&mut expected, after);
                 expected.tx = left.state.tx;
                 assert_eq!(left.state, expected, "after {name}, transaction {i}");
+            }
+            if let Some(parked) = transaction.parked {
+                assert_eq!(left.state.tx.parked, parked, "parked after {name}, transaction {i}");
+            }
+            if let Some(solve) = &transaction.solve {
+                let left_solve = left
+                    .state
+                    .tx
+                    .spot_cache
+                    .map(|c| {
+                        vec![
+                            format!("{:?}", c.status),
+                            c.d.to_string(),
+                            c.live_spot_wad.to_string(),
+                        ]
+                    })
+                    .unwrap_or_default();
+                assert_eq!(&left_solve, solve, "solve after {name}, transaction {i}");
             }
         }
     }
@@ -369,8 +410,27 @@ fn test_spot_price_of_the_best_order(
     #[case] side: usize,
     #[case] amount_in: u64,
 ) {
-    let state = case(name, timestamp);
-    let tokens = tokens(&state);
+    expect_spot_paid(&case(name, timestamp), side, amount_in);
+}
+
+/// A swap passes over a lent order the pair cannot deliver, whatever its size, for the curve: here
+/// the best order, in the state the third recorded transaction on "a surplus advance standing"
+/// left. A small swap pays the curve's price, 0.1% worse than the order's.
+#[test]
+fn test_spot_price_passes_over_an_order_the_pair_cannot_deliver() {
+    let (_, mut state, transactions) = cases()
+        .into_iter()
+        .find(|case| case.0 == "a surplus advance standing")
+        .unwrap();
+    set(&mut state.state, transactions[2].after.as_ref().unwrap());
+    state.apply_block(&BlockContext::new(0, transactions[2].timestamp));
+    expect_spot_paid(&state, 0, 1_000_003);
+}
+
+/// The spot price is what a swap of `amount_in` taking out the `side` token pays, to 0.001%, and no
+/// more.
+fn expect_spot_paid(state: &UniPoolV3State, side: usize, amount_in: u64) {
+    let tokens = tokens(state);
     let (token_in, token_out) = (&tokens[1 - side], &tokens[side]);
     let spot = state
         .spot_price(token_out, token_in)
@@ -385,6 +445,25 @@ fn test_spot_price_of_the_best_order(
 #[test]
 fn test_fee_adds_the_static_fees() {
     assert_eq!(case("a lent order first", 0).fee(), 72e-6);
+}
+
+/// A loan tick's version is a `uint232` the liquidation increments, checked: the recorded swap
+/// liquidates its first due tick at a version just under the top as at version 0, and overflows at
+/// the top.
+#[test]
+fn test_a_loan_tick_at_its_last_version() {
+    let mut state = case("loans due by price", 1796081868);
+    let [token0, token1] = tokens(&state);
+    for (bits, answer) in [(231, "99681254"), (232, "Panic(17)")] {
+        state.state.loans[0]
+            .tick_mut(70)
+            .version = (U256::ONE << bits) - U256::ONE;
+        let quote = state.get_amount_out(BigUint::from(99_999_877u32), &token1, &token0);
+        match quote {
+            Ok(quote) => assert_eq!(quote.amount.to_string(), answer),
+            refused => assert_eq!(refusal(refused), answer),
+        }
+    }
 }
 
 /// A pair can hold less of a token than it accounts for, once the token's issuer destroyed some of
@@ -694,10 +773,19 @@ async fn test_inputs_at_the_ends_of_uint128() {
     let quote = state.get_amount_out(BigUint::ZERO, &usdc, &usdt);
     assert_eq!(refusal(quote), "UniPoolPairInvalidAmount()");
     let max = BigUint::from(u128::MAX);
-    let quote = state.get_amount_out(max.clone(), &usdc, &usdt);
+    let quote = state.get_amount_out(max, &usdc, &usdt);
     assert_eq!(refusal(quote), "UniPoolPairInsufficientSwapLiquidity()");
-    let quote = state.get_amount_out(max + 1u8, &usdc, &usdt);
-    assert!(refusal(quote).contains("exceeds the uint128"));
+    // the bound refuses the first input past it, and every wider one, both ways
+    for bits in [128u32, 192, 256] {
+        let far = BigUint::from(1u8) << bits;
+        for (token_in, token_out) in [(&usdc, &usdt), (&usdt, &usdc)] {
+            let quote = state.get_amount_out(far.clone(), token_in, token_out);
+            assert_eq!(
+                refusal(quote),
+                format!("amount {far} exceeds the uint128 SwapParams.amountIn")
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -771,7 +859,8 @@ async fn test_a_deleted_tick_is_gone() {
     }
 }
 
-/// A new implementation stops the quotes; an attribute this version does not know does not.
+/// A new implementation stops the quotes, before the tokens are looked at; an attribute this
+/// version does not know does not.
 #[tokio::test]
 async fn test_a_new_implementation_stops_the_quotes() {
     let mut state = streamed(USDC_USDT, 26553131).await;
@@ -790,6 +879,15 @@ async fn test_a_new_implementation_stops_the_quotes() {
                 assert!(message.contains(error), "{message}")
             }
             (other, _) => panic!("{name}: {other:?}"),
+        }
+    }
+    let quote = state.get_amount_out(BigUint::from(1_000_000u32), &usdc, &usdc);
+    let limits = state.get_limits(usdc.address.clone(), usdc.address.clone());
+    let price = state.spot_price(&usdc, &usdc);
+    for result in [quote.map(drop), limits.map(drop), price.map(drop)] {
+        match result {
+            Err(SimulationError::FatalError(message)) => assert!(message.contains("0x11")),
+            other => panic!("{other:?}"),
         }
     }
 }

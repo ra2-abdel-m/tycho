@@ -9,6 +9,7 @@ use ruint::uint;
 use super::{
     super::{
         fixedpoint::{self as fp, WAD},
+        revert::PANIC_ARRAY_INDEX,
         Result, Revert, U256,
     },
     types::{
@@ -365,7 +366,7 @@ pub fn cardano_y_seed(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> 
     if !fp::sgt(y_wad, ZERO) {
         return Ok(ZERO);
     }
-    fp::full_mul_div(y_wad, d, WAD)
+    fp::full_mul_div(fp::to_uint256(y_wad)?, d, WAD)
 }
 
 /// The monic cubic `Y³ + b·Y² + c·Y + e`, signed WAD words.
@@ -416,11 +417,12 @@ fn cardano_root(b: U256, c: U256, e: U256) -> Result<U256> {
     let bc = fp::sdiv(fp::sdiv(fp::smul(b, c)?, IWAD)?, THREE)?;
     let q = fp::sadd(fp::ssub(t, bc)?, e)?;
 
-    // pAbs = toUint256(p), which is p; qAbs = toUint256(q < 0 ? -q : q)
-    let q_abs = if fp::slt(q, ZERO) { fp::neg(q)? } else { q };
+    // pAbs = toUint256(p); qAbs = toUint256(q < 0 ? -q : q)
+    let p_abs = fp::to_uint256(p)?;
+    let q_abs = fp::to_uint256(if fp::slt(q, ZERO) { fp::neg(q)? } else { q })?;
     // delta = (qAbs * qAbs / WAD) / 4 + (pAbs * pAbs / 27).fullMulDiv(pAbs, 1e36)
     let qq = fp::div(fp::div(fp::mul(q_abs, q_abs)?, WAD)?, FOUR)?;
-    let pp = fp::full_mul_div(fp::div(fp::mul(p, p)?, TWENTY_SEVEN)?, p, WAD_SQ)?;
+    let pp = fp::full_mul_div(fp::div(fp::mul(p_abs, p_abs)?, TWENTY_SEVEN)?, p_abs, WAD_SQ)?;
     let delta = fp::add(qq, pp)?;
     let s = fp::sqrt_wad(delta);
 
@@ -568,6 +570,23 @@ pub fn get_fee_rate(
     fp::div(fp::sub(fp::add(n, WAD)?, ONE)?, WAD)
 }
 
+/// A `uint256[2] memory` element: `Panic(0x32)` past the array.
+fn bal_at(bal: &[U256; 2], i: usize) -> Result<U256> {
+    bal.get(i)
+        .copied()
+        .ok_or(Revert::Panic(PANIC_ARRAY_INDEX))
+}
+
+/// `bal[i] += dx` on a `uint256[2] memory`: the index checked (`Panic(0x32)`), then the checked
+/// addition.
+fn bal_add(bal: &mut [U256; 2], i: usize, dx: U256) -> Result<()> {
+    let slot = bal
+        .get_mut(i)
+        .ok_or(Revert::Panic(PANIC_ARRAY_INDEX))?;
+    *slot = fp::add(*slot, dx)?;
+    Ok(())
+}
+
 /// The dynamic fee for a gross exact-in `dx` of coin `i`, on the fee-free post-swap balances at the
 /// cached `d`; an unpriceable post-state is `outFeePips`.
 ///
@@ -580,9 +599,12 @@ pub fn get_dynamic_fee_pips(
     out_fee_pips: U256,
     fee_gamma: U256,
 ) -> Result<U256> {
+    if i > 1 {
+        return Err(Revert::CryptoSwapInvalidCoin);
+    }
     let mut bal = [st.reserve0, st.reserve1];
-    bal[i] = fp::add(bal[i], dx)?;
-    let xi = to_value_unit(bal[i], i, st)?;
+    bal_add(&mut bal, i, dx)?;
+    let xi = to_value_unit(bal_at(&bal, i)?, i, st)?;
     let (y, ok) = try_get_y(st.ann, st.gamma, xi, st.d)?;
     if !ok {
         return Ok(out_fee_pips);
@@ -590,10 +612,19 @@ pub fn get_dynamic_fee_pips(
     get_fee_rate(mid_fee_pips, out_fee_pips, fee_gamma, xi, y)
 }
 
+/// `if (i == j || i > 1 || j > 1) revert CryptoSwapInvalidCoin()`.
+fn check_coins(i: usize, j: usize) -> Result<()> {
+    if i == j || i > 1 || j > 1 {
+        return Err(Revert::CryptoSwapInvalidCoin);
+    }
+    Ok(())
+}
+
 /// The fee-free exact-in leg priced on a D freshly solved from `st`'s reserves (never `st.d`).
 ///
 /// port of CryptoSwapMath.tryGetDy (CryptoSwapMath.sol:724).
 pub fn try_get_dy(st: &State, i: usize, j: usize, dx: U256) -> Result<(U256, bool)> {
+    check_coins(i, j)?;
     let (d, solved) = try_solve_reserve_d(st)?;
     if !solved {
         return Ok((ZERO, false));
@@ -611,6 +642,7 @@ pub fn try_get_dy_on(
     dx: U256,
     reserve_d: U256,
 ) -> Result<(U256, bool)> {
+    check_coins(i, j)?;
     try_get_dy_at_d(st, i, j, dx, reserve_d)
 }
 
@@ -619,9 +651,9 @@ pub fn try_get_dy_on(
 /// port of CryptoSwapMath._tryGetDyAtD (CryptoSwapMath.sol:932).
 fn try_get_dy_at_d(st: &State, i: usize, j: usize, dx: U256, d: U256) -> Result<(U256, bool)> {
     let mut bal = [st.reserve0, st.reserve1];
-    bal[i] = fp::add(bal[i], dx)?;
-    let xi = to_value_unit(bal[i], i, st)?;
-    let xj = to_value_unit(bal[j], j, st)?;
+    bal_add(&mut bal, i, dx)?;
+    let xi = to_value_unit(bal_at(&bal, i)?, i, st)?;
+    let xj = to_value_unit(bal_at(&bal, j)?, j, st)?;
     let (y, ok_y) = try_get_y(st.ann, st.gamma, xi, d)?;
     if !ok_y {
         return Ok((ZERO, false));
@@ -642,8 +674,8 @@ fn try_get_dy_at_d(st: &State, i: usize, j: usize, dx: U256, d: U256) -> Result<
 /// port of CryptoSwapMath._tryDyAtY (CryptoSwapMath.sol:968).
 pub fn try_dy_at_y(st: &State, i: usize, j: usize, dx: U256, y: U256) -> Result<(U256, bool)> {
     let mut bal = [st.reserve0, st.reserve1];
-    bal[i] = fp::add(bal[i], dx)?;
-    let xj = to_value_unit(bal[j], j, st)?;
+    bal_add(&mut bal, i, dx)?;
+    let xj = to_value_unit(bal_at(&bal, j)?, j, st)?;
     if y > xj {
         return Ok((ZERO, false));
     }

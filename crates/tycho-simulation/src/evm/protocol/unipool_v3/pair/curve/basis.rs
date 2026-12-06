@@ -113,8 +113,9 @@ pub fn apply_execution_basis(curve: &mut State, is_token0_out: bool, pick: U256)
     if r0.is_zero() || r1.is_zero() || r0 > MAX_UINT128 || r1 > MAX_UINT128 {
         return Ok(false);
     }
-    curve.reserve0 = r0;
-    curve.reserve1 = r1;
+    // curve_.reserve0 = uint128(r0); curve_.reserve1 = uint128(r1)
+    curve.reserve0 = r0 & MAX_UINT128;
+    curve.reserve1 = r1 & MAX_UINT128;
     Ok(true)
 }
 

@@ -355,6 +355,289 @@ mod tests {
             .all(|a| a.change == ChangeType::Deletion as i32));
     }
 
+    /// A loan tick enters its grid with the three `TickData` words at its version, its bitmap bit
+    /// and its version: a `uint232` alone in its slot, whose top 24 bits are not version (no
+    /// history so far holds a loan).
+    #[test]
+    fn a_loan_tick_holds_its_data_at_its_version() {
+        let (side, tick) = (0, 7);
+        let slots = side_slots(side, tick);
+        let mut version = with_byte(31, 2);
+        version[0] = 0xab;
+        let data = tick_data_base(side, tick, &version);
+        let index = bitmap_index(tick) & 0xff;
+        let mut map_word = [0u8; 32];
+        map_word[31 - (index / 8) as usize] = 1 << (index % 8);
+        // loans | scaledDebt, amount | collateral, lentCollateral | collateralShares
+        let mut tick_data = [with_byte(31, 3), with_byte(31, 7), with_byte(31, 11)];
+        (tick_data[0][23], tick_data[1][15], tick_data[2][15]) = (5, 9, 13);
+        let mut writes = HashMap::from([(slots.tick_version, version), (slots.loan_map, map_word)]);
+        writes.extend((0..3).map(|k| (add(&data, k), tick_data[k as usize])));
+        let changes =
+            pair_tx_changes(&Map(HashMap::new()), &writes, &[tick], &scalar_slots(), false);
+        let created: Vec<(&str, usize, u8)> = changes
+            .attributes
+            .iter()
+            .map(|a| (a.name.as_str(), a.value.len(), a.value[a.value.len() - 1]))
+            .collect();
+        assert_eq!(
+            created,
+            vec![
+                ("loans0/7/amount", 16, 7),
+                ("loans0/7/collateral", 16, 9),
+                ("loans0/7/collateral_shares", 16, 13),
+                ("loans0/7/lent_collateral", 16, 11),
+                ("loans0/7/loans", 8, 3),
+                ("loans0/7/populated", 1, 1),
+                ("loans0/7/scaled_debt", 24, 5),
+                ("loans0/7/version", 29, 2),
+            ]
+        );
+        assert_eq!(changes.attributes[7].value[..28], [0; 28]);
+    }
+
+    /// Side 0's loan tick 7: its version and its data at version 2 where Ethereum's node reads them
+    /// for `getTickVersion(7, true)` and `getTickData0(7, 2)` (`eth_createAccessList` at block
+    /// 26564392); its bitmap word where the compiler lays out `tickBitmap` (slot 15 of
+    /// `TokenStorage`), as no call of the pair reads that word while no loan is open.
+    const LOAN_VERSION_0_7: Word =
+        hex!("fba42758897d6cf5767915b0302e2d9ab1cd078cc240242215791b65c4b6d82a");
+    const LOAN_DATA_0_7_2: Word =
+        hex!("427b03b816ad682cf35c4fbc566af23cf565ab9d3981c5dabaab1514538b441b");
+    const LOAN_BITMAP_0_7: Word =
+        hex!("15dc1a870eeca4d3dff0d11e0a504faf4c1b871f6b0b4f8bcb4af46bc2321106");
+
+    fn last_bytes(changes: &PairTxChanges) -> Vec<(&str, u8)> {
+        changes
+            .attributes
+            .iter()
+            .map(|a| (a.name.as_str(), a.value[a.value.len() - 1]))
+            .collect()
+    }
+
+    /// A transaction that writes only a loan tick's version is read: the tick enters at version 2,
+    /// with nothing at that version and its bitmap bit clear.
+    #[test]
+    fn a_loan_version_written_alone_brings_its_tick_in() {
+        let writes = HashMap::from([(LOAN_VERSION_0_7, with_byte(31, 2))]);
+        let changes = pair_tx_changes(&Map(HashMap::new()), &writes, &[7], &scalar_slots(), false);
+        assert_eq!(
+            last_bytes(&changes),
+            vec![
+                ("loans0/7/amount", 0),
+                ("loans0/7/collateral", 0),
+                ("loans0/7/collateral_shares", 0),
+                ("loans0/7/lent_collateral", 0),
+                ("loans0/7/loans", 0),
+                ("loans0/7/populated", 0),
+                ("loans0/7/scaled_debt", 0),
+                ("loans0/7/version", 2),
+            ]
+        );
+    }
+
+    /// A loan tick's `populated` is its bit in the bitmap, not a bit of its version: tick 7's index
+    /// is 0x807ff8, bit 248 of its word, which version 2 does not have.
+    #[test]
+    fn a_loan_tick_is_populated_by_its_bitmap_bit() {
+        let mut map_word = [0u8; 32];
+        map_word[0] = 1;
+        let writes = HashMap::from([
+            (LOAN_VERSION_0_7, with_byte(31, 2)),
+            (LOAN_BITMAP_0_7, map_word),
+            (add(&LOAN_DATA_0_7_2, 1), with_byte(31, 7)),
+        ]);
+        let changes = pair_tx_changes(&Map(HashMap::new()), &writes, &[7], &scalar_slots(), false);
+        let created = last_bytes(&changes);
+        assert_eq!(created[0], ("loans0/7/amount", 7));
+        assert_eq!(created[5], ("loans0/7/populated", 1));
+        assert_eq!(created[7], ("loans0/7/version", 2));
+    }
+
+    /// Side 0's loan tick 7 at version 0, its data where the node reads it for
+    /// `getTickData0(7, 0)`.
+    const LOAN_DATA_0_7_0: Word =
+        hex!("16842f85b683def7aaab56b75dbc34323d17ecae7f483afc6a1efdc05160723f");
+
+    /// A loan tick is read again when a transaction writes only one of the slots it depends on: its
+    /// data at version 0 (the tick enters), its data at its version, its bitmap word.
+    #[test]
+    fn a_loan_tick_is_read_again_from_any_of_its_slots() {
+        let mut map_word = [0u8; 32];
+        map_word[0] = 1;
+        let at_version_2 = HashMap::from([
+            (LOAN_VERSION_0_7, with_byte(31, 2)),
+            (add(&LOAN_DATA_0_7_2, 1), with_byte(31, 7)),
+        ]);
+        for (before, write, expected) in [
+            (HashMap::new(), (add(&LOAN_DATA_0_7_0, 1), with_byte(31, 9)), ("loans0/7/amount", 9)),
+            (
+                at_version_2.clone(),
+                (add(&LOAN_DATA_0_7_2, 1), with_byte(31, 5)),
+                ("loans0/7/amount", 5),
+            ),
+            (at_version_2, (LOAN_BITMAP_0_7, map_word), ("loans0/7/populated", 1)),
+        ] {
+            let writes = HashMap::from([write]);
+            let changes = pair_tx_changes(&Map(before), &writes, &[7], &scalar_slots(), false);
+            assert!(last_bytes(&changes).contains(&expected), "{expected:?}");
+        }
+    }
+
+    /// Side 0's order tick 6: its lent bucket at version 0 and its versions word, where the node
+    /// reads them for `getExecBucket(6, true)`; tick 0's versions word (ticks 0 and 1), where it
+    /// reads it for `getExecTickVersion(0, true)`.
+    const LENT_BUCKET_0_6_0: Word =
+        hex!("82d86204c4c47effa6777aa029be9c491db89c8c52faf1465ebed73321e4c232");
+    const EXEC_VERSIONS_0_6: Word =
+        hex!("ea0acb2193bec8969d788c64d3034677a757af9c7bde2ffdda5e41fbc50d987a");
+    const EXEC_VERSIONS_0_0: Word =
+        hex!("ef9d451c2c8d31f43937d39d9d9ca72222c218f60d2aeb06e261f5f74f1017a8");
+
+    fn value_of(changes: &PairTxChanges, name: &str) -> Option<Vec<u8>> {
+        changes
+            .attributes
+            .iter()
+            .find(|a| a.name == name)
+            .map(|a| a.value.clone())
+    }
+
+    /// An order tick enters from its lent bucket at version 0, from a leg moved to a version where
+    /// nothing is yet (tag 0, no words), and from tick 0's versions word; a bucket written alone at
+    /// the version its leg holds is read again.
+    #[test]
+    fn an_order_tick_is_read_from_its_slots_at_the_chain() {
+        let empty = || Map(HashMap::new());
+        let lent = HashMap::from([(LENT_BUCKET_0_6_0, with_byte(31, 7))]);
+        let changes = pair_tx_changes(&empty(), &lent, &[6], &scalar_slots(), false);
+        assert_eq!(
+            value_of(&changes, "exec0/6/lent/order_norm_shares"),
+            Some(with_byte(31, 7).to_vec())
+        );
+
+        // the lent leg at version 3, tag 0
+        let moved = HashMap::from([(EXEC_VERSIONS_0_6, with_byte(31, 0x30))]);
+        let changes = pair_tx_changes(&empty(), &moved, &[6], &scalar_slots(), false);
+        assert_eq!(value_of(&changes, "exec0/6/lent/version"), Some(3u64.to_be_bytes().to_vec()));
+
+        let before = Map(moved);
+        let filled = HashMap::from([(bucket_base(0, 6, 3, true), with_byte(31, 5))]);
+        let changes = pair_tx_changes(&before, &filled, &[6], &scalar_slots(), false);
+        assert_eq!(
+            value_of(&changes, "exec0/6/lent/order_norm_shares"),
+            Some(with_byte(31, 5).to_vec())
+        );
+
+        // tick 0's lent leg (shift 0) tagged
+        let tagged = HashMap::from([(EXEC_VERSIONS_0_0, with_byte(31, 1))]);
+        let changes = pair_tx_changes(&empty(), &tagged, &[0], &scalar_slots(), false);
+        assert_eq!(value_of(&changes, "exec0/0/lent/tag"), Some(vec![1]));
+    }
+
+    /// The surplus advances and side 0's fronted yield where the node reads them for
+    /// `getSurplusAdvance(true)` and `getFrontedYield(true)`, and a pause: each a scalar update.
+    #[test]
+    fn scalars_at_the_chain_slots_and_a_pause() {
+        let surplus = hex!("437b3950e7479785ca551c4cb45c62a70cbd1a37f13845eeab0b7f480290d14c");
+        let fronted = hex!("437b3950e7479785ca551c4cb45c62a70cbd1a37f13845eeab0b7f480290cd1b");
+        let mut advances = with_byte(31, 9);
+        advances[15] = 4;
+        let writes = HashMap::from([
+            (surplus, advances),
+            (fronted, with_byte(15, 6)),
+            (main_slot(19), with_byte(23, 1)),
+        ]);
+        let changes = pair_tx_changes(&Map(HashMap::new()), &writes, &[], &scalar_slots(), false);
+        let updated = last_bytes(&changes);
+        for expected in [
+            ("surplus_advance0", 9),
+            ("surplus_advance1", 4),
+            ("token0/fronted_yield", 6),
+            ("paused_mask", 1),
+        ] {
+            assert!(updated.contains(&expected), "{expected:?}");
+        }
+        assert_eq!(changes.paused, Some(true));
+    }
+
+    /// Six fields of side 0's `TokenStorage` no history so far has held, where the compiler lays
+    /// them out: `surplusAdvanced` (slot 1, byte 31), `unrealizedInterestCut` (slot 2, from byte
+    /// 16), `interestCutFraction` (slot 3, from byte 23, 9 bytes), `reserveDust` (slot 8, from byte
+    /// 16), `collateralBalance` (slot 10, from byte 16), `fillClaimsOwed` (slot 12).
+    #[test]
+    fn token_fields_no_history_holds_at_their_offsets() {
+        let slot = |k: u8| {
+            let mut s = hex!("437b3950e7479785ca551c4cb45c62a70cbd1a37f13845eeab0b7f480290cd16");
+            s[31] += k;
+            s
+        };
+        let writes = HashMap::from([
+            (slot(1), with_byte(0, 1)),
+            (slot(2), with_byte(15, 2)),
+            (slot(3), with_byte(8, 3)),
+            (slot(8), with_byte(15, 4)),
+            (slot(10), with_byte(15, 6)),
+            (slot(12), with_byte(31, 5)),
+        ]);
+        let changes = pair_tx_changes(&Map(HashMap::new()), &writes, &[], &scalar_slots(), false);
+        assert_eq!(
+            last_bytes(&changes),
+            vec![
+                ("token0/collateral_balance", 6),
+                ("token0/fill_claims_owed", 5),
+                ("token0/interest_cut_fraction", 3),
+                ("token0/reserve_dust", 4),
+                ("token0/surplus_advanced", 1),
+                ("token0/unrealized_interest_cut", 2),
+            ]
+        );
+    }
+
+    /// Order tick 40,000's lent bucket at version 0, where the node reads it for
+    /// `getExecBucket(40000, true)`: a tick past 2^15 keeps its 24 bits in its `TickId`.
+    #[test]
+    fn an_order_tick_past_2_15_reads_its_bucket() {
+        let bucket = hex!("213b4d153e6ec2ac57bd55a01e6cf9d794f49e64ffff3ff227e576c8b347a1af");
+        let writes = HashMap::from([(bucket, with_byte(31, 7))]);
+        let changes =
+            pair_tx_changes(&Map(HashMap::new()), &writes, &[40000], &scalar_slots(), false);
+        let shares = value_of(&changes, "exec0/40000/lent/order_norm_shares");
+        assert_eq!(shares, Some(with_byte(31, 7).to_vec()));
+    }
+
+    /// An order tick reads each sub-bucket at its own version: the versions word holds a leg per
+    /// sub-bucket, its version in bits 4-63 and its tag in bits 0-3, and a version moves on once a
+    /// bucket is consumed whole (no history so far holds one past 0). Here tick 6's lent leg is at
+    /// version 258 with tag 1, its dead leg at version 3 with tag 13.
+    #[test]
+    fn an_order_tick_reads_its_buckets_at_their_versions() {
+        let (side, tick) = (0, 6);
+        let mut versions = [0u8; 32];
+        // the lent leg at shift 0, the dead leg at shift 64
+        (versions[30], versions[31], versions[23]) = (0x10, 0x21, 0x3d);
+        let writes = HashMap::from([
+            (side_slots(side, tick).versions, versions),
+            (bucket_base(side, tick, 258, true), with_byte(31, 7)),
+            (bucket_base(side, tick, 3, false), with_byte(31, 9)),
+        ]);
+        let changes =
+            pair_tx_changes(&Map(HashMap::new()), &writes, &[tick], &scalar_slots(), false);
+        let value = |name: &str| {
+            let attribute = changes
+                .attributes
+                .iter()
+                .find(|a| a.name == name)
+                .unwrap();
+            attribute.value.clone()
+        };
+        assert_eq!(value("exec0/6/lent/version"), 258u64.to_be_bytes());
+        assert_eq!(value("exec0/6/lent/tag"), [1]);
+        assert_eq!(value("exec0/6/lent/order_norm_shares"), with_byte(31, 7));
+        assert_eq!(value("exec0/6/dead/version"), 3u64.to_be_bytes());
+        assert_eq!(value("exec0/6/dead/tag"), [13]);
+        assert_eq!(value("exec0/6/dead/order_norm_shares"), with_byte(31, 9));
+    }
+
     /// The idle tokens of USDC/USDT's cell at tick -49 follow its first word, which transaction 110
     /// of Ethereum block 26529683 writes (`tests/fixtures/ethereum.json`).
     #[test]

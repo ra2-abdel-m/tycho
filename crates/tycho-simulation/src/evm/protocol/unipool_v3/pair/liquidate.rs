@@ -8,7 +8,7 @@
 use super::{
     call::word,
     curve::{Priceability, MAX_X, MIN_X, MIN_X_RATIO},
-    fixedpoint::{self as fp, evm, RAY, WAD},
+    fixedpoint::{self as fp, evm, MAX_UINT128, RAY, WAD},
     lending_ticks::{INT24_MAX, INT24_MIN},
     price_ema::CurveSolve,
     revert::PANIC_OVERFLOW,
@@ -24,6 +24,9 @@ pub const PREAMBLE_LIQUIDATION_ITER: u64 = 64;
 /// the bounded convergence.
 pub const PREAMBLE_LIQUIDATION_PASSES: u64 = 8;
 
+/// `type(uint96).max`.
+const MAX_UINT96: U256 = U256::from_limbs([u64::MAX, 0xffff_ffff, 0, 0]);
+
 /// `type(int128).min` as an `int256` word.
 pub const MIN_INT128: U256 = U256::from_limbs([0, 0x8000_0000_0000_0000, u64::MAX, u64::MAX]);
 
@@ -33,6 +36,8 @@ pub const MIN_INT128: U256 = U256::from_limbs([0, 0x8000_0000_0000_0000, u64::MA
 pub struct LiquidationResult {
     pub liquidated_ticks0: U256,
     pub liquidated_ticks1: U256,
+    pub total_positions0: U256,
+    pub total_positions1: U256,
     pub total_amount0: U256,          // uint128
     pub total_amount1: U256,          // uint128
     pub total_collateral0: U256,      // uint128
@@ -45,6 +50,8 @@ pub struct LiquidationResult {
     pub reserve1: U256,               // uint128
     pub debt_before0: U256,
     pub debt_before1: U256,
+    pub front_loss0: U256, // uint128
+    pub front_loss1: U256, // uint128
     pub parked0: bool,
     pub parked1: bool,
 }
@@ -108,6 +115,7 @@ pub struct PreviewPass {
 /// `UniPoolPairLiquidate.LiquidationEffects` (UniPoolPairLiquidate.sol:47): one walk's accumulator.
 #[derive(Clone, Copy, Debug, Default)]
 struct LiquidationEffects {
+    total_loans: U256,
     decrease_borrowed_reserve: U256,        // uint128
     increase_collateral_reserve: U256,      // uint128
     increase_lent_collateral_reserve: U256, // uint128
@@ -152,9 +160,35 @@ struct GateContext {
     basis: GateBasis,
 }
 
+/// The explicit `uint128(x)`: the low 128 bits.
+pub fn low128(x: U256) -> U256 {
+    x & MAX_UINT128
+}
+
+/// The explicit `uint96(x)`: the low 96 bits.
+pub fn low96(x: U256) -> U256 {
+    x & MAX_UINT96
+}
+
+/// The explicit `int128(x)` of an `int256` or `uint128` word: its low 128 bits, sign-extended to
+/// the `int256` word the state holds an `int128` in.
+pub fn int128_of(x: U256) -> U256 {
+    let low = x & MAX_UINT128;
+    if x.bit(127) {
+        low | !MAX_UINT128
+    } else {
+        low
+    }
+}
+
 /// Whether the `int256` word `x` is above zero (`frontSigned > 0`).
 pub fn positive(x: U256) -> bool {
     !evm::is_neg(x) && !x.is_zero()
+}
+
+/// An `int24` result of unchecked arithmetic: the low 24 bits, sign-extended.
+const fn wrap_int24(v: i32) -> i32 {
+    v.wrapping_shl(8).wrapping_shr(8)
 }
 
 impl Call<'_> {
@@ -209,7 +243,7 @@ impl Call<'_> {
         let last_liq_tick1 =
             self.process_liquidation(false, max_iter, entry.tick1, entry.priced1, &mut result)?;
         if last_liq_tick0 != INT24_MAX || last_liq_tick1 != INT24_MAX {
-            self.commit_liquidation(last_liq_tick0, last_liq_tick1, &result)?;
+            self.commit_liquidation(last_liq_tick0, last_liq_tick1, &mut result)?;
             // the plan solved the reserves this commit leaves: its cold solve serves the checkpoint
             // re-solve
             if self.token(Side::Token0).pricing_reserve == settled.reserve0 &&
@@ -332,6 +366,22 @@ impl Call<'_> {
         let (second, unpriceable) = self.liquidate(max_iter, state, entry, &solves.settled)?;
         result.liquidated_ticks0 = fp::add(result.liquidated_ticks0, second.liquidated_ticks0)?;
         result.liquidated_ticks1 = fp::add(result.liquidated_ticks1, second.liquidated_ticks1)?;
+        result.total_positions0 = fp::add(result.total_positions0, second.total_positions0)?;
+        result.total_positions1 = fp::add(result.total_positions1, second.total_positions1)?;
+        result.total_amount0 = fp::add128(result.total_amount0, second.total_amount0)?;
+        result.total_amount1 = fp::add128(result.total_amount1, second.total_amount1)?;
+        result.total_collateral0 = fp::add128(result.total_collateral0, second.total_collateral0)?;
+        result.total_collateral1 = fp::add128(result.total_collateral1, second.total_collateral1)?;
+        result.total_lent_collateral0 =
+            fp::add128(result.total_lent_collateral0, second.total_lent_collateral0)?;
+        result.total_lent_collateral1 =
+            fp::add128(result.total_lent_collateral1, second.total_lent_collateral1)?;
+        result.collateral_shares0 =
+            fp::add128(result.collateral_shares0, second.collateral_shares0)?;
+        result.collateral_shares1 =
+            fp::add128(result.collateral_shares1, second.collateral_shares1)?;
+        result.front_loss0 = fp::add128(result.front_loss0, second.front_loss0)?;
+        result.front_loss1 = fp::add128(result.front_loss1, second.front_loss1)?;
         // the LAST walk's outcome, not the OR
         result.parked0 = second.parked0;
         result.parked1 = second.parked1;
@@ -964,8 +1014,9 @@ impl Call<'_> {
                 break;
             }
             last_tick = i_tick;
+            // unchecked { iterations++; iTick++; }: both wrap
             iterations = evm::add(iterations, U256::ONE);
-            i_tick += 1;
+            i_tick = wrap_int24(i_tick.wrapping_add(1));
         }
         if parked {
             if gate.is_token0 {
@@ -1033,10 +1084,16 @@ impl Call<'_> {
         if gate.armed && !gate_admits_tick(gate, effects, &td)? {
             return Ok(false);
         }
-        // the next version, whose data no one wrote yet
-        loan.version = fp::add(loan.version, U256::ONE)?;
+        // the next version, whose data no one wrote yet: token.tickVersion[tick] = tickVersion + 1,
+        // a checked uint232 addition
+        let version = fp::add(loan.version, U256::ONE)?;
+        if version.bit_len() > 232 {
+            return Err(Revert::Panic(PANIC_OVERFLOW));
+        }
+        loan.version = version;
         loan.data = TickData::default();
         loan.populated = false;
+        effects.total_loans = fp::add(effects.total_loans, word(td.loans))?;
         effects.decrease_borrowed_reserve =
             fp::add128(effects.decrease_borrowed_reserve, td.amount)?;
         effects.increase_collateral_reserve =
@@ -1065,8 +1122,9 @@ impl Call<'_> {
         t.scaled_borrow = effects.scaled_borrow;
         t.protocol_fees_accumulated = effects.protocol_fees_accumulated;
         let c = self.s.token_mut(collateral_side);
+        // uint128(uint256(collateralSide.collateralBalance).zeroFloorSub(...))
         c.collateral_balance =
-            fp::zero_floor_sub(c.collateral_balance, effects.increase_collateral_reserve);
+            low128(fp::zero_floor_sub(c.collateral_balance, effects.increase_collateral_reserve));
     }
 }
 
@@ -1415,20 +1473,24 @@ fn preview_commit(
         project_seized_collateral(&mut pass.p0, effects1)?;
     }
     if liq0 {
-        result.reserve0 = preview_write_down(
+        let front_loss;
+        (result.reserve0, front_loss) = preview_write_down(
             &mut pass.p0,
             result.reserve0,
             debt_before0,
             effects0.decrease_borrowed_reserve,
         )?;
+        result.front_loss0 = fp::add128(result.front_loss0, front_loss)?;
     }
     if liq1 {
-        result.reserve1 = preview_write_down(
+        let front_loss;
+        (result.reserve1, front_loss) = preview_write_down(
             &mut pass.p1,
             result.reserve1,
             debt_before1,
             effects1.decrease_borrowed_reserve,
         )?;
+        result.front_loss1 = fp::add128(result.front_loss1, front_loss)?;
     }
     Ok(())
 }
@@ -1477,8 +1539,8 @@ fn project_seized_collateral(p: &mut SideProjection, effects: &LiquidationEffect
 }
 
 /// The view twin of the commit's junior write-down: the reserve after the dead-interest charge, the
-/// front write-off and the claim cap; it settles the projection's cut, shares, dust and front for
-/// the next pass.
+/// front write-off and the claim cap, and the front written off (`(reserve, frontLoss)`, two
+/// `uint128`s); it settles the projection's cut, shares, dust and front for the next pass.
 ///
 /// port of UniPoolPairLiquidate._previewWriteDown (UniPoolPairLiquidate.sol:1452).
 fn preview_write_down(
@@ -1486,7 +1548,7 @@ fn preview_write_down(
     reserve: U256,
     debt_before: U256,
     principal_removed: U256,
-) -> Result<U256> {
+) -> Result<(U256, U256)> {
     let (pricing_reserve, surviving_supplier_interest, loss) =
         preview_charge(p, reserve, debt_before, principal_removed)?;
     let fronted_after =
@@ -1503,7 +1565,7 @@ fn preview_write_down(
         fronted_after,
         fp::zero_floor_sub(fp::sub(reserve, reserve_out)?, front_loss),
     );
-    Ok(reserve_out)
+    Ok((reserve_out, front_loss))
 }
 
 /// `_retainableFront` off a side projection.
@@ -1621,9 +1683,12 @@ fn update_state_and_result(
             fp::add128(result.total_lent_collateral1, effects.increase_lent_collateral_reserve)?;
         result.collateral_shares1 =
             fp::add128(result.collateral_shares1, effects.seized_collateral_shares)?;
-        result.reserve0 = fp::zero_floor_sub(result.reserve0, effects.decrease_borrowed_reserve);
+        // uint128(uint256(result.reserve0).zeroFloorSub(effects.decreaseBorrowedReserve))
+        result.reserve0 =
+            low128(fp::zero_floor_sub(result.reserve0, effects.decrease_borrowed_reserve));
         result.reserve1 = fp::add128(result.reserve1, effects.increase_collateral_reserve)?;
         result.liquidated_ticks0 = fp::add(result.liquidated_ticks0, liquidated_ticks)?;
+        result.total_positions0 = fp::add(result.total_positions0, effects.total_loans)?;
     } else {
         result.total_amount1 = fp::add128(result.total_amount1, effects.decrease_borrowed_reserve)?;
         result.total_collateral0 =
@@ -1632,9 +1697,11 @@ fn update_state_and_result(
             fp::add128(result.total_lent_collateral0, effects.increase_lent_collateral_reserve)?;
         result.collateral_shares0 =
             fp::add128(result.collateral_shares0, effects.seized_collateral_shares)?;
-        result.reserve1 = fp::zero_floor_sub(result.reserve1, effects.decrease_borrowed_reserve);
+        result.reserve1 =
+            low128(fp::zero_floor_sub(result.reserve1, effects.decrease_borrowed_reserve));
         result.reserve0 = fp::add128(result.reserve0, effects.increase_collateral_reserve)?;
         result.liquidated_ticks1 = fp::add(result.liquidated_ticks1, liquidated_ticks)?;
+        result.total_positions1 = fp::add(result.total_positions1, effects.total_loans)?;
     }
     Ok(())
 }
@@ -1651,6 +1718,7 @@ fn compute_tick_liquidation(
     if gate.armed && !gate_admits_tick(gate, effects, tick_data)? {
         return Ok(false);
     }
+    effects.total_loans = fp::add(effects.total_loans, word(tick_data.loans))?;
     effects.decrease_borrowed_reserve =
         fp::add128(effects.decrease_borrowed_reserve, tick_data.amount)?;
     effects.increase_collateral_reserve =
@@ -1693,8 +1761,29 @@ fn settle_tick_ledger(tick_scaled_debt: U256, effects: &mut LiquidationEffects) 
     let fee_before = effects.protocol_fees_accumulated;
     // uint128(min(uint256(feeBefore), effects.realizedFeeBefore + unrealizedCutAfter))
     effects.protocol_fees_accumulated =
-        fp::min(fee_before, fp::add(effects.realized_fee_before, unrealized_cut_after)?);
+        low128(fp::min(fee_before, fp::add(effects.realized_fee_before, unrealized_cut_after)?));
     // protocolFeeWriteOff_ = feeBefore - effects.protocolFeesAccumulated: a checked uint128
     // subtraction
     fp::sub(fee_before, effects.protocol_fees_accumulated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The explicit conversions at the ends of their types, which no recorded swap reaches.
+    #[test]
+    fn test_explicit_conversions() {
+        let two = |n: usize| U256::ONE << n;
+        assert_eq!(low128(two(128) + U256::from(5)), U256::from(5));
+        assert_eq!(low96(two(96) + U256::from(5)), U256::from(5));
+        // int128(x): the low 128 bits, sign-extended
+        assert_eq!(int128_of(two(127) - U256::ONE), two(127) - U256::ONE);
+        assert_eq!(int128_of(two(126)), two(126));
+        assert_eq!(int128_of(two(127)), MIN_INT128);
+        assert_eq!(int128_of(MIN_INT128 + two(126)), MIN_INT128 + two(126));
+        assert_eq!(int128_of(two(128) + U256::ONE), U256::ONE);
+        assert_eq!(wrap_int24(INT24_MAX), INT24_MAX);
+        assert_eq!(wrap_int24(INT24_MAX + 1), INT24_MIN);
+    }
 }

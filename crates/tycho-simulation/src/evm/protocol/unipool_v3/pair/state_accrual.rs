@@ -4,9 +4,10 @@
 
 use super::{
     call::word,
-    fixedpoint::{self as fp, RAY},
+    fixedpoint::{self as fp, evm, RAY},
     lending_ticks::INT24_MAX,
-    supplyindex, Call, Result, Side, U256,
+    revert::PANIC_OVERFLOW,
+    supplyindex, Call, Result, Revert, Side, U256,
 };
 
 /// `UniPoolPairState.UpdatedState` (UniPoolPairState.sol:41): both interest multipliers.
@@ -64,7 +65,8 @@ impl Call<'_> {
             // multiplier reset (totalBorrowed == 0): write the tracked unrealized cut off the
             // protocol fee pot
             let t = self.s.token_mut(side);
-            t.interest_multiplier = m_new;
+            // token.interestMultiplier = uint184(mNew); token.interestCutFraction = 0
+            t.interest_multiplier = narrow(m_new, MASK_184);
             t.interest_cut_fraction = U256::ZERO;
             if !t.scaled_borrow.is_zero() || !t.unrealized_interest_cut.is_zero() {
                 // uint128(SupplyIndex._realizedFeeReserve(token.protocolFeesAccumulated,
@@ -73,7 +75,7 @@ impl Call<'_> {
                     t.protocol_fees_accumulated,
                     t.unrealized_interest_cut,
                 );
-                t.protocol_fees_accumulated = realized;
+                t.protocol_fees_accumulated = narrow(realized, MASK_128);
                 t.unrealized_interest_cut = U256::ZERO;
                 t.scaled_borrow = U256::ZERO;
             }
@@ -95,8 +97,9 @@ impl Call<'_> {
         )?;
         self.write_capped_supply_index(side, uncapped_l)?;
         let t = self.s.token_mut(side);
-        t.interest_multiplier = m_new;
-        t.interest_cut_fraction = cut_fraction;
+        // token.interestMultiplier = uint184(mNew); token.interestCutFraction = uint72(cutFraction)
+        t.interest_multiplier = narrow(m_new, MASK_184);
+        t.interest_cut_fraction = narrow(cut_fraction, MASK_72);
         if !protocol_cut.is_zero() {
             let (pot, cut) = supplyindex::book_interest_cut(
                 t.protocol_fees_accumulated,
@@ -105,8 +108,8 @@ impl Call<'_> {
             )?;
             // token.protocolFeesAccumulated = uint128(pot); token.unrealizedInterestCut =
             // uint128(cut)
-            t.protocol_fees_accumulated = pot;
-            t.unrealized_interest_cut = cut;
+            t.protocol_fees_accumulated = narrow(pot, MASK_128);
+            t.unrealized_interest_cut = narrow(cut, MASK_128);
         }
         Ok(())
     }
@@ -231,13 +234,15 @@ impl Call<'_> {
         let reserve_shares_after = fp::add128(t.reserve_shares, fp::to_uint128(shares)?)?;
         // uint160 totalSupplySharesAfter = token.totalSupplyShares + uint160(shares): a checked
         // uint160 addition
-        let total_supply_shares_after = fp::add(t.total_supply_shares, shares)?;
+        let total_supply_shares_after =
+            checked_add_bits(t.total_supply_shares, narrow(shares, MASK_160), 160)?;
         let reserve_dust_after = fp::to_uint128(new_dust)?;
         let t = self.s.token_mut(side);
         t.reserve_shares = reserve_shares_after;
         t.reserve_dust = reserve_dust_after;
         t.total_supply_shares = total_supply_shares_after;
-        t.reserve_dust_fraction = new_fraction;
+        // token.reserveDustFraction = uint96(newFraction)
+        t.reserve_dust_fraction = narrow(new_fraction, MASK_96);
         Ok(())
     }
 
@@ -265,5 +270,53 @@ impl Call<'_> {
     /// port of UniPoolPairUtils._lpSupply (UniPoolPairUtils.sol:209).
     pub fn lp_supply(&self) -> U256 {
         self.s.pair.lp_supply
+    }
+}
+
+/// Solidity's explicit narrowing `uintN(x)` (N < 256): the bits of `mask` (`2^N − 1`), no check.
+fn narrow(x: U256, mask: U256) -> U256 {
+    evm::and(x, mask)
+}
+
+/// `2^72 − 1`, the mask of a `uint72`.
+const MASK_72: U256 = U256::from_limbs([u64::MAX, 0xff, 0, 0]);
+
+/// `2^96 − 1`, the mask of a `uint96`.
+const MASK_96: U256 = U256::from_limbs([u64::MAX, 0xffff_ffff, 0, 0]);
+
+/// `2^128 − 1`, the mask of a `uint128`.
+const MASK_128: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0, 0]);
+
+/// `2^160 − 1`, the mask of a `uint160`.
+const MASK_160: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0xffff_ffff, 0]);
+
+/// `2^184 − 1`, the mask of a `uint184`.
+const MASK_184: U256 = U256::from_limbs([u64::MAX, u64::MAX, 0x00ff_ffff_ffff_ffff, 0]);
+
+/// Solidity 0.8's checked `a + b` in a `uintN` type (N = `bits` < 256, `a` and `b` values of that
+/// type): `Panic(0x11)` when the sum needs more than `bits` bits.
+fn checked_add_bits(a: U256, b: U256, bits: usize) -> Result<U256> {
+    let sum = fp::add(a, b)?;
+    if sum.bit_len() > bits {
+        return Err(Revert::Panic(PANIC_OVERFLOW));
+    }
+    Ok(sum)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The explicit narrowing keeps the low bits; a `uint160` sum past its type reverts.
+    #[test]
+    fn test_narrow_types() {
+        let max = |bits: usize| (U256::ONE << bits) - U256::ONE;
+        for (mask, bits) in
+            [(MASK_72, 72), (MASK_96, 96), (MASK_128, 128), (MASK_160, 160), (MASK_184, 184)]
+        {
+            assert_eq!(narrow(U256::MAX, mask), max(bits));
+        }
+        assert_eq!(checked_add_bits(max(159), max(159) + U256::ONE, 160), Ok(max(160)));
+        assert_eq!(checked_add_bits(max(160), U256::ONE, 160), Err(Revert::Panic(PANIC_OVERFLOW)));
     }
 }
