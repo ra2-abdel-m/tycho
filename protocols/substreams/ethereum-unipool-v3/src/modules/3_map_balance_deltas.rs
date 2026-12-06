@@ -4,8 +4,9 @@
 //!
 //! Every transaction of the block is read, not only those that call a pair: a plain transfer to
 //! a pair moves its `balanceOf`, which the pair reads in a swap (`UniPoolPairClaim.sol:32-33`, the
-//! walls' delivery budgets), so the simulation needs it. What moves a balance without such a log
-//! is in the README.
+//! walls' delivery budgets), so the simulation needs it. A log's token is checked first, against
+//! the tokens of the pairs (`token_key` in `store_pairs`); only a log of one of them looks its
+//! holders up as pairs. What moves a balance without such a log is in the README.
 
 use std::{cell::RefCell, collections::HashMap};
 
@@ -20,7 +21,10 @@ use tycho_substreams::{
     prelude::{BalanceDelta, BlockBalanceDeltas},
 };
 
-use crate::{modules::pair_key, pb::unipool::v3::Pair};
+use crate::{
+    modules::{pair_key, token_key},
+    pb::unipool::v3::Pair,
+};
 
 /// A pair's two tokens.
 type Tokens = [Vec<u8>; 2];
@@ -30,10 +34,17 @@ pub fn map_balance_deltas(
     block: eth::Block,
     pairs: StoreGetProto<Pair>,
 ) -> Result<BlockBalanceDeltas> {
-    // one store read per address the block's transfers name
-    let known: RefCell<HashMap<Vec<u8>, Option<Tokens>>> = RefCell::new(HashMap::new());
+    // one store read per token the block's logs move, then one per holder of a pair's token
+    let tokens: RefCell<HashMap<Vec<u8>, bool>> = RefCell::new(HashMap::new());
+    let is_pair_token = |token: &[u8]| {
+        *tokens
+            .borrow_mut()
+            .entry(token.to_vec())
+            .or_insert_with(|| pairs.has_last(token_key(token)))
+    };
+    let holders: RefCell<HashMap<Vec<u8>, Option<Tokens>>> = RefCell::new(HashMap::new());
     let tokens_of = |holder: &[u8]| {
-        known
+        holders
             .borrow_mut()
             .entry(holder.to_vec())
             .or_insert_with(|| {
@@ -43,7 +54,7 @@ pub fn map_balance_deltas(
             })
             .clone()
     };
-    Ok(balance_deltas(&block, tokens_of))
+    Ok(balance_deltas(&block, is_pair_token, tokens_of))
 }
 
 /// A pair's two tokens, in its own order.
@@ -52,16 +63,19 @@ pub fn pair_tokens(pair: Pair) -> Tokens {
 }
 
 /// The deltas of every successful transaction, in block order, keyed by the pair's component id.
-/// `tokens_of` gives a pair's two tokens, `None` for any other address.
+/// `is_pair_token` says whether an address is a token of some pair; `tokens_of` gives a pair's two
+/// tokens, `None` for any other address, and is asked only about the holders of such a token.
 pub fn balance_deltas(
     block: &eth::Block,
+    is_pair_token: impl Fn(&[u8]) -> bool,
     tokens_of: impl Fn(&[u8]) -> Option<Tokens>,
 ) -> BlockBalanceDeltas {
     let deltas = block
         .transactions()
         .flat_map(|tx| {
             extract_balance_deltas_from_tx(tx, |token, holder| {
-                tokens_of(holder).is_some_and(|tokens| tokens.iter().any(|t| t == token))
+                is_pair_token(token) &&
+                    tokens_of(holder).is_some_and(|tokens| tokens.iter().any(|t| t == token))
             })
         })
         .map(|delta| BalanceDelta {
@@ -192,9 +206,11 @@ mod tests {
 
     /// The deltas of `logs`, run through `store_balance_changes` as `store_balances` runs them.
     fn stored(logs: Vec<eth::Log>) -> (BlockBalanceDeltas, Added) {
-        let deltas = balance_deltas(&block(logs), |holder| {
-            (holder == PAIR).then(|| [USDC.to_vec(), USDT.to_vec()])
-        });
+        let deltas = balance_deltas(
+            &block(logs),
+            |token| [USDC, USDT].iter().any(|t| t == token),
+            |holder| (holder == PAIR).then(|| [USDC.to_vec(), USDT.to_vec()]),
+        );
         let store = Added::default();
         store_balance_changes(deltas.clone(), store.clone());
         (deltas, store)
@@ -233,5 +249,22 @@ mod tests {
         assert_eq!(deltas.balance_deltas.len(), 3);
         assert_eq!(store.balance(&USDT), BigInt::from(18));
         assert_eq!(store.balance(&USDC), BigInt::from(11));
+    }
+
+    /// A log of a token no pair holds looks up no holder.
+    #[test]
+    fn test_a_token_no_pair_holds_looks_up_no_holder() {
+        let weth = [0xc0; 20];
+        let looked_up = RefCell::new(0);
+        let deltas = balance_deltas(
+            &block(vec![transfer(weth, ALICE, PAIR, 5, 2), transfer(USDC, ALICE, PAIR, 3, 4)]),
+            |token| token == USDC,
+            |holder| {
+                *looked_up.borrow_mut() += 1;
+                (holder == PAIR).then(|| [USDC.to_vec(), USDT.to_vec()])
+            },
+        );
+        assert_eq!(deltas.balance_deltas.len(), 1);
+        assert_eq!(*looked_up.borrow(), 2);
     }
 }

@@ -44,6 +44,11 @@ pub fn index_key(index: u64) -> String {
     format!("index:{index}")
 }
 
+/// The store key of a token of some pair, by address.
+pub fn token_key(address: &[u8]) -> String {
+    format!("token:{}", hex::encode(address))
+}
+
 /// A component id: the pair's address, `0x`-prefixed lowercase hex.
 pub fn component_id(address: &[u8]) -> String {
     format!("0x{}", hex::encode(address))

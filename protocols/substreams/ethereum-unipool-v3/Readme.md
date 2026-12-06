@@ -60,10 +60,17 @@ The component balance of each token is the pair's `balanceOf`: the pair reads it
 walls' delivery budgets, `UniPoolPairClaim.sol:32-33`). It follows every `Transfer` of the token
 from or to the pair, and WETH's `Deposit` and `Withdrawal`, through
 `tycho_substreams::balances::extract_balance_deltas_from_tx`. Every transaction of a block is read,
-since a plain transfer to the pair moves its `balanceOf` without calling it; the pair lookups are
-cached per block. A transfer from the pair to itself, which anyone can make with
-`transferFrom(pair, pair, 0)`, is one delta of zero: the balance store refuses two deltas of a pair
-and token at one log.
+since a plain transfer to the pair moves its `balanceOf` without calling it. A log's token is
+checked first, against the pairs' tokens (the `token:` keys of `store_pairs`), and only a log of
+one of them looks its holders up as pairs; both lookups are cached per block. A transfer from the
+pair to itself, which anyone can make with `transferFrom(pair, pair, 0)`, is one delta of zero: the
+balance store refuses two deltas of a pair and token at one log.
+
+The store reads per block, each a host call, counted by a build that reports them, streamed from a
+Substreams endpoint (the deltas it emits unchanged): on Ethereum, blocks 26527061 to 26529060, a
+block read 588 keys on average (median 470, at most 11025) when every holder was looked up, and now
+reads 333 (median 323, at most 1536: 51 tokens and 282 holders); on Arbitrum, blocks 529160823 to
+529168822, 8.7 (at most 378) then 4.2 (at most 160).
 
 What would move a balance without such a log, not handled: a token that rebases or charges a fee
 on transfer (USDC, USDT, WETH, USD₮0 and EV do neither today); Ethereum USDT's `destroyBlackFunds`,
