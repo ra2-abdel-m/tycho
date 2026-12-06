@@ -6,8 +6,9 @@
 //!   liquidity, then only a transfer of USDT to the pair.
 //! - `assets/swaps.json`: transactions of one or more swaps and the pair's answer to each, its
 //!   output or its revert, on states of the pairs and states reached by real calls on a fork.
-//!   `after` is what the transaction left changed. Some transactions come without `after`: their
-//!   source recorded only the answers.
+//!   `after` is what the transaction left changed, `parked` and `solve` what it left in its
+//!   transient storage, `parked_before` what an earlier call of it left parked. Some transactions
+//!   come without `after`: their source recorded only the answers.
 //! - `assets/curve.json`: the deployed code's answers of the curve's and the pair's pure math, for
 //!   `pair/curve/tests.rs`.
 //!
@@ -202,6 +203,12 @@ struct Transaction {
     after: Option<HashMap<String, Bytes>>,
     /// The sides the transaction left parked, in its transient storage, where recorded.
     parked: Option<[bool; 2]>,
+    /// The sides the transaction had parked before these swaps (an earlier call of the same
+    /// transaction), where it had.
+    parked_before: Option<[bool; 2]>,
+    /// The solve of the curve its transient storage held after it, where recorded: its status, D
+    /// and spot, or none.
+    solve: Option<Vec<String>>,
 }
 
 /// Sets the attributes of `values`, an empty one to zero.
@@ -241,7 +248,11 @@ fn test_swaps_match_the_chain() {
     for (name, pair, transactions) in cases() {
         let tokens = tokens(&pair);
         for (i, transaction) in transactions.iter().enumerate() {
-            let mut state: Box<dyn ProtocolSim> = pair.clone_box();
+            let mut start = pair.clone();
+            if let Some(parked) = transaction.parked_before {
+                start.state.tx.parked = parked;
+            }
+            let mut state: Box<dyn ProtocolSim> = Box::new(start);
             state.apply_block(&BlockContext::new(0, transaction.timestamp));
             for (side, amount_in, answer) in &transaction.swaps {
                 let amount_in = BigUint::from_str(amount_in).unwrap();
@@ -265,6 +276,21 @@ fn test_swaps_match_the_chain() {
             }
             if let Some(parked) = transaction.parked {
                 assert_eq!(left.state.tx.parked, parked, "parked after {name}, transaction {i}");
+            }
+            if let Some(solve) = &transaction.solve {
+                let left_solve = left
+                    .state
+                    .tx
+                    .spot_cache
+                    .map(|c| {
+                        vec![
+                            format!("{:?}", c.status),
+                            c.d.to_string(),
+                            c.live_spot_wad.to_string(),
+                        ]
+                    })
+                    .unwrap_or_default();
+                assert_eq!(&left_solve, solve, "solve after {name}, transaction {i}");
             }
         }
     }
