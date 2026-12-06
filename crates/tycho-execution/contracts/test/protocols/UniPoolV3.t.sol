@@ -58,6 +58,24 @@ contract UniPoolV3ExecutorTest is Constants, TestUtils {
         assertEq(kStar, 0x0102);
     }
 
+    /// The swap data the Rust encoder writes (`swap_encoder/unipool_v3.rs`) decodes to what it
+    /// encoded: the pair, the direction and the big-endian hint.
+    function testDecodeIntegration() public view {
+        (address pair, bool isToken0Out, uint16 kStar) = executor.decodeData(
+            loadCallDataFromFile("test_encode_unipool_v3_token0_out")
+        );
+        assertEq(pair, PAIR);
+        assertTrue(isToken0Out);
+        assertEq(kStar, 0);
+
+        (pair, isToken0Out, kStar) = executor.decodeData(
+            loadCallDataFromFile("test_encode_unipool_v3_token1_out_with_hint")
+        );
+        assertEq(pair, PAIR);
+        assertFalse(isToken0Out);
+        assertEq(kStar, 0x0103);
+    }
+
     function testDecodeDataInvalidLength() public {
         vm.expectRevert(UniPoolV3Executor__InvalidDataLength.selector);
         executor.decodeData(abi.encodePacked(PAIR, true));

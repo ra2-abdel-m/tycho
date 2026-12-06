@@ -98,7 +98,7 @@ mod tests {
     use tycho_common::models::protocol::ProtocolComponent;
 
     use super::*;
-    use crate::encoding::models::default_token;
+    use crate::encoding::{evm::utils::write_calldata_to_file, models::default_token};
 
     const PAIR: &str = "0x61e35fabdd47d136d8684aa7886c435979c5a5f9";
     const USDC: &str = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -130,21 +130,21 @@ mod tests {
             .encode_swap(swap, &context)
     }
 
+    /// `UniPoolV3.t.sol` decodes the bytes written here with the executor.
     #[test]
     fn test_unipool_v3_encodes_token0_out_without_hint() {
-        assert_eq!(
-            encode(encode_swap(&swap(USDT, USDC)).unwrap()),
-            concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "01", "0000")
-        );
+        let hex_swap = encode(encode_swap(&swap(USDT, USDC)).unwrap());
+        assert_eq!(hex_swap, concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "01", "0000"));
+        write_calldata_to_file("test_encode_unipool_v3_token0_out", &hex_swap);
     }
 
+    /// `UniPoolV3.t.sol` decodes the bytes written here with the executor.
     #[test]
     fn test_unipool_v3_encodes_token1_out_with_hint() {
-        let swap = swap(USDC, USDT).with_user_data(Bytes::from(vec![0x00, 0x03]));
-        assert_eq!(
-            encode(encode_swap(&swap).unwrap()),
-            concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "00", "0003")
-        );
+        let swap = swap(USDC, USDT).with_user_data(Bytes::from(vec![0x01, 0x03]));
+        let hex_swap = encode(encode_swap(&swap).unwrap());
+        assert_eq!(hex_swap, concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "00", "0103"));
+        write_calldata_to_file("test_encode_unipool_v3_token1_out_with_hint", &hex_swap);
     }
 
     #[test]
