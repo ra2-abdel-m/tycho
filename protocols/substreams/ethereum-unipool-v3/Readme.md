@@ -76,8 +76,8 @@ balance store refuses two deltas of a pair and token at one log.
 The store reads per block, each a host call, counted by a build that reports them, streamed from a
 Substreams endpoint (the deltas it emits unchanged): on Ethereum, blocks 26527061 to 26529060, a
 block read 588 keys on average (median 470, at most 11025) when every holder was looked up, and now
-reads 333 (median 323, at most 1536: 51 tokens and 282 holders); on Arbitrum, blocks 529160823 to
-529168822, 8.7 (at most 378) then 4.2 (at most 160).
+reads 333 on average (51 tokens and 282 holders; median 323, at most 1536); on Arbitrum, blocks
+529160823 to 529168822, 8.7 on average (at most 378) then 4.2 (at most 160).
 
 What would move a balance without such a log, not handled: a token that rebases or charges a fee
 on transfer (USDC, USDT, WETH, USD₮0 and EV do neither today); Ethereum USDT's `destroyBlackFunds`,
