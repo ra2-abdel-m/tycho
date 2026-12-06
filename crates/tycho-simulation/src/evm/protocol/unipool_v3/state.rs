@@ -182,14 +182,14 @@ impl ProtocolSim for UniPoolV3State {
         Ok((amount_in.into(), u256_to_biguint(amount_out)))
     }
 
-    /// `TradeLimitPrice`: the largest input whose rate (`amount_out / amount_in`, decimals
-    /// applied) is at least the limit, among those the pair takes. The crate's generic search
-    /// assumes every input under the limits taken, while a pair refuses holes of them (`limits`),
-    /// and fails on the first it asks. Here `edge_below` searches from the `get_limits` input on
-    /// "taken, at a rate at least the limit": the answer clears the limit, and the input after it
-    /// does not, or it is the limits' input; a hole under the largest such input can end the
-    /// search lower. A zero swap when none clears. `tolerance`, `min_amount_in` and
-    /// `max_amount_in` are ignored.
+    /// `TradeLimitPrice`: an input the pair takes whose rate (`amount_out / amount_in`, decimals
+    /// applied) is at least the limit and whose successor's is not, the successor being refused or
+    /// under the limit; or the `get_limits` input, when it clears the limit. It need not be the
+    /// largest input that clears: the rate is a sawtooth of integer rounding, and a pair refuses
+    /// holes of inputs (`limits`). The crate's generic search assumes every input under the limits
+    /// taken, and fails on the first refused one it asks; here `edge_below` searches from the
+    /// `get_limits` input on "taken, at a rate at least the limit". A zero swap when the search
+    /// finds no input that clears. `tolerance`, `min_amount_in` and `max_amount_in` are ignored.
     ///
     /// `PoolTargetPrice` is refused: a pair can quote the next swap of a transaction above what it
     /// quoted before the first (orders, cells and the transaction's transient storage), so the
