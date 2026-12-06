@@ -182,30 +182,34 @@ impl ProtocolSim for UniPoolV3State {
     }
 
     /// Applies a block's attributes and the pair's balances. A new block starts new transactions,
-    /// so the transient storage a quote's `new_state` carried is cleared.
+    /// so the transient storage a quote's `new_state` carried is cleared. The delta is applied to
+    /// a copy that replaces the state once all of it applied: a malformed attribute or balance
+    /// leaves the state as it was.
     fn delta_transition(
         &mut self,
         delta: ProtocolStateDelta,
         _tokens: &HashMap<Bytes, Token>,
         balances: &Balances,
     ) -> Result<(), TransitionError> {
+        let mut next = self.clone();
         for name in &delta.deleted_attributes {
-            delete(&mut self.state, name);
+            delete(&mut next.state, name);
         }
         for (name, value) in &delta.updated_attributes {
             if name == IMPLEMENTATION_ATTRIBUTE {
-                self.implementation = value.clone();
+                next.implementation = value.clone();
             }
-            apply(&mut self.state, name, value)?;
+            apply(&mut next.state, name, value)?;
         }
         // under the state's own id: the delta of a block that changed no attribute carries none
         if let Some(by_token) = balances
             .component_balances
             .get(&self.component_id)
         {
-            apply_balances(&mut self.state, by_token)?;
+            apply_balances(&mut next.state, by_token)?;
         }
-        self.state.tx = TxScratch::default();
+        next.state.tx = TxScratch::default();
+        *self = next;
         Ok(())
     }
 
@@ -235,5 +239,119 @@ impl ProtocolSim for UniPoolV3State {
         let changed = self.timestamp != block.timestamp();
         self.timestamp = block.timestamp();
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use tycho_common::models::Chain;
+
+    use super::*;
+
+    /// What the indexer streamed for a pair in one block (`assets/history.json`).
+    #[derive(Deserialize)]
+    struct Streamed {
+        block: u64,
+        timestamp: u64,
+        updated: HashMap<String, Bytes>,
+        deleted: Vec<String>,
+        balances: HashMap<Bytes, Bytes>,
+    }
+
+    const USDC_USDT: &str = "0x61e35fabdd47d136d8684aa7886c435979c5a5f9";
+
+    /// The pair as the indexer streamed it to the end of `block`, from its creation.
+    fn streamed(pair: &str, block: u64) -> UniPoolV3State {
+        let mut pairs: HashMap<String, Vec<Streamed>> =
+            serde_json::from_str(include_str!("assets/history.json")).unwrap();
+        let mut blocks = pairs.remove(pair).unwrap().into_iter();
+        let creation = blocks.next().unwrap();
+        let mut created = State::default();
+        for (name, value) in &creation.updated {
+            apply(&mut created, name, value).unwrap();
+        }
+        apply_balances(&mut created, &creation.balances).unwrap();
+        let mut state = UniPoolV3State {
+            component_id: pair.to_string(),
+            state: created,
+            implementation: creation.updated[IMPLEMENTATION_ATTRIBUTE].clone(),
+            timestamp: creation.timestamp,
+        };
+        for next in blocks.take_while(|b| b.block <= block) {
+            let mut delta = ProtocolStateDelta::default();
+            delta
+                .updated_attributes
+                .extend(next.updated);
+            delta
+                .deleted_attributes
+                .extend(next.deleted);
+            let balances = Balances {
+                component_balances: HashMap::from([(pair.to_string(), next.balances)]),
+                ..Default::default()
+            };
+            state
+                .delta_transition(delta, &HashMap::new(), &balances)
+                .unwrap();
+            state.apply_block(&BlockContext::new(next.block, next.timestamp));
+        }
+        state
+    }
+
+    fn tokens(state: &UniPoolV3State) -> [Token; 2] {
+        let pair = &state.state.pair;
+        let [token0, token1] = &state.state.token;
+        [(token0, pair.precision0), (token1, pair.precision1)].map(|(t, precision)| {
+            let address = Bytes::from(t.token_address.to_vec());
+            let decimals = 18 - precision.ilog10();
+            Token::new(&address, "T", decimals, 0, &[Some(0)], Chain::Arbitrum, 100)
+        })
+    }
+
+    /// A delta whose last attribute does not fit its field moves nothing: not its deleted tick, not
+    /// the implementation, not the balance, and not the transient storage of a swap the state is
+    /// in the middle of.
+    #[test]
+    fn test_a_delta_that_does_not_apply_leaves_the_state_as_it_was() {
+        let pair = streamed(USDC_USDT, 26553131);
+        let [usdc, usdt] = tokens(&pair);
+        let quote = pair
+            .get_amount_out(BigUint::from(1_000_000_007u32), &usdc, &usdt)
+            .unwrap();
+        let before = quote
+            .new_state
+            .as_any()
+            .downcast_ref::<UniPoolV3State>()
+            .unwrap()
+            .clone();
+        assert_ne!(before.state.tx, TxScratch::default());
+        let tick = before.state.exec[1]
+            .ticks
+            .first()
+            .expect("the pair holds orders")
+            .tick;
+
+        let mut delta = ProtocolStateDelta::default();
+        delta
+            .deleted_attributes
+            .insert(format!("exec1/{tick}/populated"));
+        delta
+            .updated_attributes
+            .insert(IMPLEMENTATION_ATTRIBUTE.to_string(), Bytes::from(vec![0x11; 20]));
+        delta
+            .updated_attributes
+            .insert("paused_mask".to_string(), Bytes::from(vec![0xff; 33]));
+        let balances = Balances {
+            component_balances: HashMap::from([(
+                USDC_USDT.to_string(),
+                HashMap::from([(usdc.address, Bytes::from(vec![5]))]),
+            )]),
+            ..Default::default()
+        };
+
+        let mut state = before.clone();
+        let result = state.delta_transition(delta, &HashMap::new(), &balances);
+        assert!(matches!(result, Err(TransitionError::DecodeError(_))), "{result:?}");
+        assert_eq!(state, before);
     }
 }
