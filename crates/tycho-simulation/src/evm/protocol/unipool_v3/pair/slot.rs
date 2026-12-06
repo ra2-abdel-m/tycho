@@ -248,6 +248,10 @@ mod tests {
         let live = ExecBucket { filled_yield_value: PARKED - U256::ONE, ..Default::default() };
         assert_eq!((live.custody(), live.assert_live_slot()), (PARKED - U256::ONE, Ok(())));
 
+        // a lent advance on a slot without norm reverts (the swap with it)
+        let mut normless = ExecBucket { output_owed: word(4), ..Default::default() };
+        assert_eq!(normless.book_fill(word(7), word(3), true), Err(Revert::FullMulDivFailed));
+
         // no plain member: the proceeds join the pot, the accumulator stays
         let mut pot = ExecBucket { pot_norm: WAD, ..Default::default() };
         pot.book_fill(word(7), word(3), false)
@@ -265,6 +269,11 @@ mod tests {
         lent.rescale_norms(true).unwrap();
         assert_eq!((lent.order_norm_shares, lent.order_yield_principal_norm), (word(5), word(6)));
         assert_eq!(lent.order_fixed_norm, norms.order_fixed_norm);
+        // a principal norm just below the next step floors as a whole one
+        let mut odd = norms;
+        odd.order_yield_principal_norm += SCALE_STEP - U256::ONE;
+        odd.rescale_norms(true).unwrap();
+        assert_eq!(odd.order_yield_principal_norm, word(6));
         let mut dead = norms;
         dead.rescale_norms(false).unwrap();
         assert_eq!((dead.order_fixed_norm, dead.pot_norm), (word(9), word(2)));

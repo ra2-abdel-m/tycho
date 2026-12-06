@@ -180,11 +180,18 @@ async fn test_a_transfer_to_the_pair_reaches_its_quotes() {
     let after = streamed(USDC_USDT, 26553134).await;
     before.apply_block(&BlockContext::new(26553135, after.timestamp));
     let [usdc, usdt] = tokens(&before);
-    for (state, expected) in [(&before, "21021916640"), (&after, "21021917216")] {
-        let quote = state
-            .get_amount_out(BigUint::from(21_000_000_001u64), &usdc, &usdt)
-            .unwrap();
-        assert_eq!(quote.amount.to_string(), expected);
+    for (amount_in, without, with) in [
+        (1_000_000_007u64, "1001283816", "1001283816"),
+        (9_999_999_967, "10011729172", "10011729518"),
+        (15_000_000_013, "15016473018", "15016473479"),
+        (21_000_000_001, "21021916640", "21021917216"),
+    ] {
+        for (state, expected) in [(&before, without), (&after, with)] {
+            let quote = state
+                .get_amount_out(BigUint::from(amount_in), &usdc, &usdt)
+                .unwrap();
+            assert_eq!(quote.amount.to_string(), expected, "{amount_in} USDC");
+        }
     }
 }
 
@@ -542,10 +549,19 @@ async fn test_inputs_at_the_ends_of_uint128() {
     let quote = state.get_amount_out(BigUint::ZERO, &usdc, &usdt);
     assert_eq!(refusal(quote), "UniPoolPairInvalidAmount()");
     let max = BigUint::from(u128::MAX);
-    let quote = state.get_amount_out(max.clone(), &usdc, &usdt);
+    let quote = state.get_amount_out(max, &usdc, &usdt);
     assert_eq!(refusal(quote), "UniPoolPairInsufficientSwapLiquidity()");
-    let quote = state.get_amount_out(max + 1u8, &usdc, &usdt);
-    assert!(refusal(quote).contains("exceeds the uint128"));
+    // the bound refuses the first input past it, and every wider one, both ways
+    for bits in [128u32, 192, 256] {
+        let far = BigUint::from(1u8) << bits;
+        for (token_in, token_out) in [(&usdc, &usdt), (&usdt, &usdc)] {
+            let quote = state.get_amount_out(far.clone(), token_in, token_out);
+            assert_eq!(
+                refusal(quote),
+                format!("amount {far} exceeds the uint128 SwapParams.amountIn")
+            );
+        }
+    }
 }
 
 #[tokio::test]
