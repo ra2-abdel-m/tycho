@@ -7,7 +7,8 @@
 //! - `assets/swaps.json`: transactions of one or more swaps and the pair's answer to each, its
 //!   output or its revert, on states of the pairs and states reached by real calls on a fork.
 //!   `after` is what the transaction left changed.
-//! - `assets/curve.json`: the curve's math, for `pair/curve/tests.rs`.
+//! - `assets/curve.json`: the deployed code's answers of the curve's and the pair's pure math, for
+//!   `pair/curve/tests.rs`.
 //!
 //! A state is written as the attributes the package emits for it, zero ones left out.
 

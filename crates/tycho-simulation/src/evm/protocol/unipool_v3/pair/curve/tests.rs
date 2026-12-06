@@ -1,30 +1,30 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The curve's and the ticks' math against the deployed code's answers, on steps that recorded
-//! swaps rarely take.
+//! The curve's, the ticks' and the pair's pure math against the deployed code's answers, on steps
+//! that recorded swaps rarely take.
 
 use super::{
     super::{
         fixedpoint::{
             cbrt_wad, div_up, exp_wad, full_mul_div_up, ln_wad, log2, mul_div_unchecked,
-            mul_div_up, raw_sub128, sqrt_wad, to_int128, to_int256, to_uint128, to_uint24,
-            to_uint256, to_uint40, to_uint64,
+            mul_div_up, raw_sub128, saturating_add, saturating_mul, sqrt_wad, to_int128, to_int256,
+            to_uint128, to_uint16, to_uint24, to_uint256, to_uint40, to_uint64,
         },
         tickmath::{tick_at_price, tick_at_price_adjusted},
         Pair, Result, TickGrid, Token, U256,
     },
     basis::{
         apply_execution_basis, basis_in_domain, execution_pick, get_p_on_cached_d,
-        solve_d_and_spot, walked_anchor,
+        solve_d_and_spot, walk_end_spot, walked_anchor,
     },
     cryptoswap::{
         cardano_y_seed, get_dynamic_fee_pips, get_fee_rate, get_p, get_xcp, get_y, get_y_analytic,
         get_y_seeded, try_dy_at_y, try_get_d, try_get_dy, try_get_dy_on, try_get_y,
-        try_get_y_seeded, try_solve_reserve_d,
+        try_get_y_analytic, try_get_y_seeded, try_solve_reserve_d,
     },
     cryptoswap_verified::{d_within, root_k, root_residual, try_get_d_verified},
     effective_state::{
-        bracket_hi, bracket_lo, canonical_bracket, canonical_point, solve_positioning,
-        try_fast_canonical, try_fast_reconstruct, try_reconstruct_for_credit,
+        bracket_hi, bracket_lo, canonical_bracket, canonical_point, lattice_price,
+        solve_positioning, try_fast_canonical, try_fast_reconstruct, try_reconstruct_for_credit,
         try_reconstruct_for_debt,
     },
     Bracket, State,
@@ -86,6 +86,9 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         "mulDivUp" => vec![mul_div_up(a[0], a[1], a[2])?],
         "mulDivUnchecked" => vec![mul_div_unchecked(a[0], a[1], a[2])?],
         "rawSub" => vec![raw_sub128(a[0], a[1])],
+        "saturatingAdd" => vec![saturating_add(a[0], a[1])],
+        "saturatingMul" => vec![saturating_mul(a[0], a[1])],
+        "toUint16" => vec![U256::from(to_uint16(a[0])?)],
         "sqrtWad" => vec![sqrt_wad(a[0])],
         "toInt128" => vec![to_int128(a[0])?],
         "toInt256" => vec![to_int256(a[0])?],
@@ -102,6 +105,7 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         "_getY" => vec![get_y(a[0], a[1], a[2], a[3])?],
         "_getYSeeded" => vec![get_y_seeded(a[0], a[1], a[2], a[3], a[4])?],
         "getYAnalytic" => vec![get_y_analytic(a[0], a[1], a[2], a[3])?],
+        "tryGetYAnalytic" => solved(try_get_y_analytic(a[0], a[1], a[2], a[3])?),
         "_getP" => vec![get_p(a[0], a[1], a[2], a[3], a[4])?],
         "_rootK" => vec![U256::from(root_k(a[0])?)],
         "_rootResidual" => {
@@ -121,8 +125,32 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
             let (status, d, spot) = solve_d_and_spot(a[0], a[1], a[2], a[3], U256::ZERO)?;
             vec![U256::from(status as u8), d, spot]
         }
+        "_walkEndSpot" => vec![walk_end_spot(&curve(), flag(8))?],
         "_walkedAnchor" => vec![walked_anchor(a[0], a[1], a[2], flag(3))],
         "_executionPick" => vec![execution_pick(a[0], a[1], flag(2), a[3])?],
+        "executionBasisAtSolvedD" => {
+            // executionBasis on the caller's solve: its D nonzero is the freshness probe
+            let mut c = curve();
+            let is_token0_out = flag(8);
+            let anchor = if is_token0_out { a[10] } else { a[9] };
+            if basis_in_domain(&c) && !a[11].is_zero() {
+                let get_p = get_p_on_cached_d(&c)?;
+                let pick = execution_pick(get_p, c.price_scale, is_token0_out, anchor)?;
+                if !pick.is_zero() {
+                    apply_execution_basis(&mut c, is_token0_out, pick)?;
+                }
+            }
+            vec![
+                c.ann,
+                c.gamma,
+                c.price_scale,
+                c.d,
+                c.precision0,
+                c.precision1,
+                c.reserve0,
+                c.reserve1,
+            ]
+        }
         "executionBasis" => {
             // the basis the swap's curve leg prices on (`sweepBasis` runs these steps inline): the
             // domain, the solve, the pick, then the basis at the picked price
@@ -184,6 +212,10 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         "TickMath._calcTickAtPrice" => tick(tick_at_price(a[0], grid(1))?),
         "UniPoolPairTicks._calcTickAtPrice" => tick(tick_at_price_adjusted(a[0], a[1], grid(2))?),
         "_tryReconstructForCredit" => point(try_reconstruct_for_credit(a[0], a[1], a[2], a[3])?),
+        "_latticePrice" => {
+            let (x, y, ok) = lattice_price(a[0], a[1], a[2], a[3])?;
+            vec![x, y, U256::from(ok)]
+        }
         "_tryReconstructForDebt" => point(try_reconstruct_for_debt(a[0], a[1], a[2], a[3])?),
         "_solvedCheckpoint" => {
             let pair = Pair {
@@ -204,6 +236,28 @@ fn answer(function: &str, a: &[U256]) -> Result<Vec<U256>> {
         "spotWadAndD" => {
             let ((spot, d), _) = pair(a).call(a[15].to(), |call| call.spot_wad_and_d(flag(14)))?;
             vec![spot, d]
+        }
+        "_accrueSupplyIndex" => {
+            let (l, cut, fraction) = super::super::supplyindex::accrue_supply_index(
+                a[0], a[1], a[2], a[3], a[4], a[5], a[6],
+            )?;
+            vec![l, cut, fraction]
+        }
+        "_applyFill" => {
+            let (factor, whole) = super::super::execmath::apply_fill(a[0], a[1], a[2])?;
+            vec![factor, U256::from(whole)]
+        }
+        "_calcDecayedPrice" => {
+            vec![super::super::price_ema::calc_decayed_price(a[3], a[2], a[1], a[0])?]
+        }
+        "_calcEscrowAttribution" => vec![super::super::availability::calc_escrow_attribution(
+            a[1], a[5], a[0], a[2], a[4], a[3],
+        )?],
+        "_supplierUnpaidInterest" => {
+            vec![super::super::supplyindex::supplier_unpaid_interest(a[0], a[1], a[2], a[3], a[4])?]
+        }
+        "_utilizationFeePipsAt" => {
+            vec![super::super::availability::utilization_fee_pips_at(a[0], a[2], a[3], a[1])?]
         }
         _ => vec![],
     })

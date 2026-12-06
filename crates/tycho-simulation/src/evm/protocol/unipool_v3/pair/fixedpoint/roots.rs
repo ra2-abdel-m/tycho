@@ -103,3 +103,19 @@ pub fn cbrt_wad(x: U256) -> U256 {
     let t = mulmod(mul(z, z), z, p);
     sub(z, gt(lt(t, shr_u(1, p)), iszero(t)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cbrt` alone, as the deployed library answers (its callers reach it through `cbrt_wad`, on
+    /// other inputs): just below a cube, and a 120-bit input.
+    #[test]
+    fn test_cbrt_as_the_deployed_library() {
+        for (x, root) in
+            [("7", "1"), ("26", "2"), ("1547421036951111970322408282530517055", "1156652317226")]
+        {
+            assert_eq!(cbrt(x.parse().unwrap()), root.parse::<U256>().unwrap(), "cbrt({x})");
+        }
+    }
+}
