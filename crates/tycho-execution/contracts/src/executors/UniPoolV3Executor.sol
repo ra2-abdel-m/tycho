@@ -40,7 +40,7 @@ error UniPoolV3Executor__ZeroFactory();
 /// its on-chain orders the swap fills); it changes the gas, never the output nor the state, and 0
 /// asks the pair to search.
 contract UniPoolV3Executor is IExecutor {
-    uint256 internal constant DATA_LENGTH = 23;
+    uint256 private constant _DATA_LENGTH = 23;
 
     /// @notice The factory whose pairs this executor swaps through.
     address public immutable factory;
@@ -109,7 +109,7 @@ contract UniPoolV3Executor is IExecutor {
         pure
         returns (address pair, bool isToken0Out, uint16 kStar)
     {
-        if (data.length != DATA_LENGTH) {
+        if (data.length != _DATA_LENGTH) {
             revert UniPoolV3Executor__InvalidDataLength();
         }
         pair = address(bytes20(data[0:20]));
