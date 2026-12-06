@@ -164,9 +164,9 @@ mod tests {
         eth::Block { number: 1, transaction_traces: vec![tx], ..Default::default() }
     }
 
-    /// The `add` store `store_balances` writes, by key: every addition, in order.
+    /// The `add` store `store_balances` writes: the sum of the additions, by key.
     #[derive(Clone, Default)]
-    struct Added(Rc<RefCell<HashMap<String, Vec<(u64, BigInt)>>>>);
+    struct Added(Rc<RefCell<HashMap<String, BigInt>>>);
 
     impl StoreNew for Added {
         fn new() -> Self {
@@ -177,12 +177,12 @@ mod tests {
     impl StoreDelete for Added {}
 
     impl StoreAdd<BigInt> for Added {
-        fn add<K: AsRef<str>>(&self, ord: u64, key: K, value: BigInt) {
-            self.0
-                .borrow_mut()
+        fn add<K: AsRef<str>>(&self, _ord: u64, key: K, value: BigInt) {
+            let mut sums = self.0.borrow_mut();
+            let sum = sums
                 .entry(key.as_ref().to_string())
-                .or_default()
-                .push((ord, value));
+                .or_insert_with(BigInt::zero);
+            *sum = sum.clone() + value;
         }
 
         fn add_many<K: AsRef<str>>(&self, ord: u64, keys: &Vec<K>, value: BigInt) {
@@ -198,9 +198,8 @@ mod tests {
             self.0
                 .borrow()
                 .get(&key)
-                .into_iter()
-                .flatten()
-                .fold(BigInt::zero(), |sum, (_, value)| sum + value.clone())
+                .cloned()
+                .unwrap_or_else(BigInt::zero)
         }
     }
 

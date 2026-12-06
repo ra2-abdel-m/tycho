@@ -90,7 +90,7 @@ pub fn to_word(value: Option<Vec<u8>>) -> Word {
     word
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one parameter per input of the manifest")]
 #[substreams::handlers::map]
 pub fn map_protocol_changes(
     params: String,
@@ -119,7 +119,6 @@ pub fn map_protocol_changes(
 }
 
 /// The handler's work, on any [`Reads`]: the state changes, then the absolute balances.
-#[allow(clippy::too_many_arguments)]
 pub fn block_changes(
     block: &eth::Block,
     pairs_created: &Pairs,
