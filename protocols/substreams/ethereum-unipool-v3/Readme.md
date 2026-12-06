@@ -54,6 +54,13 @@ recomputes the slots of every indexed tick: a tick one of whose slots the transa
 before and after, and its attribute changes emitted. A tick's storage becomes nonzero only at an
 action that logs one of the four events of `ticks.rs`.
 
+That scan costs each transaction of a pair 4 store reads and 15 hashed slots per tick of its index,
+and the index only grows. Counted by a build that reports its reads, streamed from a Substreams
+endpoint (Ethereum blocks 26527061 to 26553140, Arbitrum 529160823 to 529164430), and over the
+three pairs' histories to 4 December 2026: USDC/USDT's index holds 17 ticks and the Arbitrum pairs'
+none, so a USDC/USDT transaction that writes no tick reads 71 keys, 68 of them for the scan. A
+transaction that writes many ticks reads up to 1676, for the ticks it wrote.
+
 ## Balances
 
 The component balance of each token is the pair's `balanceOf`: the pair reads it in a swap (the
