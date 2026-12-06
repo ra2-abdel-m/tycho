@@ -79,6 +79,14 @@ too); a transfer to the pair's address before its creation (the pair is created 
 predictable address). The three pairs indexed so far match their `balanceOf` at every block of their
 histories.
 
+A transfer earlier in the creation block is counted, as the modules read the pair store as of the
+end of the block; one in an earlier block is not, and the pair would then start with a balance under
+its `balanceOf`, which quotes paying from its balance could feel. The package does not seed balances
+from `balanceOf` at creation: that is an RPC call from the module, which the native tests cannot
+replay, and a seed read after the creation block would need that block's own deltas of the pair
+dropped. Creating pairs is gated by the factory's `PAIR_CREATOR_ROLE`, whose holder can check that
+the predicted address holds nothing.
+
 ## Pauses
 
 `paused` follows the `PAUSE_SWAP` bit of `pausedMask`, the only bit that stops a swap; the whole
