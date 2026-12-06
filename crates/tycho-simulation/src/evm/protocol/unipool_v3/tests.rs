@@ -6,7 +6,8 @@
 //!   liquidity, then only a transfer of USDT to the pair.
 //! - `assets/swaps.json`: transactions of one or more swaps and the pair's answer to each, its
 //!   output or its revert, on states of the pairs and states reached by real calls on a fork.
-//!   `after` is what the transaction left changed.
+//!   `after` is what the transaction left changed. Some transactions come without `after`: their
+//!   source recorded only the answers.
 //! - `assets/curve.json`: the deployed code's answers of the curve's and the pair's pure math, for
 //!   `pair/curve/tests.rs`.
 //!
