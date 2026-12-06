@@ -126,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn encodes_token0_out_without_hint() {
+    fn test_unipool_v3_encodes_token0_out_without_hint() {
         assert_eq!(
             encode(encode_swap(&swap(USDT, USDC)).unwrap()),
             concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "01", "0000")
@@ -134,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn encodes_token1_out_with_hint() {
+    fn test_unipool_v3_encodes_token1_out_with_hint() {
         let swap = swap(USDC, USDT).with_user_data(Bytes::from(vec![0x00, 0x03]));
         assert_eq!(
             encode(encode_swap(&swap).unwrap()),
@@ -143,13 +143,13 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_token_the_pair_does_not_trade() {
+    fn test_unipool_v3_refuses_a_token_the_pair_does_not_trade() {
         let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
         assert!(matches!(encode_swap(&swap(USDC, weth)), Err(EncodingError::InvalidInput(_))));
     }
 
     #[test]
-    fn refuses_a_hint_that_is_not_two_bytes() {
+    fn test_unipool_v3_refuses_a_hint_that_is_not_two_bytes() {
         for data in [vec![], vec![0x03], vec![0x00, 0x00, 0x03]] {
             let len = data.len();
             let swap = swap(USDC, USDT).with_user_data(Bytes::from(data));

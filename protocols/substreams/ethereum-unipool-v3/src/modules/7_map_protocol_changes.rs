@@ -387,7 +387,7 @@ mod tests {
     /// A tick an earlier block named, written now by a transaction whose logs name nothing (a
     /// fill of a wall already in the bitmap): its attributes still change, through the index.
     #[test]
-    fn rereads_an_indexed_tick_a_transaction_writes_without_naming_it() {
+    fn test_rereads_an_indexed_tick_a_transaction_writes_without_naming_it() {
         let pair = vec![0x11; 20];
         let p = hex::encode(&pair);
         let versions = mapping_slot(&int_key(-25), &token_slot(1, TOKEN_EXEC_VERSIONS));
@@ -436,7 +436,7 @@ mod tests {
     /// one is created with the implementation as of its own creation, and its creation
     /// transaction creates every scalar.
     #[test]
-    fn an_upgrade_reaches_the_pairs_created_before_it() {
+    fn test_an_upgrade_reaches_the_pairs_created_before_it() {
         let old = Pair {
             address: vec![0xaa; 20],
             index: 0,
@@ -495,7 +495,7 @@ mod tests {
     /// contract: the indexer links a component's contracts to accounts it stores, and this package
     /// stores none.
     #[test]
-    fn creates_a_component_without_contracts() {
+    fn test_creates_a_component_without_contracts() {
         let pair = Pair {
             address: vec![0xbb; 20],
             token0: vec![2; 20],

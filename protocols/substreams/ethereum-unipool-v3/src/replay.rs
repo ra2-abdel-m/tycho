@@ -344,13 +344,13 @@ fn replay(history: &str) {
 /// USDC/USDT: created paused, unpaused, ten swaps in both directions, two of them filling orders
 /// that flip to the other side, a limit order, liquidity added three ways and settings changed.
 #[test]
-fn ethereum_history_matches_the_chain() {
+fn test_ethereum_history_matches_the_chain() {
     replay(include_str!("../tests/fixtures/ethereum.json"));
 }
 
 /// USD₮0/WETH and EV/WETH: created paused, unpaused, swapped and given donations that move the
 /// price.
 #[test]
-fn arbitrum_history_matches_the_chain() {
+fn test_arbitrum_history_matches_the_chain() {
     replay(include_str!("../tests/fixtures/arbitrum.json"));
 }

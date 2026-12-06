@@ -123,7 +123,7 @@ mod tests {
     /// A slot's value is its write with the highest ordinal, whatever the order of the calls; a
     /// reverted call's writes and logs are left out, as are other contracts' writes.
     #[test]
-    fn keeps_the_last_write_of_live_calls() {
+    fn test_keeps_the_last_write_of_live_calls() {
         let call = |reverted: bool, storage_changes, logs| eth::Call {
             state_reverted: reverted,
             storage_changes,
