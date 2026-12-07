@@ -1870,12 +1870,9 @@ impl TestRunner {
         Ok((execution_data, results))
     }
 
-    /// Simulates executing every input on `block`'s state, keyed like the inputs. tycho-test splits
-    /// them into JSON-RPC batches.
-    ///
-    /// A strict package's swaps run in the block their quotes are priced for, the next one for a
-    /// protocol whose quotes move with it ([`executes_in_next_block`]), since they must match
-    /// exactly; every other swap runs in `block`'s own context.
+    /// Simulates executing every input on `block`'s state, keyed like the inputs, in the next
+    /// block's context when [`should_execute_in_next_block`] says so and in `block`'s own
+    /// otherwise. tycho-test splits them into JSON-RPC batches.
     async fn simulate_executions(
         &self,
         inputs: HashMap<String, TychoExecutionInput>,
@@ -1892,19 +1889,18 @@ impl TestRunner {
 
         info!("Executing {} simulations ...", inputs.len());
 
-        let results =
-            if harness == Harness::Strict && executes_in_next_block(self.chain, protocol_system) {
-                simulate_swap_transaction_next_block(
-                    &rpc_tools,
-                    inputs,
-                    block,
-                    router_overwrites_data,
-                    self.chain.block_time_secs(),
-                )
-                .await
-            } else {
-                simulate_swap_transaction(&rpc_tools, inputs, block, router_overwrites_data).await
-            };
+        let results = if should_execute_in_next_block(harness, self.chain, protocol_system) {
+            simulate_swap_transaction_next_block(
+                &rpc_tools,
+                inputs,
+                block,
+                router_overwrites_data,
+                self.chain.block_time_secs(),
+            )
+            .await
+        } else {
+            simulate_swap_transaction(&rpc_tools, inputs, block, router_overwrites_data).await
+        };
         results.map_err(|(error, _, _)| error)
     }
 
@@ -2078,6 +2074,15 @@ impl TestRunner {
             Ok(None)
         }
     }
+}
+
+/// Whether a swap of `protocol_system` on `chain`, from a snapshot at a block, executes in the next
+/// block's context rather than in that block's own. A strict package's swaps must pay exactly what
+/// their quotes say, so they execute in the block the quotes are priced for: the next one for a
+/// protocol whose quotes move with it ([`executes_in_next_block`]). A legacy package's swaps all
+/// execute in the snapshot's block.
+fn should_execute_in_next_block(harness: Harness, chain: Chain, protocol_system: &str) -> bool {
+    harness == Harness::Strict && executes_in_next_block(chain, protocol_system)
 }
 
 /// Returns the block a range test reads its snapshot at: the last block the indexer committed.
@@ -2631,6 +2636,49 @@ tests:
         let (recorded, skips) = ladder_skips(&[]);
         assert!(recorded.is_empty());
         assert_eq!(skips, LadderSkips::default());
+    }
+
+    #[test]
+    fn strict_runs_execute_next_block_protocols_in_the_next_block() {
+        for (chain, protocol_system) in [
+            (Chain::Ethereum, "lunarbase"),
+            (Chain::Arbitrum, "unipool_v3"),
+            (Chain::Elysium, "uniswap_v4_hooks"),
+        ] {
+            assert!(
+                should_execute_in_next_block(Harness::Strict, chain, protocol_system),
+                "{chain} {protocol_system}"
+            );
+        }
+    }
+
+    #[test]
+    fn strict_runs_execute_other_protocols_in_the_snapshot_block() {
+        for (chain, protocol_system) in [
+            (Chain::Ethereum, "uniswap_v2"),
+            (Chain::Ethereum, "uniswap_v4_hooks"),
+            (Chain::Arbitrum, "vm:curve"),
+        ] {
+            assert!(
+                !should_execute_in_next_block(Harness::Strict, chain, protocol_system),
+                "{chain} {protocol_system}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_runs_execute_every_protocol_in_the_snapshot_block() {
+        for (chain, protocol_system) in [
+            (Chain::Ethereum, "lunarbase"),
+            (Chain::Arbitrum, "unipool_v3"),
+            (Chain::Elysium, "uniswap_v4_hooks"),
+            (Chain::Ethereum, "uniswap_v2"),
+        ] {
+            assert!(
+                !should_execute_in_next_block(Harness::Legacy, chain, protocol_system),
+                "{chain} {protocol_system}"
+            );
+        }
     }
 
     #[test]

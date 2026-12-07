@@ -602,6 +602,7 @@ mod tests {
     };
     use alloy_rpc_types_trace::geth::GethDebugTracingCallOptions;
     use mockito::{Mock, Request, ServerGuard};
+    use rstest::rstest;
     use serde_json::{json, Value};
 
     use super::*;
@@ -972,5 +973,42 @@ mod tests {
         assert_eq!(after, pending);
         assert_eq!(before, pending);
         assert_eq!(next, pending);
+    }
+
+    #[rstest]
+    #[case::aerodrome_slipstreams(Chain::Ethereum, "aerodrome_slipstreams", true)]
+    #[case::biconomy(Chain::Ethereum, "biconomy", true)]
+    #[case::etherfi(Chain::Ethereum, "etherfi", true)]
+    #[case::lido_v4(Chain::Ethereum, "lido_v4", true)]
+    #[case::lunarbase(Chain::Ethereum, "lunarbase", true)]
+    #[case::unipool_v3(Chain::Arbitrum, "unipool_v3", true)]
+    #[case::uniswap_v4_hooks_on_elysium(Chain::Elysium, "uniswap_v4_hooks", true)]
+    #[case::uniswap_v4_hooks_on_ethereum(Chain::Ethereum, "uniswap_v4_hooks", false)]
+    #[case::uniswap_v4_hooks_on_robinhood(Chain::Robinhood, "uniswap_v4_hooks", false)]
+    #[case::uniswap_v4_on_elysium(Chain::Elysium, "uniswap_v4", false)]
+    #[case::uniswap_v4(Chain::Ethereum, "uniswap_v4", false)]
+    #[case::unlisted_native(Chain::Ethereum, "uniswap_v3", false)]
+    #[case::vm(Chain::Ethereum, "vm:curve", false)]
+    fn only_listed_protocols_execute_in_the_next_block(
+        #[case] chain: Chain,
+        #[case] protocol_system: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(executes_in_next_block(chain, protocol_system), expected);
+    }
+
+    /// The `uniswap_v4_hooks` entries of `NEXT_BLOCK_CHAIN_PROTOCOLS` hold only while their chain
+    /// prices hook pools with native handlers alone: a chain the generic VM hook handler serves
+    /// prices its VM hook pools on the update's block.
+    #[test]
+    fn next_block_hook_chains_have_no_generic_vm_hooks() {
+        use tycho_simulation::evm::protocol::uniswap_v4::hooks::hook_handler_creator::GENERIC_VM_HOOK_CHAINS;
+        for (chain, protocol_system) in NEXT_BLOCK_CHAIN_PROTOCOLS {
+            assert!(
+                protocol_system != "uniswap_v4_hooks" || !GENERIC_VM_HOOK_CHAINS.contains(&chain),
+                "{chain} serves generic VM hooks, so its uniswap_v4_hooks pools are not all \
+                 priced for the next block"
+            );
+        }
     }
 }

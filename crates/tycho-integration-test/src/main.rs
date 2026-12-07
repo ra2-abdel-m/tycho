@@ -2505,9 +2505,9 @@ mod tests {
     use tycho_simulation::tycho_common::models::Chain;
 
     use super::{
-        book_swap_directions, categorize_error, executes_in_next_block, is_oracle_stale_revert,
-        is_stale_quote, pamm_venue, sample_swap_directions, should_fetch_block_by_number, Cli,
-        ErrorCategory, PammVenue, TychoState,
+        book_swap_directions, categorize_error, is_oracle_stale_revert, is_stale_quote, pamm_venue,
+        sample_swap_directions, should_fetch_block_by_number, Cli, ErrorCategory, PammVenue,
+        TychoState,
     };
 
     #[test]
@@ -2534,43 +2534,6 @@ mod tests {
         #[case] expected: Option<&str>,
     ) {
         assert_eq!(pamm_venue(protocol_system), expected);
-    }
-
-    #[rstest]
-    #[case::aerodrome_slipstreams(Chain::Ethereum, "aerodrome_slipstreams", true)]
-    #[case::biconomy(Chain::Ethereum, "biconomy", true)]
-    #[case::etherfi(Chain::Ethereum, "etherfi", true)]
-    #[case::lido_v4(Chain::Ethereum, "lido_v4", true)]
-    #[case::lunarbase(Chain::Ethereum, "lunarbase", true)]
-    #[case::unipool_v3(Chain::Arbitrum, "unipool_v3", true)]
-    #[case::uniswap_v4_hooks_on_elysium(Chain::Elysium, "uniswap_v4_hooks", true)]
-    #[case::uniswap_v4_hooks_on_ethereum(Chain::Ethereum, "uniswap_v4_hooks", false)]
-    #[case::uniswap_v4_hooks_on_robinhood(Chain::Robinhood, "uniswap_v4_hooks", false)]
-    #[case::uniswap_v4_on_elysium(Chain::Elysium, "uniswap_v4", false)]
-    #[case::uniswap_v4(Chain::Ethereum, "uniswap_v4", false)]
-    #[case::unlisted_native(Chain::Ethereum, "uniswap_v3", false)]
-    #[case::vm(Chain::Ethereum, "vm:curve", false)]
-    fn only_listed_protocols_execute_in_the_next_block(
-        #[case] chain: Chain,
-        #[case] protocol_system: &str,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(executes_in_next_block(chain, protocol_system), expected);
-    }
-
-    /// The `uniswap_v4_hooks` entries of `NEXT_BLOCK_CHAIN_PROTOCOLS` hold only while their chain
-    /// prices hook pools with native handlers alone: a chain the generic VM hook handler serves
-    /// prices its VM hook pools on the update's block.
-    #[test]
-    fn next_block_hook_chains_have_no_generic_vm_hooks() {
-        use tycho_simulation::evm::protocol::uniswap_v4::hooks::hook_handler_creator::GENERIC_VM_HOOK_CHAINS;
-        for (chain, protocol_system) in tycho_test::execution::NEXT_BLOCK_CHAIN_PROTOCOLS {
-            assert!(
-                protocol_system != "uniswap_v4_hooks" || !GENERIC_VM_HOOK_CHAINS.contains(&chain),
-                "{chain} serves generic VM hooks, so its uniswap_v4_hooks pools are not all \
-                 priced for the next block"
-            );
-        }
     }
 
     #[rstest]
