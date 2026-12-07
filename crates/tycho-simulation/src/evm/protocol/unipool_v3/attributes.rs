@@ -9,7 +9,9 @@
 //! - loan tick: `loans{i}/{tick}/{field}`;
 //! - liquidity cell: `cells/{tick}/{field}`.
 //!
-//! The package creates and deletes all of a tick's attributes together.
+//! The package creates and deletes all of a tick's attributes together. An attribute this version
+//! does not read, of a family it does not know or naming no field of its entity, sets and deletes
+//! nothing, so a later package can add one.
 
 use std::collections::HashMap;
 
@@ -210,34 +212,76 @@ attributes!(CELL_ATTRIBUTES, set_cell, FlipCell, {
     "idle1" => idle1,
 });
 
-/// The entity an attribute belongs to, and the rest of its name.
+/// The entity an attribute belongs to, and the field it names.
 #[derive(Debug, PartialEq, Eq)]
 enum Target<'a> {
     Pair(&'a str),
     Token(usize, &'a str),
-    Orders(usize, i32, &'a str),
+    Orders(usize, i32, OrdersField<'a>),
     Loans(usize, i32, &'a str),
     Cell(i32, &'a str),
 }
 
-/// `None` for a name of no family this version knows.
+/// A field of an order tick: its bit, or a field of its lent or of its dead orders.
+#[derive(Debug, PartialEq, Eq)]
+enum OrdersField<'a> {
+    Populated,
+    Lent(&'a str),
+    Dead(&'a str),
+}
+
+/// `None` for a name this version does not read: of no family it knows, or naming no field of its
+/// entity.
 fn target(name: &str) -> Option<Target<'_>> {
-    let Some((family, rest)) = name.split_once('/') else { return Some(Target::Pair(name)) };
-    let at_tick = || {
-        let (tick, field) = rest.split_once('/')?;
-        Some((tick.parse().ok()?, field))
+    if let Some(field) = known(PAIR_ATTRIBUTES, name) {
+        return Some(Target::Pair(field));
+    }
+    let (family, rest) = name.split_once('/')?;
+    let token = |side| Some(Target::Token(side, known(TOKEN_ATTRIBUTES, rest)?));
+    let orders = |side| {
+        let (tick, field) = at_tick(rest)?;
+        let field = match field.split_once('/') {
+            None => (field == "populated").then_some(OrdersField::Populated)?,
+            Some(("lent", field)) => OrdersField::Lent(known(ORDERS_ATTRIBUTES, field)?),
+            Some(("dead", field)) => OrdersField::Dead(known(ORDERS_ATTRIBUTES, field)?),
+            Some(_) => return None,
+        };
+        Some(Target::Orders(side, tick, field))
+    };
+    let loans = |side| {
+        let (tick, field) = at_tick(rest)?;
+        Some(Target::Loans(side, tick, known(LOAN_ATTRIBUTES, field)?))
     };
     match family {
-        "tick_grid" => Some(Target::Pair(name)),
-        "token0" => Some(Target::Token(0, rest)),
-        "token1" => Some(Target::Token(1, rest)),
-        "exec0" => at_tick().map(|(tick, field)| Target::Orders(0, tick, field)),
-        "exec1" => at_tick().map(|(tick, field)| Target::Orders(1, tick, field)),
-        "loans0" => at_tick().map(|(tick, field)| Target::Loans(0, tick, field)),
-        "loans1" => at_tick().map(|(tick, field)| Target::Loans(1, tick, field)),
-        "cells" => at_tick().map(|(tick, field)| Target::Cell(tick, field)),
+        "token0" => token(0),
+        "token1" => token(1),
+        "exec0" => orders(0),
+        "exec1" => orders(1),
+        "loans0" => loans(0),
+        "loans1" => loans(1),
+        "cells" => {
+            let (tick, field) = at_tick(rest)?;
+            Some(Target::Cell(tick, known(CELL_ATTRIBUTES, field)?))
+        }
         _ => None,
     }
+}
+
+/// The tick and the rest of `{tick}/{field}`.
+fn at_tick(name: &str) -> Option<(i32, &str)> {
+    let (tick, field) = name.split_once('/')?;
+    Some((tick.parse().ok()?, field))
+}
+
+/// `field` if `fields` lists it.
+fn known<'a>(fields: &[&str], field: &'a str) -> Option<&'a str> {
+    fields.contains(&field).then_some(field)
+}
+
+/// Whether `apply` sets a field for the attribute `name`.
+#[cfg(test)]
+pub(super) fn is_read(name: &str) -> bool {
+    target(name).is_some()
 }
 
 /// Sets the field an attribute names; an attribute this version does not know sets none.
@@ -252,10 +296,12 @@ pub(super) fn apply(state: &mut State, name: &str, value: &[u8]) -> Result<(), A
         Target::Token(side, field) => set_token(&mut state.token[side], field, value),
         Target::Orders(side, tick, field) => {
             let orders = state.exec[side].tick_mut(tick);
-            match field.split_once('/') {
-                Some(("lent", field)) => set_orders(&mut orders.lent, field, value),
-                Some(("dead", field)) => set_orders(&mut orders.dead, field, value),
-                _ => bool::read(value).map(|populated| orders.populated = populated),
+            match field {
+                OrdersField::Populated => {
+                    bool::read(value).map(|populated| orders.populated = populated)
+                }
+                OrdersField::Lent(field) => set_orders(&mut orders.lent, field, value),
+                OrdersField::Dead(field) => set_orders(&mut orders.dead, field, value),
             }
         }
         Target::Loans(side, tick, field) => {
@@ -286,7 +332,8 @@ pub(super) fn apply_balances(
     Ok(())
 }
 
-/// Removes the tick a deleted attribute belongs to: its others are deleted with it.
+/// Removes the tick a deleted attribute this version reads belongs to: its others are deleted with
+/// it.
 pub(super) fn delete(state: &mut State, name: &str) {
     match target(name) {
         Some(Target::Orders(side, tick, _)) => state.exec[side]

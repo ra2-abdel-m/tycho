@@ -44,7 +44,7 @@ use tycho_common::{
 };
 
 use super::{
-    attributes::apply,
+    attributes::{apply, is_read},
     gas::{counted, flip_gas, Work},
     pair::{State, TxScratch, IMPLEMENTATION, U256},
     state::{UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
@@ -927,6 +927,89 @@ async fn test_a_broken_snapshot_is_refused(
         .await
         .unwrap_err();
     assert!(error.contains(expected), "{error}");
+}
+
+/// An attribute of a known family naming no field this version reads changes nothing, set to any
+/// value or deleted: it sets no field and creates or removes no tick or cell, whether the tick
+/// holds orders, a loan and a cell or nothing. A snapshot carrying such attributes decodes as it
+/// does without them.
+#[tokio::test]
+async fn test_an_attribute_this_version_does_not_read_changes_nothing() {
+    let mut state = streamed(USDC_USDT, 26553131).await;
+    for name in ["exec0/7/dead/count", "loans1/7/loans", "cells/7/idle0"] {
+        let created = ProtocolStateDelta {
+            updated_attributes: HashMap::from([(name.into(), Bytes::from(vec![1]))]),
+            ..Default::default()
+        };
+        state
+            .delta_transition(created, &HashMap::new(), &Balances::default())
+            .unwrap();
+    }
+    let before = state.clone();
+    let later = [
+        "exec0/7/a_later_field",
+        "exec0/7/lent/a_later_field",
+        "exec0/7/a_later_leg/count",
+        "exec0/8/a_later_field",
+        "loans1/7/a_later_field",
+        "loans1/8/a_later_field",
+        "cells/7/a_later_field",
+        "cells/8/a_later_field",
+        "token0/a_later_field",
+        "tick_grid/a_later_field",
+        "a_later_family/7/populated",
+    ];
+    for name in later {
+        for value in [vec![1], vec![0xff; 40]] {
+            let updated = ProtocolStateDelta {
+                updated_attributes: HashMap::from([(name.into(), Bytes::from(value))]),
+                ..Default::default()
+            };
+            state
+                .delta_transition(updated, &HashMap::new(), &Balances::default())
+                .unwrap();
+            assert_eq!(state, before, "{name} updated");
+        }
+        let deleted = ProtocolStateDelta {
+            deleted_attributes: HashSet::from([name.into()]),
+            ..Default::default()
+        };
+        state
+            .delta_transition(deleted, &HashMap::new(), &Balances::default())
+            .unwrap();
+        assert_eq!(state, before, "{name} deleted");
+    }
+
+    let creation = history(USDC_USDT).remove(0);
+    let plain = decode(creation.updated.clone(), creation.balances.clone(), creation.timestamp)
+        .await
+        .unwrap();
+    let mut attributes = creation.updated;
+    attributes.extend(later.map(|name| (name.to_string(), Bytes::from(vec![1]))));
+    let decoded = decode(attributes, creation.balances, creation.timestamp)
+        .await
+        .unwrap();
+    assert_eq!(decoded, plain);
+}
+
+/// Every attribute the package streamed for the three pairs, set or deleted, has a reader: a field
+/// `apply` sets, the implementation, which the decoder and `delta_transition` read, or `paused`,
+/// Tycho's pause marker of the component (the quotes read the whole `paused_mask`).
+#[test]
+fn test_every_streamed_attribute_has_a_reader() {
+    let outside_apply = [IMPLEMENTATION_ATTRIBUTE, "paused"];
+    for pair in [USDC_USDT, USDT0_WETH, EV_WETH] {
+        for block in history(pair) {
+            for name in block
+                .updated
+                .keys()
+                .chain(&block.deleted)
+            {
+                let read = outside_apply.contains(&name.as_str()) || is_read(name);
+                assert!(read, "{pair}: {name}");
+            }
+        }
+    }
 }
 
 /// A delta whose last attribute does not fit its field moves nothing: not its deleted tick, not
