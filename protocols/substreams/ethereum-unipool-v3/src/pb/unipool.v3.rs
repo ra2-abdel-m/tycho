@@ -68,8 +68,8 @@ pub struct PairTx {
     pub ticks: ::prost::alloc::vec::Vec<i32>,
     #[prost(uint64, tag="5")]
     pub begin_ordinal: u64,
-    /// Every tick the pair's logs name: the naming events and the six events every write of an order
-    /// bucket or of a loan's tick data logs (`ticks.rs`).
+    /// Every tick the pair's logs name: the naming events and the six that follow every write of an
+    /// order bucket or of a loan's tick data except a placement, which logs `OrderPlaced` (`ticks.rs`).
     #[prost(sint32, repeated, tag="6")]
     pub logged_ticks: ::prost::alloc::vec::Vec<i32>,
 }

@@ -45,8 +45,8 @@ message PairTx {
   // moved.
   repeated sint32 ticks = 4;
   uint64 begin_ordinal = 5;
-  // Every tick the pair's logs name: the naming events and the six events every write of an order
-  // bucket or of a loan's tick data logs (`ticks.rs`).
+  // Every tick the pair's logs name: the naming events and the six that follow every write of an
+  // order bucket or of a loan's tick data except a placement, which logs `OrderPlaced` (`ticks.rs`).
   repeated sint32 logged_ticks = 6;
 }
 

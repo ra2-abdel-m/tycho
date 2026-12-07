@@ -6,8 +6,8 @@
 //! Six more events name the tick of the order bucket or loan tick data they follow
 //! (`logged_tick`). A word of either sits at a version, so its slot cannot be traced back to its
 //! tick; instead, in the implementation's verified source (`lib.rs`), every write of one is
-//! followed, in the same call and with no return in between, by one of the six for the written
-//! word's `TickId`. The writers and their events:
+//! followed, in the same call and with no return in between, by an event naming its `TickId`:
+//! `OrderPlaced` for a placement, one of the six otherwise. The writers and their events:
 //!
 //! - an order placed, `_commit` (`UniPoolPairLimitOrder.sol:350-442`): `OrderPlaced` (`:441`,
 //!   `:515`);
@@ -106,8 +106,8 @@ pub fn tick_of_log(log: &Log) -> Option<i32> {
 }
 
 /// The tick a log of the pair names, if it is one of the four events of [`tick_of_log`] or one of
-/// the six that follow every write of an order bucket or of a loan's tick data: their topic 1 is
-/// the written slot's `TickId`.
+/// the six whose topic 1 is the `TickId` of the slot written before it: they follow every write of
+/// an order bucket or of a loan's tick data except a placement, which logs `OrderPlaced`.
 pub fn logged_tick(log: &Log) -> Option<i32> {
     if let Some(tick) = tick_of_log(log) {
         return Some(tick);
