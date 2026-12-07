@@ -8,6 +8,10 @@
 //! The ticks whose mapping entries hold state cannot be read back from a storage write (a slot is
 //! a hash): the package keeps an index of every tick the pair's logs named (`ticks.rs`), and
 //! recomputes the slots of each after every transaction of the pair (`state::pair_tx_changes`).
+//!
+//! A `File.sol:line` is a line of the implementation's source as verified on Sourcify (the Arbitrum
+//! implementation, at the same address, has the same code hash):
+//! <https://repo.sourcify.dev/1/0xe9a6bec51b484f5eb55b0528616e4378fa3080d7>.
 
 pub mod abi;
 pub mod layout;

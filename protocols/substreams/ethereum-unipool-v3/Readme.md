@@ -7,6 +7,10 @@ Two manifests share one wasm binary: the factory and the beacon have the same ad
 chains. The manifests differ in their package name (`ethereum_unipool_v3`, `arbitrum_unipool_v3`),
 their network (`mainnet`, `arbitrum-one`) and their start block.
 
+A `File.sol:line` below is a line of the implementation's source as verified on Sourcify (the
+Arbitrum implementation, at the same address, has the same code hash):
+https://repo.sourcify.dev/1/0xe9a6bec51b484f5eb55b0528616e4378fa3080d7.
+
 | Manifest | Chain | initialBlock | What it is |
 | --- | --- | --- | --- |
 | `ethereum-unipool-v3.yaml` | Ethereum | 26508261 | the pair beacon's deployment (its `Upgraded`); the factory follows at 26508270 |
