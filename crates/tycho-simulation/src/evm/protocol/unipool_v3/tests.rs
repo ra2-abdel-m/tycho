@@ -6,10 +6,11 @@
 //!   liquidity, then only a transfer of USDT to the pair.
 //! - `assets/swaps.json`: transactions of one or more swaps and the pair's answer to each, its
 //!   output or its revert, on states of the pairs and states reached by real calls on a fork. A
-//!   swap the pair refused at the caller's output floor carries that floor. `after` is what the
-//!   transaction left changed, `parked` and `solve` what it left in its transient storage,
-//!   `parked_before` what an earlier call of it left parked. Some transactions come without
-//!   `after`: their source recorded only the answers.
+//!   swap the pair refused at the caller's output floor carries that floor, a swap the caller
+//!   capped at a number of ticks to fill (`swap(p, cap)`) that cap. `after` is what the transaction
+//!   left changed, `parked` and `solve` what it left in its transient storage, `parked_before` what
+//!   an earlier call of it left parked. Some transactions come without `after`: their source
+//!   recorded only the answers.
 //! - `assets/curve.json`: the deployed code's answers of the curve's and the pair's pure math, for
 //!   `pair/curve/tests.rs`.
 //!
@@ -35,7 +36,7 @@ use tycho_common::{
     },
     simulation::{
         errors::SimulationError,
-        protocol_sim::{Balances, BlockContext, ProtocolSim},
+        protocol_sim::{Balances, BlockContext, GetAmountOutResult, ProtocolSim},
     },
     Bytes,
 };
@@ -207,8 +208,8 @@ struct Case {
 #[derive(Deserialize)]
 struct Transaction {
     timestamp: u64,
-    /// The side that comes out, the input, the pair's answer and, for a swap it refused at the
-    /// caller's output floor, that floor.
+    /// The side that comes out, the input, the pair's answer, for a swap it refused at the
+    /// caller's output floor that floor, and for a capped swap its cap.
     swaps: Vec<Swap>,
     after: Option<HashMap<String, Bytes>>,
     /// The sides the transaction left parked, in its transient storage, where recorded.
@@ -222,7 +223,36 @@ struct Transaction {
 }
 
 #[derive(Deserialize)]
-struct Swap(usize, String, String, #[serde(default)] Option<String>);
+struct Swap(usize, String, String, #[serde(default)] Option<String>, #[serde(default)] Option<u16>);
+
+/// The quote of `swap(p)`, or of `swap(p, cap)` with `cap` already clamped to the pair's
+/// `[minFillTicks, maxFillTicks]`: the sweep fills at most that many ticks, and the state it leaves
+/// keeps the pair's own `maxFillTicks`.
+fn quote_swap(
+    state: &dyn ProtocolSim,
+    cap: Option<u16>,
+    amount_in: BigUint,
+    token_in: &Token,
+    token_out: &Token,
+) -> Result<GetAmountOutResult, SimulationError> {
+    let Some(cap) = cap else { return state.get_amount_out(amount_in, token_in, token_out) };
+    let mut capped = state
+        .as_any()
+        .downcast_ref::<UniPoolV3State>()
+        .unwrap()
+        .clone();
+    let own = std::mem::replace(&mut capped.state.pair.max_fill_ticks, cap);
+    let mut quote = capped.get_amount_out(amount_in, token_in, token_out)?;
+    let mut left = quote
+        .new_state
+        .as_any()
+        .downcast_ref::<UniPoolV3State>()
+        .unwrap()
+        .clone();
+    left.state.pair.max_fill_ticks = own;
+    quote.new_state = Box::new(left);
+    Ok(quote)
+}
 
 /// The refusals of the swap's entry and preamble, which the pair raises before its sweep: a swap it
 /// refused at the caller's output floor, checked right after the sweep, got past them.
@@ -276,9 +306,10 @@ fn test_swaps_match_the_chain() {
             }
             let mut state: Box<dyn ProtocolSim> = Box::new(start);
             state.apply_block(&BlockContext::new(0, transaction.timestamp));
-            for Swap(side, amount_in, answer, floor) in &transaction.swaps {
+            for Swap(side, amount_in, answer, floor, cap) in &transaction.swaps {
                 let amount_in = BigUint::from_str(amount_in).unwrap();
-                let quote = state.get_amount_out(amount_in, &tokens[1 - side], &tokens[*side]);
+                let quote =
+                    quote_swap(state.as_ref(), *cap, amount_in, &tokens[1 - side], &tokens[*side]);
                 if let Some(floor) = floor {
                     // a refusal at the floor undoes the call: the swap leaves nothing
                     assert_eq!(answer, "UniPoolPairInsufficientOutput()");
