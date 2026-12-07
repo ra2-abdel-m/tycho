@@ -1,7 +1,10 @@
 //! The block's changes for the indexer: new pairs, their attribute changes per transaction, the
 //! beacon's implementation on every pair, and the pairs' absolute token balances.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+};
 
 use anyhow::Result;
 use substreams::{
@@ -258,16 +261,27 @@ fn builder<'a>(
         .or_insert_with(|| TransactionChangesBuilder::new(&tx))
 }
 
+/// The pair's storage before a transaction, each slot read from the store once: a tick's
+/// entities, its slots and the owners' bitmap words read the same slots several times.
 struct BeforeTx<'a, R> {
     reads: &'a R,
     pair: &'a [u8],
     ordinal: u64,
+    memo: RefCell<HashMap<Word, Word>>,
 }
 
 impl<R: Reads> Slots for BeforeTx<'_, R> {
     fn word(&self, slot: &Word) -> Word {
-        self.reads
-            .slot_at(self.ordinal, self.pair, slot)
+        if let Some(word) = self.memo.borrow().get(slot) {
+            return *word;
+        }
+        let word = self
+            .reads
+            .slot_at(self.ordinal, self.pair, slot);
+        self.memo
+            .borrow_mut()
+            .insert(*slot, word);
+        word
     }
 }
 
@@ -286,7 +300,7 @@ fn tx_changes(
         .map(|write| (to_word(Some(write.slot.clone())), to_word(Some(write.value.clone()))))
         .collect();
     let pair = pair_tx.pair.as_slice();
-    let before = BeforeTx { reads, pair, ordinal: pair_tx.begin_ordinal };
+    let before = BeforeTx { reads, pair, ordinal: pair_tx.begin_ordinal, memo: RefCell::default() };
     let ticks = written_ticks(
         &writes,
         &pair_tx.logged_ticks,
