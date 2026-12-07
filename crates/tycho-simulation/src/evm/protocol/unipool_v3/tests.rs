@@ -499,6 +499,76 @@ fn test_a_loan_tick_at_its_last_version() {
     }
 }
 
+/// The pair's own `getCurveParams()` mid-ramp, its ramp fields overridden by an `eth_call` state
+/// override at 26541583, its refusal of a ramp past `MAX_A`, and its checkpoint served while the
+/// stamp matches although the reserves re-solve otherwise: `currentAGammaAndD` on the state
+/// streamed at that block, with the same fields, gives the same `(ann, gamma, D)`, `D` re-solved
+/// from the reserves, and the same revert.
+#[rstest]
+#[case::down_mid_ramp(
+    Some([400000000, 100000000000000000, 1796203267, 200000000, 50000000000000000, 1796205267]),
+    None,
+    "300000000 75000000000000000 10459315435676828769502"
+)]
+#[case::up_a_quarter_in(
+    Some([100000000, 200000000000000000, 1796203767, 400000000, 100000000000000000, 1796205767]),
+    None,
+    "175000000 175000000000000000 10459315376101509959811"
+)]
+#[case::past_max_a_mid_ramp(
+    Some([400000000, 100000000000000000, 1796203267, 800000000, 50000000000000000, 1796205267]),
+    None,
+    "CryptoSwapInvalidInput()"
+)]
+#[case::checkpoint_stamp_matching(
+    None,
+    Some("10459315456813758315913"),
+    "400000000 100000000000000000 10459315456813758315913"
+)]
+#[tokio::test]
+async fn test_curve_mid_ramp_matches_the_pair(
+    #[case] ramp: Option<[u64; 6]>,
+    #[case] invariant_d: Option<&str>,
+    #[case] expected: &str,
+) {
+    let mut state = streamed(USDC_USDT, 26541583)
+        .await
+        .state;
+    let pair = &mut state.pair;
+    if let Some([initial_ann, initial_gamma, initial_time, future_ann, future_gamma, future_time]) =
+        ramp
+    {
+        (pair.initial_ann, pair.initial_gamma, pair.initial_a_gamma_time) =
+            (initial_ann, initial_gamma, initial_time);
+        (pair.future_ann, pair.future_gamma, pair.future_a_gamma_time) =
+            (future_ann, future_gamma, future_time);
+    }
+    if let Some(d) = invariant_d {
+        pair.invariant_d = U256::from_str(d).unwrap();
+    }
+    let got = match state.call(1796204267, |call| call.current_a_gamma_and_d()) {
+        Ok(((ann, gamma, d), _)) => format!("{ann} {gamma} {d}"),
+        Err(revert) => revert.to_string(),
+    };
+    assert_eq!(got, expected);
+}
+
+/// `UniPoolPairRamp._currentAGamma` as the deployed library answers it one second into a ramp of
+/// ten, `ann` going up and `gamma` down: each rounds down.
+#[test]
+fn test_a_ramp_rounds_down_both_ways() {
+    let mut state = State::default();
+    let pair = &mut state.pair;
+    (pair.initial_ann, pair.initial_gamma, pair.initial_a_gamma_time) =
+        (960117, 28863721738474, 1796103618);
+    (pair.future_ann, pair.future_gamma, pair.future_a_gamma_time) =
+        (29891187, 440749282615, 1796103628);
+    let ((ann, gamma), _) = state
+        .call(1796103619, |call| call.current_a_gamma())
+        .unwrap();
+    assert_eq!((ann.to_string(), gamma.to_string()), ("3853224".into(), "26021424492889".into()));
+}
+
 /// A pair can hold less of a token than it accounts for, once the token's issuer destroyed some of
 /// it. It refuses to pay one unit more than it holds and pays exactly that, as the deployed pair
 /// does (`eth_call` at 26553131, its balance overridden); the limits end there.
