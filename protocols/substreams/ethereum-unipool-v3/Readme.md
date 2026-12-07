@@ -90,11 +90,10 @@ histories.
 A transfer earlier in the creation block is counted, as the modules read the pair store as of the
 end of the block; one in an earlier block is not, and the pair would then start with a balance under
 its `balanceOf`: quotes that pay from that balance can then be lower than the pair's. The package
-does not seed balances
-from `balanceOf` at creation: that is an RPC call from the module, which the native tests cannot
-replay, and a seed read after the creation block would need that block's own deltas of the pair
-dropped. Creating pairs is gated by the factory's `PAIR_CREATOR_ROLE`, whose holder can check that
-the predicted address holds nothing.
+does not seed balances from `balanceOf` at creation: that is an RPC call from the module, which the
+native tests cannot replay, and a seed read after the creation block would need that block's own
+deltas of the pair dropped. Creating pairs is gated by the factory's `PAIR_CREATOR_ROLE`, whose
+holder can check that the predicted address holds nothing.
 
 ## Pauses
 
