@@ -191,16 +191,16 @@ impl ProtocolSim for UniPoolV3State {
     /// `get_limits` input on "taken, at a rate at least the limit". A zero swap when the search
     /// finds no input that clears. `tolerance`, `min_amount_in` and `max_amount_in` are ignored.
     ///
-    /// `PoolTargetPrice` is refused: a pair can quote the next swap of a transaction above what it
-    /// quoted before the first (orders, cells and the transaction's transient storage), so the
-    /// next swap's price is not monotone in a swap's input and no input is the one that moves it
-    /// to a target.
+    /// `PoolTargetPrice` is refused with `InvalidInput`: a pair can quote the next swap of a
+    /// transaction above what it quoted before the first (orders, cells and the transaction's
+    /// transient storage), so the next swap's price is not monotone in a swap's input and no input
+    /// is the one that moves it to a target.
     fn query_pool_swap(&self, params: &QueryPoolSwapParams) -> Result<PoolSwap, SimulationError> {
         let (token_in, token_out) = (params.token_in(), params.token_out());
         let limit = match params.swap_constraint() {
             SwapConstraint::TradeLimitPrice { limit, .. } => limit,
             SwapConstraint::PoolTargetPrice { .. } => {
-                return Err(SimulationError::FatalError(TARGET_PRICE_REFUSED.into()))
+                return Err(SimulationError::InvalidInput(TARGET_PRICE_REFUSED.into(), None))
             }
         };
         let limit = price_to_f64_with_decimals(limit, token_in.decimals, token_out.decimals)?;
@@ -488,8 +488,9 @@ mod tests {
         (swap.amount_in().clone(), swap.amount_out().clone())
     }
 
-    /// A target price is refused, whatever the pair: no input is the one that moves its price
-    /// there. `query_supply_to_price`, which asks `query_pool_swap` for a target price, errs too.
+    /// A target price is refused as an input the pair cannot serve, whatever the pair: no input is
+    /// the one that moves its price there. `query_supply_to_price`, which asks `query_pool_swap`
+    /// for a target price, answers that no supply reaches it.
     #[test]
     fn test_pool_target_price_is_refused() {
         let state = streamed(USDC_USDT, 26553131);
@@ -501,8 +502,9 @@ mod tests {
             max_amount_in: None,
         };
         let params = QueryPoolSwapParams::new(usdc.clone(), usdt.clone(), constraint);
-        assert!(matches!(state.query_pool_swap(&params), Err(SimulationError::FatalError(_))));
+        let refused = state.query_pool_swap(&params);
+        assert!(matches!(refused, Err(SimulationError::InvalidInput(_, None))), "{refused:?}");
         let supply = state.query_supply_to_price(&usdc, &usdt, [999, 0, 0, 0], [1000, 0, 0, 0]);
-        assert!(matches!(supply, Err(SimulationError::FatalError(_))), "{supply:?}");
+        assert!(matches!(supply, Ok(None)), "{supply:?}");
     }
 }
