@@ -11,17 +11,18 @@ A `File.sol:line` below is a line of the pair implementation's source as verifie
 (the Arbitrum implementation, at the same address, has the same code hash):
 https://repo.sourcify.dev/1/0xe9a6bec51b484f5eb55b0528616e4378fa3080d7.
 
-The factory's implementation and the beacon have no source published on an explorer; of the two
-contracts, only the factory's proxy is verified. At Ethereum block 26577325 and Arbitrum block
-531056934, the factory `0x4bD8A625EcF080Ba815bAeC7107CCc0021A25b85` is an ERC1967 proxy of the UUPS
-implementation `0x8bfd631b32d66e1251d32670ceae5e0d66c805c7`, code hash
-`0xee4ebb691e53be3b05430da5b57eca5f443edb6a0489ea18b50b8445e4779ac9` on both chains, and the beacon
-`0xFB483815CE5c3eE47D5c0159c4949cB730db8560` has code hash
-`0x6c086ffaf31221df592a0ff0b09e5f37677e500a1cf9d941f790d8ed11b67073` on both. What the package
-takes from the factory is its interface as the pair implementation's verified source holds it,
+At Ethereum block 26577325 and Arbitrum block 531056934, the factory
+`0x4bD8A625EcF080Ba815bAeC7107CCc0021A25b85` is an ERC1967 proxy of the UUPS implementation
+`0x8bfd631b32d66e1251d32670ceae5e0d66c805c7`, code hash
+`0xee4ebb691e53be3b05430da5b57eca5f443edb6a0489ea18b50b8445e4779ac9` on both chains, whose source is
+verified on Etherscan (https://etherscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code)
+and Arbiscan (https://arbiscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code), and the
+beacon `0xFB483815CE5c3eE47D5c0159c4949cB730db8560` has code hash
+`0x6c086ffaf31221df592a0ff0b09e5f37677e500a1cf9d941f790d8ed11b67073` on both. What the package takes
+from the factory is its interface as the pair implementation's verified source holds it,
 `src/interfaces/IUniPoolFactory.sol`: `PairCreated` (`IUniPoolFactory.sol:57-68`),
-`PAIR_CREATOR_ROLE` (`:546-549`), `pause` (`:511-517`) and `getPairBeacon`, the beacon of every
-pair (`:566-569`). From the beacon it reads `Upgraded`, as `abi/UpgradeableBeacon.json` declares it.
+`PAIR_CREATOR_ROLE` (`:546-549`), `pause` (`:511-517`) and `getPairBeacon`, the beacon of every pair
+(`:566-569`). From the beacon it reads `Upgraded`, as `abi/UpgradeableBeacon.json` declares it.
 
 | Manifest | Chain | initialBlock | What it is |
 | --- | --- | --- | --- |
@@ -131,8 +132,8 @@ pause is a storage write the package reads.
 
 | Dependency | How it is followed | What breaks |
 | --- | --- | --- |
-| The pairs' implementation (behind the beacon `0xFB48…8560`, whose source is not published) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events (`ticks.rs`: the four naming events and the six of the buckets and tick data) are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
-| The factory (`0x4bD8…5b85`, ERC1967 proxy of the UUPS implementation `0x8bfd…05c7`, whose source is not published) | not followed | `PairCreated`'s signature, the CREATE2 deployment of pairs through the beacon |
+| The pairs' implementation (behind the beacon `0xFB483815CE5c3eE47D5c0159c4949cB730db8560`, code hash `0x6c086ffaf31221df592a0ff0b09e5f37677e500a1cf9d941f790d8ed11b67073`) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events (`ticks.rs`: the four naming events and the six of the buckets and tick data) are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
+| The factory (`0x4bD8…5b85`, ERC1967 proxy of the UUPS implementation `0x8bfd631b32d66e1251d32670ceae5e0d66c805c7`, code hash `0xee4ebb691e53be3b05430da5b57eca5f443edb6a0489ea18b50b8445e4779ac9`, source verified on [Etherscan](https://etherscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code) and [Arbiscan](https://arbiscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code)) | not followed | `PairCreated`'s signature, the CREATE2 deployment of pairs through the beacon |
 | The tokens | not followed | see Balances |
 
 ## Build

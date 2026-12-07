@@ -954,10 +954,9 @@ fn hanji_market(params: &Params, swap_index: u8) -> Result<(Address, Address, Ad
 /// unless the executor's factory answers `isPair(pair)`, which holds only for pairs the factory
 /// created in `createPairWithConfig`, and only its `PAIR_CREATOR_ROLE` may call that, as the
 /// factory's interface documents it (`IUniPoolFactory.sol`, in the pair implementation's verified
-/// source; the factory's own source is not published). So no sender-controlled pair passes
-/// `getTransferData`, which the dispatcher calls before it approves, transfers to or calls the
-/// pair. A pair the factory created is not sender controlled and is not modeled: its swap logic
-/// would need simulating the real pair.
+/// source). So no sender-controlled pair passes `getTransferData`, which the dispatcher calls
+/// before it approves, transfers to or calls the pair. A pair the factory created is not sender
+/// controlled and is not modeled: its swap logic would need simulating the real pair.
 fn unipool_v3_pair(params: &Params, swap_index: u8) -> Result<Address, Error> {
     Ok(params.request(
         ParamKey::ProtocolData { swap_index, start: 0, end: 20 },
