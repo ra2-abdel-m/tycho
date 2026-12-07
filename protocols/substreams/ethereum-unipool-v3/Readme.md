@@ -81,12 +81,14 @@ every write of the implementation to a tick mapping either names its tick or nee
 tick that such an action created. The pairs' histories to 4 December 2026 hold no tick write before
 its tick was named.
 
-A transaction reads, besides the scalar slots it wrote, one key per other slot it wrote and the
-slots of the ticks brought in, each once. It also checks whether a tick was named, once per tick
-that its logs, a versions slot or a changed bitmap bit bring in, unless the transaction names it
-itself. Over the pairs' histories to 4 December 2026, a USDC/USDT swap that writes no tick reads 15
-keys (Ethereum block 26541583), where a scan of every tick ever named would read 89; its swap of
-block 26553108, which fills orders at two ticks, reads 171, where the scan would read 1681.
+A transaction reads, each once, the slots of the `Storage` struct it wrote that hold scalars, the
+slot of `pausedMask`, the earlier value of each bitmap word it wrote and the slots of the ticks
+brought in. It looks up the owner of each slot it wrote outside the `Storage` struct, and checks
+whether a tick was named once per tick that its logs, a versions slot or a changed bitmap bit bring
+in, unless the transaction names it itself. Over the pairs' histories to 4 December 2026, a
+USDC/USDT swap that writes no tick reads 15 keys (Ethereum block 26541583), where a scan of every
+tick ever named would read 89; its swap of block 26553108, which fills orders at two ticks, reads
+171, where the scan would read 1681.
 
 ## Balances
 
