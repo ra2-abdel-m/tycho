@@ -139,6 +139,7 @@ pause is a storage write the package reads.
 | Dependency | How it is followed | What breaks |
 | --- | --- | --- |
 | The pairs' implementation (behind the beacon `0xFB483815CE5c3eE47D5c0159c4949cB730db8560`, code hash `0x6c086ffaf31221df592a0ff0b09e5f37677e500a1cf9d941f790d8ed11b67073`) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events (`ticks.rs`: the four naming events and the six of the buckets and tick data) are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
+| The pairs' views satellite `0xc025299ccd0de9f7f5258137bc7a771187046abc`, to which the pair's fallback delegates | with the implementation, which holds its address as the immutable `VIEWS` (`UniPoolPair.sol:43`) | the package takes it to write no pair state (How the state is read); its dispatcher exposes only the view and pure selectors of `IUniPoolPairViews` and `supportsInterface` |
 | The factory (`0x4bD8…5b85`, ERC1967 proxy of the UUPS implementation `0x8bfd631b32d66e1251d32670ceae5e0d66c805c7`, code hash `0xee4ebb691e53be3b05430da5b57eca5f443edb6a0489ea18b50b8445e4779ac9`, source verified on [Etherscan](https://etherscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code) and [Arbiscan](https://arbiscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code)) | not followed | `PairCreated`'s signature, the CREATE2 deployment of pairs through the beacon |
 | The tokens | not followed | see Balances |
 
