@@ -64,9 +64,9 @@ every pair slot ever written, so `map_protocol_changes` reads the storage before
 first ordinal and after it with the transaction's writes on top. The slot table is the compiler's
 storage layout (`src/layout.rs`), as code constants.
 
-A mapping slot is a hash: a write cannot be read back to its tick. When a log of the pair names a
-tick (the four naming events of `ticks.rs`), `store_pair_slots` records it, with the slots that are
-the tick's own at every version (`owners.rs`): its cell's idle tokens and, for each token side, its
+A mapping slot is a hash: a write cannot be read back to its tick. When one of the pair's four
+naming events (`ticks.rs`) names a tick, `store_pair_slots` records it, with the slots that are the
+tick's own at every version (`owners.rs`): its cell's idle tokens and, for each token side, its
 `tickVersion` and `execVersions` slots and its two bitmap words. The slots of an order bucket and of
 a loan's tick data sit at a version, and every write of one logs an event naming its tick:
 `OrderPlaced`, `OrderFilled`, `ExecBucketUpdated`, `ExecBucketPotUpdated`, `OutputOwedUpdated`,

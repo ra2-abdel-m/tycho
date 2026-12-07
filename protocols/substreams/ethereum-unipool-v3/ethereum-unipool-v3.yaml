@@ -82,8 +82,8 @@ modules:
       type: proto:tycho.evm.v1.BlockBalanceDeltas
 
   # Every pair slot ever written, at the ordinal of the write, and which slots are each tick's own
-  # once a log names it, so map_protocol_changes reads a pair's storage before and after each
-  # transaction and finds the ticks it wrote.
+  # once a naming event names it, so map_protocol_changes reads a pair's storage before and after
+  # each transaction and finds the ticks it wrote.
   - name: store_pair_slots
     kind: store
     initialBlock: 26508261

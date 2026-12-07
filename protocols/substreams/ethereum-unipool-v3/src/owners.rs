@@ -1,11 +1,11 @@
 //! Which slots are a named tick's own, and the ticks a transaction's writes and logs bring in.
 //!
-//! A mapping slot is a hash: a write cannot be read back to its tick. Once a log names a tick
-//! (`ticks.rs`), `store_pair_slots` records the 9 slots that are the tick's own at every version
-//! ([`static_owners`]): its cell's idle word and, for each token side, its `tickVersion` and
-//! `execVersions` slots and its two bitmap words. The slots of an order bucket and of a loan's tick
-//! data sit at a version instead, and every write of one logs an event naming its tick
-//! (`ticks::logged_tick`).
+//! A mapping slot is a hash: a write cannot be read back to its tick. Once one of the four naming
+//! events of `ticks.rs` names a tick, `store_pair_slots` records the 9 slots that are the tick's
+//! own at every version ([`static_owners`]): its cell's idle word and, for each token side, its
+//! `tickVersion` and `execVersions` slots and its two bitmap words. The slots of an order bucket
+//! and of a loan's tick data sit at a version instead, and every write of one logs an event naming
+//! its tick (`ticks::logged_tick`).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -79,10 +79,11 @@ pub fn static_owners(tick: i32) -> [(Word, Owner); 9] {
 }
 
 /// The named ticks a transaction may have written, sorted: the tick of each cell or `tickVersion`
-/// slot it wrote, those of the two ticks of each `execVersions` slot that a log ever named, the
-/// named ticks whose bit changed in each bitmap word, and the named ticks its logs name. `writes`
-/// are its last values over `before`; `owner` looks a slot up, `named` tells whether a naming
-/// event ever named a tick, which a tick the transaction names itself (`named_by_tx`) needs not.
+/// slot it wrote, those of the two ticks of each `execVersions` slot that a naming event ever
+/// named, the named ticks whose bit changed in each bitmap word, and the named ticks its logs name.
+/// `writes` are its last values over `before`; `owner` looks a slot up, `named` tells whether a
+/// naming event ever named a tick, which a tick the transaction names itself (`named_by_tx`) needs
+/// not.
 pub fn written_ticks(
     writes: &HashMap<Word, Word>,
     logged: &[i32],
@@ -195,7 +196,7 @@ mod tests {
         }
     }
 
-    /// The ticks one write brings in, with `named` the ticks a log ever named.
+    /// The ticks one write brings in, with `named` the ticks a naming event ever named.
     fn brought_in(
         slot: Word,
         old: Word,
