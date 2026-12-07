@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_field_of_a_written_slot_is_not_updated() {
+    fn test_an_unchanged_field_of_a_written_slot_is_not_updated() {
         let slot = main_slot(19);
         let before = Map(HashMap::from([(slot, with_byte(23, 1))]));
         // lastUpdateTimestamp (offset 0, 8 bytes) changes, pausedMask (offset 8) loses PAUSE_SWAP
@@ -330,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_enters_and_leaves_its_grid() {
+    fn test_a_tick_enters_and_leaves_its_grid() {
         let tick = -49;
         let side = 1;
         let versions = side_slots(side, tick).versions;
@@ -359,7 +359,7 @@ mod tests {
     /// and its version: a `uint232` alone in its slot, whose top 24 bits are not version (no
     /// history so far holds a loan).
     #[test]
-    fn a_loan_tick_holds_its_data_at_its_version() {
+    fn test_a_loan_tick_holds_its_data_at_its_version() {
         let (side, tick) = (0, 7);
         let slots = side_slots(side, tick);
         let mut version = with_byte(31, 2);
@@ -418,7 +418,7 @@ mod tests {
     /// A transaction that writes only a loan tick's version is read: the tick enters at version 2,
     /// with nothing at that version and its bitmap bit clear.
     #[test]
-    fn a_loan_version_written_alone_brings_its_tick_in() {
+    fn test_a_loan_version_written_alone_brings_its_tick_in() {
         let writes = HashMap::from([(LOAN_VERSION_0_7, with_byte(31, 2))]);
         let changes = pair_tx_changes(&Map(HashMap::new()), &writes, &[7], &scalar_slots(), false);
         assert_eq!(
@@ -439,7 +439,7 @@ mod tests {
     /// A loan tick's `populated` is its bit in the bitmap, not a bit of its version: tick 7's index
     /// is 0x807ff8, bit 248 of its word, which version 2 does not have.
     #[test]
-    fn a_loan_tick_is_populated_by_its_bitmap_bit() {
+    fn test_a_loan_tick_is_populated_by_its_bitmap_bit() {
         let mut map_word = [0u8; 32];
         map_word[0] = 1;
         let writes = HashMap::from([
@@ -462,7 +462,7 @@ mod tests {
     /// A loan tick is read again when a transaction writes only one of the slots it depends on: its
     /// data at version 0 (the tick enters), its data at its version, its bitmap word.
     #[test]
-    fn a_loan_tick_is_read_again_from_any_of_its_slots() {
+    fn test_a_loan_tick_is_read_again_from_any_of_its_slots() {
         let mut map_word = [0u8; 32];
         map_word[0] = 1;
         let at_version_2 = HashMap::from([
@@ -506,7 +506,7 @@ mod tests {
     /// nothing is yet (tag 0, no words), and from tick 0's versions word; a bucket written alone at
     /// the version its leg holds is read again.
     #[test]
-    fn an_order_tick_is_read_from_its_slots_at_the_chain() {
+    fn test_an_order_tick_is_read_from_its_slots_at_the_chain() {
         let empty = || Map(HashMap::new());
         let lent = HashMap::from([(LENT_BUCKET_0_6_0, with_byte(31, 7))]);
         let changes = pair_tx_changes(&empty(), &lent, &[6], &scalar_slots(), false);
@@ -537,7 +537,7 @@ mod tests {
     /// The surplus advances and side 0's fronted yield where the node reads them for
     /// `getSurplusAdvance(true)` and `getFrontedYield(true)`, and a pause: each a scalar update.
     #[test]
-    fn scalars_at_the_chain_slots_and_a_pause() {
+    fn test_scalars_at_the_chain_slots_and_a_pause() {
         let surplus = hex!("437b3950e7479785ca551c4cb45c62a70cbd1a37f13845eeab0b7f480290d14c");
         let fronted = hex!("437b3950e7479785ca551c4cb45c62a70cbd1a37f13845eeab0b7f480290cd1b");
         let mut advances = with_byte(31, 9);
@@ -565,7 +565,7 @@ mod tests {
     /// 16), `interestCutFraction` (slot 3, from byte 23, 9 bytes), `reserveDust` (slot 8, from byte
     /// 16), `collateralBalance` (slot 10, from byte 16), `fillClaimsOwed` (slot 12).
     #[test]
-    fn token_fields_no_history_holds_at_their_offsets() {
+    fn test_token_fields_no_history_holds_at_their_offsets() {
         let slot = |k: u8| {
             let mut s = hex!("437b3950e7479785ca551c4cb45c62a70cbd1a37f13845eeab0b7f480290cd16");
             s[31] += k;
@@ -596,7 +596,7 @@ mod tests {
     /// Order tick 40,000's lent bucket at version 0, where the node reads it for
     /// `getExecBucket(40000, true)`: a tick past 2^15 keeps its 24 bits in its `TickId`.
     #[test]
-    fn an_order_tick_past_2_15_reads_its_bucket() {
+    fn test_an_order_tick_past_2_15_reads_its_bucket() {
         let bucket = hex!("213b4d153e6ec2ac57bd55a01e6cf9d794f49e64ffff3ff227e576c8b347a1af");
         let writes = HashMap::from([(bucket, with_byte(31, 7))]);
         let changes =
@@ -610,7 +610,7 @@ mod tests {
     /// bucket is consumed whole (no history so far holds one past 0). Here tick 6's lent leg is at
     /// version 258 with tag 1, its dead leg at version 3 with tag 13.
     #[test]
-    fn an_order_tick_reads_its_buckets_at_their_versions() {
+    fn test_an_order_tick_reads_its_buckets_at_their_versions() {
         let (side, tick) = (0, 6);
         let mut versions = [0u8; 32];
         // the lent leg at shift 0, the dead leg at shift 64
@@ -641,7 +641,7 @@ mod tests {
     /// The idle tokens of USDC/USDT's cell at tick -49 follow its first word, which transaction 110
     /// of Ethereum block 26529683 writes (`tests/fixtures/ethereum.json`).
     #[test]
-    fn a_cell_holds_its_idle_tokens() {
+    fn test_a_cell_holds_its_idle_tokens() {
         let slot = hex!("89a5263555ffa95b74cc8c96e3eeb0470ca687f586d38a01273cd154ae15b20d");
         let mut idle = with_byte(31, 7);
         idle[15] = 9;
@@ -658,7 +658,7 @@ mod tests {
 
     /// A transaction that writes only a tick's bitmap word still updates `populated`.
     #[test]
-    fn a_bitmap_write_alone_updates_populated() {
+    fn test_a_bitmap_write_alone_updates_populated() {
         let (side, tick) = (1, -49);
         let slots = side_slots(side, tick);
         // in the grid through its dead leg's tag (tick -49 is odd: the dead leg is bits 192-255)
