@@ -26,7 +26,7 @@ impl Call<'_> {
     /// The `(ann, gamma)` at `block.timestamp`, linearly interpolated mid-ramp.
     ///
     /// port of UniPoolPairRamp._currentAGamma (UniPoolPairRamp.sol:45).
-    pub(super) fn current_a_gamma(&self) -> Result<(U256, U256)> {
+    pub(in crate::evm::protocol::unipool_v3) fn current_a_gamma(&self) -> Result<(U256, U256)> {
         let p = &self.s.pair;
         let (future_ann, future_gamma) = (word(p.future_ann), word(p.future_gamma));
         if self.now >= p.future_a_gamma_time {
@@ -44,7 +44,9 @@ impl Call<'_> {
     /// a re-solve of the committed reserves, else (drained or degenerate) the checkpoint kept.
     ///
     /// port of UniPoolPairRamp.currentAGammaAndD (UniPoolPairRamp.sol:72).
-    pub(super) fn current_a_gamma_and_d(&self) -> Result<(U256, U256, U256)> {
+    pub(in crate::evm::protocol::unipool_v3) fn current_a_gamma_and_d(
+        &self,
+    ) -> Result<(U256, U256, U256)> {
         let (ann, gamma) = self.current_a_gamma()?;
         let p = &self.s.pair;
         let d = p.invariant_d;
