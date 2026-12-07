@@ -384,7 +384,8 @@ mod tests {
     }
 
     /// A tick an earlier block named, written now by a transaction whose logs name nothing (a
-    /// fill of a wall already in the bitmap): its attributes still change, through the index.
+    /// fill of orders resting at a tick already in the bitmap): its attributes still change,
+    /// through the index.
     #[test]
     fn test_rereads_an_indexed_tick_a_transaction_writes_without_naming_it() {
         let pair = vec![0x11; 20];
