@@ -9,8 +9,8 @@
 //! Every transaction is also checked against a scan of every tick a naming event of its pair ever
 //! named, on the storage the chain left before it: the attributes emitted are the scan's, and
 //! every named tick whose entities change is among the ticks `owners::written_ticks` finds. The
-//! recorded histories hold no block with two transactions of a pair, no version past 0 and no
-//! loan, so synthetic histories exercise those too.
+//! recorded histories hold no block with two transactions of a pair, no transaction of two pairs,
+//! no version past 0 and no loan, so synthetic histories exercise those too.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -100,8 +100,11 @@ fn prefixed(value: &[u8]) -> String {
     format!("0x{}", hex::encode(value))
 }
 
-/// The block as Firehose sends it: one call per transaction, ordinals increasing. A contract the
-/// modules do not index logs two copies of every log, and an `Upgraded`.
+/// The block as Firehose sends it, ordinals in the order things ran. A transaction's writes ran in
+/// the opposite order of their listing (slot order, in the synthetic histories), every other one in
+/// a call its first call made, which Firehose lists after it; a last call wrote the first slot
+/// again and reverted. A contract the modules do not index logs two copies of every log, and an
+/// `Upgraded`.
 fn firehose_block(block: &HistoryBlock) -> eth::Block {
     let mut ordinal = 0;
     let mut next = || {
@@ -113,17 +116,21 @@ fn firehose_block(block: &HistoryBlock) -> eth::Block {
         .iter()
         .map(|tx| {
             let begin_ordinal = next();
-            let storage_changes = tx
-                .writes
-                .iter()
-                .map(|[address, slot, value]| eth::StorageChange {
+            let (mut storage_changes, mut nested) = (Vec::new(), Vec::new());
+            for (i, [address, slot, value]) in tx.writes.iter().enumerate().rev() {
+                let change = eth::StorageChange {
                     address: bytes(address),
                     key: bytes(slot),
                     new_value: bytes(value),
                     ordinal: next(),
                     ..Default::default()
-                })
-                .collect();
+                };
+                if i % 2 == 0 {
+                    storage_changes.push(change);
+                } else {
+                    nested.push(change);
+                }
+            }
             let upgraded = Log {
                 address: FOREIGN.into(),
                 topics: vec![UPGRADED.into(), FOREIGN.into()],
@@ -149,17 +156,35 @@ fn firehose_block(block: &HistoryBlock) -> eth::Block {
                     ..Default::default()
                 })
                 .collect();
+            let reverted: Vec<eth::StorageChange> = tx
+                .writes
+                .first()
+                .map(|[address, slot, _]| eth::StorageChange {
+                    address: bytes(address),
+                    key: bytes(slot),
+                    new_value: vec![0xee; 32],
+                    ordinal: next(),
+                    ..Default::default()
+                })
+                .into_iter()
+                .collect();
+            let call = |storage_changes, logs, state_reverted| eth::Call {
+                storage_changes,
+                logs,
+                state_reverted,
+                ..Default::default()
+            };
             eth::TransactionTrace {
                 hash: vec![u8::try_from(tx.index % 256).unwrap(); 32],
                 index: tx.index,
                 status: 1,
                 begin_ordinal,
                 end_ordinal: next(),
-                calls: vec![eth::Call {
-                    storage_changes,
-                    logs: logs.clone(),
-                    ..Default::default()
-                }],
+                calls: vec![
+                    call(storage_changes, logs.clone(), false),
+                    call(nested, vec![], false),
+                    call(reverted, vec![], true),
+                ],
                 receipt: Some(eth::TransactionReceipt { logs, ..Default::default() }),
                 ..Default::default()
             }
@@ -183,8 +208,8 @@ struct Engine {
     pairs: HashMap<String, Pair>,
     /// `store_pair_slots` at the start of the block.
     slots: HashMap<String, Vec<u8>>,
-    /// The block's deltas of `store_pair_slots`, in the order the handler applied its operations,
-    /// unsorted; and the positions of each key's.
+    /// The block's deltas of `store_pair_slots`, in the order the handler emitted its operations,
+    /// which the engine sorts by ordinal and this model does not; and the positions of each key's.
     deltas: Vec<Delta>,
     positions: HashMap<String, Vec<usize>>,
     /// Every tick each pair's naming events named, this block's included: the ticks the scan
@@ -522,6 +547,9 @@ fn test_arbitrum_history_matches_the_chain() {
 /// tick data logs the event that names its tick, as the pair does, unless a test drops one.
 struct Synth {
     rng: u64,
+    /// The pair, and its position in the factory's list.
+    pair: [u8; 20],
+    index: u8,
     storage: HashMap<Word, Word>,
     named: BTreeSet<i32>,
     /// How many times each of these happened: blocks of several transactions, version bumps,
@@ -546,10 +574,17 @@ impl Synth {
     fn new(seed: u64) -> Self {
         Self {
             rng: 2 * seed + 1,
+            pair: SYNTH_PAIR,
+            index: 0,
             storage: HashMap::new(),
             named: BTreeSet::new(),
             features: [0; 7],
         }
+    }
+
+    /// The history of another pair the factory creates.
+    fn with_pair(self, pair: [u8; 20], index: u8) -> Self {
+        Self { pair, index, ..self }
     }
 
     /// xorshift64
@@ -590,9 +625,9 @@ impl Synth {
             .unwrap_or([0; 32])
     }
 
-    fn log(tx: &mut SynthTx, topics: &[Word], data: Vec<u8>) {
+    fn log(&self, tx: &mut SynthTx, topics: &[Word], data: Vec<u8>) {
         tx.logs.push(Log {
-            address: prefixed(&SYNTH_PAIR),
+            address: prefixed(&self.pair),
             topics: topics
                 .iter()
                 .map(|t| prefixed(t))
@@ -633,7 +668,7 @@ impl Synth {
 
     /// Liquidity deposited at the tick, half the time with a pot booked on one side's dead leg.
     fn deposit(&mut self, tx: &mut SynthTx, tick: i32) {
-        Self::log(tx, &[LIQUIDITY_DEPOSITED, [0; 32], int_key(tick.into())], vec![0; 32]);
+        self.log(tx, &[LIQUIDITY_DEPOSITED, [0; 32], int_key(tick.into())], vec![0; 32]);
         let idle = self.word();
         tx.writes.insert(cell_slot(tick), idle);
         if self.below(2) == 0 {
@@ -647,7 +682,7 @@ impl Synth {
                 tx.writes.insert(add(&base, k), word);
             }
             self.set_bit(tx, &slots.exec_map, tick, true);
-            Self::log(tx, &[EXEC_BUCKET_POT_UPDATED, Self::bucket_id(tick, version)], vec![0; 64]);
+            self.log(tx, &[EXEC_BUCKET_POT_UPDATED, Self::bucket_id(tick, version)], vec![0; 64]);
         }
         self.named.insert(tick);
     }
@@ -668,7 +703,7 @@ impl Synth {
         self.set_bit(tx, &slots.exec_map, tick, true);
         let mut data = vec![0u8; 96];
         data[64..].copy_from_slice(&Self::bucket_id(tick, version));
-        Self::log(tx, &[ORDER_PLACED, [0; 32], [0; 32]], data);
+        self.log(tx, &[ORDER_PLACED, [0; 32], [0; 32]], data);
         self.named.insert(tick);
     }
 
@@ -705,7 +740,7 @@ impl Synth {
             self.set_leg(tx, &slots.versions, tick, lent, version, tag | 0b1000);
         }
         if logged {
-            Self::log(tx, &[ORDER_FILLED, Self::bucket_id(tick, version)], vec![0; 352]);
+            self.log(tx, &[ORDER_FILLED, Self::bucket_id(tick, version)], vec![0; 352]);
         }
     }
 
@@ -729,7 +764,7 @@ impl Synth {
         let word = self.small();
         tx.writes
             .insert(add(&bucket_base(side, tick, version - 1, lent), 1), word);
-        Self::log(tx, &[CLOSED_SLOT_SETTLED, Self::bucket_id(tick, version - 1)], vec![0; 160]);
+        self.log(tx, &[CLOSED_SLOT_SETTLED, Self::bucket_id(tick, version - 1)], vec![0; 160]);
     }
 
     /// A sweep finding a sub-bucket worth nothing: its bit cleared, nothing logged.
@@ -752,8 +787,8 @@ impl Synth {
         self.features[2] += 1;
         let mut data = vec![0u8; 64];
         data[32..].copy_from_slice(&tick_id(tick, &version));
-        Self::log(tx, &[LOAN, [0; 32], [0; 32], [0; 32]], data);
-        Self::log(tx, &[TICK_DATA_UPDATED, tick_id(tick, &version)], vec![0; 224]);
+        self.log(tx, &[LOAN, [0; 32], [0; 32], [0; 32]], data);
+        self.log(tx, &[TICK_DATA_UPDATED, tick_id(tick, &version)], vec![0; 224]);
         self.named.insert(tick);
     }
 
@@ -771,7 +806,7 @@ impl Synth {
         if whole || self.below(2) == 0 {
             self.set_bit(tx, &slots.loan_map, tick, false);
         }
-        Self::log(tx, &[TICK_DATA_UPDATED, tick_id(tick, &version)], vec![0; 224]);
+        self.log(tx, &[TICK_DATA_UPDATED, tick_id(tick, &version)], vec![0; 224]);
     }
 
     /// A liquidation: the tick's version bumped and its bit cleared, its data left orphaned; no log
@@ -809,7 +844,7 @@ impl Synth {
         let writes = tx
             .writes
             .iter()
-            .map(|(slot, value)| [prefixed(&SYNTH_PAIR), prefixed(slot), prefixed(value)])
+            .map(|(slot, value)| [prefixed(&self.pair), prefixed(slot), prefixed(value)])
             .collect();
         HistoryTx { index, writes, logs: tx.logs }
     }
@@ -818,8 +853,8 @@ impl Synth {
     fn creation(&mut self) -> HistoryBlock {
         let mut tx = SynthTx::default();
         let mut data = vec![0u8; 128];
-        data[12..32].copy_from_slice(&SYNTH_PAIR);
-        data[127] = 1;
+        data[12..32].copy_from_slice(&self.pair);
+        data[127] = self.index + 1;
         let topic0 =
             crate::layout::keccak(b"PairCreated(address,address,address,uint24,uint256,uint256)");
         let mut token = [0u8; 32];
@@ -901,7 +936,7 @@ impl Synth {
     /// What the indexer must hold for the pair: its storage's attributes, as from scratch.
     fn indexed(&self) -> Indexed {
         let empty = HashMap::new();
-        let before = Storage { storage: &empty, pair: &SYNTH_PAIR };
+        let before = Storage { storage: &empty, pair: &self.pair };
         let named: Vec<i32> = self.named.iter().copied().collect();
         let state = pair_tx_changes(&before, &self.storage, &named, &scalar_slots(), true);
         let mut attributes: BTreeMap<String, String> = state
@@ -967,4 +1002,51 @@ fn test_the_oracle_catches_a_bucket_write_without_its_event() {
     let engine = run_synth(&blocks);
     assert_eq!(engine.missed, vec![(102, -49)]);
     assert_eq!(engine.differences.len(), 1);
+}
+
+/// One transaction writes two pairs, one of them naming a tick no transaction named before while
+/// the other writes a scalar, then the other way round. The second pair's markers share the
+/// transaction's first ordinal with the first pair's reads, and the store model applies the
+/// operations as `store_pair_slots` emits them: each pair's attributes are still those of its
+/// storage before and after the transaction.
+#[test]
+fn test_a_transaction_writing_two_pairs_reads_each_before_it() {
+    /// `scalar`'s first field set to `value` and a deposit of `deposit` at `tick`, in one
+    /// transaction.
+    fn both(
+        scalar: &mut Synth,
+        deposit: &mut Synth,
+        tick: i32,
+        value: u8,
+        index: u32,
+    ) -> HistoryTx {
+        let mut written = SynthTx::default();
+        written
+            .writes
+            .insert(main_slot(PAIR_FIELDS[0].slot), [value; 32]);
+        let mut named = SynthTx::default();
+        deposit.deposit(&mut named, tick);
+        let mut tx = scalar.finish(written, index);
+        let other = deposit.finish(named, index);
+        tx.writes.extend(other.writes);
+        tx.logs.extend(other.logs);
+        tx
+    }
+    let mut a = Synth::new(1);
+    let mut b = Synth::new(2).with_pair([0x44; 20], 1);
+    let mut blocks = vec![a.creation()];
+    let mut second = b.creation().transactions;
+    second[0].index = 1;
+    blocks[0]
+        .transactions
+        .append(&mut second);
+    // the pairs' transactions are in address order: 0x11 writes its scalar before 0x44 names 451
+    let transactions = vec![both(&mut a, &mut b, 451, 7, 0), both(&mut b, &mut a, -49, 9, 1)];
+    blocks.push(HistoryBlock { number: 101, transactions });
+    let engine = run_synth(&blocks);
+    assert_eq!(engine.differences, Vec::<String>::new());
+    assert_eq!(engine.missed, vec![]);
+    for synth in [&a, &b] {
+        assert_eq!(engine.indexed[&component_id(&synth.pair)], synth.indexed());
+    }
 }
