@@ -4,7 +4,7 @@
 //!
 //! Every transaction of the block is read, not only those that call a pair: a plain transfer to
 //! a pair moves its `balanceOf`, which the pair reads in a swap (`UniPoolPairClaim.sol:32-33`, the
-//! walls' delivery budgets), so the simulation needs it. A log's token is checked first, against
+//! orders' delivery budgets), so the simulation needs it. A log's token is checked first, against
 //! the tokens of the pairs (`token_key` in `store_pairs`); only a log of one of them looks its
 //! holders up as pairs. What moves a balance without such a log is in the README.
 
