@@ -11,6 +11,18 @@ A `File.sol:line` below is a line of the implementation's source as verified on 
 Arbitrum implementation, at the same address, has the same code hash):
 https://repo.sourcify.dev/1/0xe9a6bec51b484f5eb55b0528616e4378fa3080d7.
 
+The factory's implementation and the beacon have no source published on an explorer; of the two
+contracts, only the factory's proxy is verified. At Ethereum block 26577325 and Arbitrum block
+531056934, the factory `0x4bD8A625EcF080Ba815bAeC7107CCc0021A25b85` is an ERC1967 proxy of the UUPS
+implementation `0x8bfd631b32d66e1251d32670ceae5e0d66c805c7`, code hash
+`0xee4ebb691e53be3b05430da5b57eca5f443edb6a0489ea18b50b8445e4779ac9` on both chains, and the beacon
+`0xFB483815CE5c3eE47D5c0159c4949cB730db8560` has code hash
+`0x6c086ffaf31221df592a0ff0b09e5f37677e500a1cf9d941f790d8ed11b67073` on both. What the package
+takes from the factory is its interface as the implementation's verified source holds it,
+`src/interfaces/IUniPoolFactory.sol`: `PairCreated` (`IUniPoolFactory.sol:57-68`),
+`PAIR_CREATOR_ROLE` (`:546-549`), `pause` (`:511-517`) and `getPairBeacon`, the beacon of every
+pair (`:566-569`). From the beacon it reads `Upgraded`, as `abi/UpgradeableBeacon.json` declares it.
+
 | Manifest | Chain | initialBlock | What it is |
 | --- | --- | --- | --- |
 | `ethereum-unipool-v3.yaml` | Ethereum | 26508261 | the pair beacon's deployment (its `Upgraded`); the factory follows at 26508270 |
@@ -21,7 +33,7 @@ https://repo.sourcify.dev/1/0xe9a6bec51b484f5eb55b0528616e4378fa3080d7.
 The factory's `PairCreated(token0, token1, pair, tier, salt, totalPairs)` creates a component with
 the tokens in the pair's own order, which is the creator's, not sorted by address (USD₮0 is token0
 in front of WETH). No static attribute: nothing the simulation reads is immutable outside storage.
-Pair creation is gated by the factory's `PAIR_CREATOR_ROLE`.
+Pair creation is gated by the factory's `PAIR_CREATOR_ROLE` (`IUniPoolFactory.sol:546-549`).
 
 ## State attributes
 
@@ -98,15 +110,17 @@ holder can check that the predicted address holds nothing.
 ## Pauses
 
 `paused` follows the `PAUSE_SWAP` bit of `pausedMask`, the only bit that stops a swap; the whole
-mask is also a state attribute. The factory pauses a pair by writing that pair's `pausedMask`
-(`UniPoolFactory.pause(flags, pairs)`), so every pause is a storage write the package reads.
+mask is also a state attribute. The factory pauses a pair with `pause(flags, pairs)`
+(`IUniPoolFactory.sol:511-517`), which calls the pair's `setPaused`, open to the factory alone and
+a write of `pausedMask` (`UniPoolPair.sol:550`, `UniPoolPairMarketSetters.sol:116-124`), so every
+pause is a storage write the package reads.
 
 ## Upgrade boundary
 
 | Dependency | How it is followed | What breaks |
 | --- | --- | --- |
-| The pairs' implementation (beacon `0xFB48…8560`) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
-| The factory (UUPS proxy `0x4bD8…5b85`) | not followed | `PairCreated`'s signature, the CREATE2 deployment of pairs through the beacon |
+| The pairs' implementation (beacon `0xFB48…8560`, source not published) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
+| The factory (`0x4bD8…5b85`, ERC1967 proxy of the UUPS implementation `0x8bfd…05c7`, source not published) | not followed | `PairCreated`'s signature, the CREATE2 deployment of pairs through the beacon |
 | The tokens | not followed | see Balances |
 
 ## Build
