@@ -3,6 +3,9 @@
 //! A tick holds storage only after one of these four events named it: an order placed, liquidity
 //! deposited, a loan taken or moved. Every other action is on a tick that holds storage already.
 //!
+//! Six more events name the tick of the order bucket or loan tick data they follow; every write of
+//! one logs one (`logged_tick`).
+//!
 //! Decoded by position rather than through Abigen bindings: some carry a struct of more than 12
 //! fields, and Abigen derives `Debug` and `PartialEq` on tuples, which Rust implements up to 12.
 
@@ -10,17 +13,43 @@ use hex_literal::hex;
 use substreams_ethereum::pb::eth::v2::Log;
 
 /// `OrderPlaced(address indexed owner, uint256 indexed orderId, OrderPlacedData data)`
-const ORDER_PLACED: [u8; 32] =
+pub(crate) const ORDER_PLACED: [u8; 32] =
     hex!("e73017f2fabf0bbff329037d9d2122f2f7ed3259615f5f14b231263e9e4db633");
 /// `LiquidityDeposited(address indexed owner, int24 indexed tick, ...)`
-const LIQUIDITY_DEPOSITED: [u8; 32] =
+pub(crate) const LIQUIDITY_DEPOSITED: [u8; 32] =
     hex!("9ebc87034089ff77fb6762f82e2dd4ee9b6d444420098beaee21c64f930d93ad");
 /// `Loan(address indexed owner, address indexed to, uint256 indexed loanId, LoanData data)`
-const LOAN: [u8; 32] = hex!("4cc7f6c42ec84b62c3057f7f9ed115f8aaa209b70cd7bdcd3adc058c5577c76a");
+pub(crate) const LOAN: [u8; 32] =
+    hex!("4cc7f6c42ec84b62c3057f7f9ed115f8aaa209b70cd7bdcd3adc058c5577c76a");
 /// `LoanTickMoved(address indexed owner, uint256 indexed loanId, address indexed caller,
 /// LoanTickMovedData data)`
-const LOAN_TICK_MOVED: [u8; 32] =
+pub(crate) const LOAN_TICK_MOVED: [u8; 32] =
     hex!("e77b445d07825d0f3788917f7b407cbcac7d5e66a8b53a2a2b86c82978fb7f9b");
+
+/// `OrderFilled(TickId indexed bucketTickId, OrderFilledData data)`: a sub-bucket a swap or
+/// `fillTick` filled.
+pub(crate) const ORDER_FILLED: [u8; 32] =
+    hex!("ddcf734117ac55fb6c556a9c19b580e8aa8c89be5ad4838462f6965568865e1a");
+/// `ExecBucketUpdated(TickId indexed bucketTickId, ExecBucketData data)`: a resting order
+/// cancelled, a cell's pot booked or redeemed.
+pub(crate) const EXEC_BUCKET_UPDATED: [u8; 32] =
+    hex!("cf6a1ff36466eb7a4ce22d64e790023a5cd60703a5270709c11daab06d7ce3ea");
+/// `ExecBucketPotUpdated(TickId indexed bucketTickId, bool inputIsToken0, uint256 potNorm)`: a
+/// fresh slot's pot booked or redeemed.
+pub(crate) const EXEC_BUCKET_POT_UPDATED: [u8; 32] =
+    hex!("858216cbc382e424c492c3b39a45dbfd27887bcc82930bb50ae28978f529702a");
+/// `OutputOwedUpdated(TickId indexed bucketTickId, bool inputIsToken0, bool isLent, uint256
+/// outputOwed)`: a collect that drew from the slot's pot.
+pub(crate) const OUTPUT_OWED_UPDATED: [u8; 32] =
+    hex!("f86e391df3a663b688d609739c387bbbb6ee22aa5df83c2cfd7370502324f555");
+/// `ClosedSlotSettled(TickId indexed bucketTickId, bool inputIsToken0, bool isLent, uint64 count,
+/// uint256 outputOwed, uint256 filledYieldValue)`: a claimant of a closed slot settled.
+pub(crate) const CLOSED_SLOT_SETTLED: [u8; 32] =
+    hex!("01d61c8b447e7ca0028c21152c2c02b0858f65e15058017c8e1317808c97aa55");
+/// `TickDataUpdated(TickId indexed tickId, bool isToken0, uint256 loans, ...)`: a borrow, lend,
+/// unlend, repay or move wrote the loan tick's data.
+pub(crate) const TICK_DATA_UPDATED: [u8; 32] =
+    hex!("98bfd36fcc5b1ec045bb0a24b74faf8335a033487788d7608722bd00380fc4fc");
 
 /// The tick a log of the pair names, if it is one of the four events.
 pub fn tick_of_log(log: &Log) -> Option<i32> {
@@ -37,6 +66,35 @@ pub fn tick_of_log(log: &Log) -> Option<i32> {
         LOAN_TICK_MOVED => &data_word(2)?[..3],
         _ => return None,
     };
+    tick_of_bytes(tick)
+}
+
+/// The tick a log of the pair names, if it is one of the four events of [`tick_of_log`] or one of
+/// the six that follow every write of an order bucket or of a loan's tick data: their topic 1 is
+/// the written slot's `TickId`.
+pub fn logged_tick(log: &Log) -> Option<i32> {
+    if let Some(tick) = tick_of_log(log) {
+        return Some(tick);
+    }
+    let topic0: [u8; 32] = log
+        .topics
+        .first()?
+        .as_slice()
+        .try_into()
+        .ok()?;
+    match topic0 {
+        ORDER_FILLED |
+        EXEC_BUCKET_UPDATED |
+        EXEC_BUCKET_POT_UPDATED |
+        OUTPUT_OWED_UPDATED |
+        CLOSED_SLOT_SETTLED |
+        TICK_DATA_UPDATED => tick_of_bytes(log.topics.get(1)?.get(..3)?),
+        _ => None,
+    }
+}
+
+/// A tick's 24 bits, big-endian two's complement.
+fn tick_of_bytes(tick: &[u8]) -> Option<i32> {
     let [a, b, c] = tick.try_into().ok()?;
     Some(i32::from_be_bytes([a, b, c, 0]) >> 8)
 }
@@ -55,6 +113,12 @@ mod tests {
             ("LiquidityDeposited(address,int24,uint128,uint128,uint128,uint128,uint64,uint128,uint128,uint128)", LIQUIDITY_DEPOSITED),
             ("Loan(address,address,uint256,(bool,uint256,uint128,uint128,bool,uint128,uint128,uint256,uint128))", LOAN),
             ("LoanTickMoved(address,uint256,address,(bool,uint256,uint256,uint128,uint128))", LOAN_TICK_MOVED),
+            ("OrderFilled(uint256,(bool,bool,uint256,uint256,uint256,uint256,bool,uint256,uint256,uint256,uint256))", ORDER_FILLED),
+            ("ExecBucketUpdated(uint256,(bool,bool,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256))", EXEC_BUCKET_UPDATED),
+            ("ExecBucketPotUpdated(uint256,bool,uint256)", EXEC_BUCKET_POT_UPDATED),
+            ("OutputOwedUpdated(uint256,bool,bool,uint256)", OUTPUT_OWED_UPDATED),
+            ("ClosedSlotSettled(uint256,bool,bool,uint64,uint256,uint256)", CLOSED_SLOT_SETTLED),
+            ("TickDataUpdated(uint256,bool,uint256,uint128,uint128,uint128,uint128,uint256)", TICK_DATA_UPDATED),
         ] {
             assert_eq!(keccak(signature.as_bytes()), topic0, "{signature}");
         }
@@ -85,5 +149,31 @@ mod tests {
             assert_eq!(tick_of_log(&log), tick);
         }
         assert_eq!(tick_of_log(&Log::default()), None);
+    }
+
+    /// Each of the six events gives the top 24 bits of its topic 1, here -49 at version 7; a
+    /// naming event gives its own tick, here `LiquidityDeposited`'s -50 in topic 2; an event
+    /// outside the ten gives none, nor does one without topic 1.
+    #[test]
+    fn test_reads_the_tick_of_each_logged_event() {
+        let mut topics = vec![vec![0; 32]; 3];
+        topics[1] = tick_id([0xff, 0xff, 0xcf], 7).to_vec();
+        topics[2][29..].copy_from_slice(&[0xff, 0xff, 0xce]);
+        for (topic0, tick) in [
+            (ORDER_FILLED, Some(-49)),
+            (EXEC_BUCKET_UPDATED, Some(-49)),
+            (EXEC_BUCKET_POT_UPDATED, Some(-49)),
+            (OUTPUT_OWED_UPDATED, Some(-49)),
+            (CLOSED_SLOT_SETTLED, Some(-49)),
+            (TICK_DATA_UPDATED, Some(-49)),
+            (LIQUIDITY_DEPOSITED, Some(-50)),
+            ([0; 32], None),
+        ] {
+            topics[0] = topic0.to_vec();
+            let log = Log { topics: topics.clone(), ..Default::default() };
+            assert_eq!(logged_tick(&log), tick, "{}", hex::encode(topic0));
+        }
+        let bare = Log { topics: vec![ORDER_FILLED.to_vec()], ..Default::default() };
+        assert_eq!(logged_tick(&bare), None);
     }
 }

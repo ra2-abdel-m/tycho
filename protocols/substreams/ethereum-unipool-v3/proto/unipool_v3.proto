@@ -36,14 +36,19 @@ message SlotWrite {
 }
 
 // What one successful transaction did to one pair: the last value of every slot it wrote in a call
-// that did not revert, and every tick its logs name (`ticks.rs`).
+// that did not revert, and the ticks its logs name (`ticks.rs`).
 message PairTx {
   Transaction tx = 1;
   bytes pair = 2;
   repeated SlotWrite writes = 3;
+  // The ticks the pair's naming events name: an order placed, liquidity deposited, a loan taken or
+  // moved.
   repeated sint32 ticks = 4;
   uint64 begin_ordinal = 5;
   uint64 end_ordinal = 6;
+  // Every tick the pair's logs name: the naming events and the six events every write of an order
+  // bucket or of a loan's tick data logs (`ticks.rs`).
+  repeated sint32 logged_ticks = 7;
 }
 
 message PairTxs {

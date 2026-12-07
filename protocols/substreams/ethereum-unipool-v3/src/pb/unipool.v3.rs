@@ -52,7 +52,7 @@ pub struct SlotWrite {
     pub ordinal: u64,
 }
 /// What one successful transaction did to one pair: the last value of every slot it wrote in a call
-/// that did not revert, and every tick its logs name (`ticks.rs`).
+/// that did not revert, and the ticks its logs name (`ticks.rs`).
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PairTx {
@@ -62,12 +62,18 @@ pub struct PairTx {
     pub pair: ::prost::alloc::vec::Vec<u8>,
     #[prost(message, repeated, tag="3")]
     pub writes: ::prost::alloc::vec::Vec<SlotWrite>,
+    /// The ticks the pair's naming events name: an order placed, liquidity deposited, a loan taken or
+    /// moved.
     #[prost(sint32, repeated, tag="4")]
     pub ticks: ::prost::alloc::vec::Vec<i32>,
     #[prost(uint64, tag="5")]
     pub begin_ordinal: u64,
     #[prost(uint64, tag="6")]
     pub end_ordinal: u64,
+    /// Every tick the pair's logs name: the naming events and the six events every write of an order
+    /// bucket or of a loan's tick data logs (`ticks.rs`).
+    #[prost(sint32, repeated, tag="7")]
+    pub logged_ticks: ::prost::alloc::vec::Vec<i32>,
 }
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
