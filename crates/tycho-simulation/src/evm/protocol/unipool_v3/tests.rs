@@ -34,8 +34,11 @@ use tycho_common::{
         Chain,
     },
     simulation::{
-        errors::SimulationError,
-        protocol_sim::{Balances, BlockContext, ProtocolSim},
+        errors::{SimulationError, TransitionError},
+        protocol_sim::{
+            Balances, BlockContext, PoolSwap, Price, ProtocolSim, QueryPoolSwapParams,
+            SwapConstraint,
+        },
     },
     Bytes,
 };
@@ -43,10 +46,16 @@ use tycho_common::{
 use super::{
     attributes::apply,
     gas::{counted, flip_gas, Work},
-    pair::{State, IMPLEMENTATION, U256},
-    state::UniPoolV3State,
+    pair::{State, TxScratch, IMPLEMENTATION, U256},
+    state::{UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
 };
-use crate::{protocol::models::TryFromWithBlock, utils::decimals_scale};
+use crate::{
+    evm::query_pool_swap::{
+        calculate_trade_price, price_to_f64_with_decimals, test_helpers::to_price,
+    },
+    protocol::models::TryFromWithBlock,
+    utils::decimals_scale,
+};
 
 const USDC_USDT: &str = "0x61e35fabdd47d136d8684aa7886c435979c5a5f9";
 const USDT0_WETH: &str = "0xd3c4fb4c2e5d7b833d1cdd13414bc9ee8b0e2341";
@@ -918,4 +927,165 @@ async fn test_a_broken_snapshot_is_refused(
         .await
         .unwrap_err();
     assert!(error.contains(expected), "{error}");
+}
+
+/// A delta whose last attribute does not fit its field moves nothing: not its deleted tick, not
+/// the implementation, not the balance, and not the transient storage of a swap the state is in
+/// the middle of.
+#[tokio::test]
+async fn test_a_delta_that_does_not_apply_leaves_the_state_as_it_was() {
+    let pair = streamed(USDC_USDT, 26553131).await;
+    let [usdc, usdt] = tokens(&pair);
+    let quote = pair
+        .get_amount_out(BigUint::from(1_000_000_007u32), &usdc, &usdt)
+        .unwrap();
+    let before = quote
+        .new_state
+        .as_any()
+        .downcast_ref::<UniPoolV3State>()
+        .unwrap()
+        .clone();
+    assert_ne!(before.state.tx, TxScratch::default());
+    let tick = before.state.exec[1]
+        .ticks
+        .first()
+        .expect("the pair holds orders")
+        .tick;
+
+    let mut delta = ProtocolStateDelta::default();
+    delta
+        .deleted_attributes
+        .insert(format!("exec1/{tick}/populated"));
+    delta
+        .updated_attributes
+        .insert(IMPLEMENTATION_ATTRIBUTE.to_string(), Bytes::from(vec![0x11; 20]));
+    delta
+        .updated_attributes
+        .insert("paused_mask".to_string(), Bytes::from(vec![0xff; 33]));
+    let balances = Balances {
+        component_balances: HashMap::from([(
+            PAIR.to_string(),
+            HashMap::from([(usdc.address, Bytes::from(vec![5]))]),
+        )]),
+        ..Default::default()
+    };
+
+    let mut state = before.clone();
+    let result = state.delta_transition(delta, &HashMap::new(), &balances);
+    assert!(matches!(result, Err(TransitionError::DecodeError(_))), "{result:?}");
+    assert_eq!(state, before);
+}
+
+/// A trade limit of `rate` whole units of `token_out` per unit of `token_in`, and the rate it is
+/// to `query_pool_swap`.
+fn trade_limit(rate: f64, token_in: &Token, token_out: &Token) -> (Price, f64) {
+    let limit = to_price(rate, token_in, token_out);
+    let read = price_to_f64_with_decimals(&limit, token_in.decimals, token_out.decimals).unwrap();
+    (limit, read)
+}
+
+/// `query_pool_swap` of `token_in` for `token_out` at `limit`, with `tolerance` and the bounds on
+/// the input.
+fn query_trade_limit(
+    state: &UniPoolV3State,
+    (token_in, token_out): (&Token, &Token),
+    limit: &Price,
+    tolerance: f64,
+    (min_amount_in, max_amount_in): (Option<BigUint>, Option<BigUint>),
+) -> Result<PoolSwap, SimulationError> {
+    let constraint = SwapConstraint::TradeLimitPrice {
+        limit: limit.clone(),
+        tolerance,
+        min_amount_in,
+        max_amount_in,
+    };
+    state.query_pool_swap(&QueryPoolSwapParams::new(
+        token_in.clone(),
+        token_out.clone(),
+        constraint,
+    ))
+}
+
+fn swap_amounts(swap: &PoolSwap) -> (BigUint, BigUint) {
+    (swap.amount_in().clone(), swap.amount_out().clone())
+}
+
+/// EV/WETH, as streamed to block 529164429, takes 29820195981163480216147 EV, refuses the next
+/// three inputs and takes the two after them, as the deployed pair answered `eth_call` at block
+/// 529476092 with no transaction of the pair in between; it refuses every input under 11314771 EV
+/// and under 2 wei of WETH. For limits from just under the spot rate to under the rate of the
+/// largest input, in both directions, `TradeLimitPrice` answers an input the pair takes, at that
+/// rate or better, whose successor the pair refuses or pays under the limit for, or the largest
+/// input; and a zero swap above any rate the pair pays.
+#[tokio::test]
+async fn test_trade_limit_price_ends_at_an_input_the_pair_takes() {
+    let state = streamed(EV_WETH, 529164429).await;
+    let [ev, weth] = tokens(&state);
+    let takes = |amount: u128, token_in: &Token, token_out: &Token| {
+        state
+            .get_amount_out(BigUint::from(amount), token_in, token_out)
+            .ok()
+            .map(|quote| quote.amount)
+    };
+    let top = 29_820_195_981_163_480_216_147u128;
+    let taken = [0, 1, 2, 3, 4, 5, 6].map(|k| takes(top + k, &ev, &weth).is_some());
+    assert_eq!(taken, [true, false, false, false, true, true, false]);
+    assert!(takes(11_314_770, &ev, &weth).is_none());
+    assert!(takes(11_314_771, &ev, &weth).is_some());
+    assert!(takes(1, &weth, &ev).is_none());
+    assert!(takes(2, &weth, &ev).is_some());
+
+    for (token_in, token_out) in [(&ev, &weth), (&weth, &ev)] {
+        let rate = |amount: u128, out: &BigUint| {
+            let (amount, out) = (amount.to_f64().unwrap(), out.to_f64().unwrap());
+            calculate_trade_price(amount, out, token_in.decimals, token_out.decimals)
+        };
+        let clears = |amount: u128, limit: f64| {
+            takes(amount, token_in, token_out).is_some_and(|out| rate(amount, &out) >= limit)
+        };
+        let spot = state
+            .spot_price(token_in, token_out)
+            .unwrap();
+        let (max_in, max_out) = limits(&state, token_in, token_out);
+        let max_in = max_in.to_u128().unwrap();
+        let lowest = rate(max_in, &max_out);
+        for share in [1e-12, 1e-9, 1e-6, 1e-3, 0.1, 0.5, 0.9, 1.0, 1.1] {
+            let (limit, read) = trade_limit(spot - (spot - lowest) * share, token_in, token_out);
+            let swap = query_trade_limit(&state, (token_in, token_out), &limit, 0.0, (None, None))
+                .unwrap();
+            let amount = swap.amount_in().to_u128().unwrap();
+            if amount == 0 {
+                assert_eq!(swap.amount_out(), &BigUint::ZERO);
+                continue;
+            }
+            let out = takes(amount, token_in, token_out).expect("the pair takes the answer");
+            assert_eq!(swap.amount_out(), &out);
+            assert!(rate(amount, &out) >= read, "{share}: {amount}");
+            assert!(amount == max_in || !clears(amount + 1, read), "{share}: {amount}");
+        }
+        let (above, _) = trade_limit(spot * 1.01, token_in, token_out);
+        let above =
+            query_trade_limit(&state, (token_in, token_out), &above, 0.0, (None, None)).unwrap();
+        assert_eq!(swap_amounts(&above), (BigUint::ZERO, BigUint::ZERO));
+    }
+}
+
+/// A target price is refused as an input the pair cannot serve, whatever the pair: no input is the
+/// one that moves its price there. `query_supply_to_price`, which asks `query_pool_swap` for a
+/// target price, answers that no supply reaches it.
+#[tokio::test]
+async fn test_pool_target_price_is_refused() {
+    let state = streamed(USDC_USDT, 26553131).await;
+    let [usdc, usdt] = tokens(&state);
+    let constraint = SwapConstraint::PoolTargetPrice {
+        target: Price::new(BigUint::from(999u32), BigUint::from(1000u32)),
+        tolerance: 1e-4,
+        min_amount_in: None,
+        max_amount_in: None,
+    };
+    let params = QueryPoolSwapParams::new(usdc.clone(), usdt.clone(), constraint);
+    let refused = state.query_pool_swap(&params);
+    assert!(matches!(refused, Err(SimulationError::InvalidInput(_, None))), "{refused:?}");
+    let supply = state.query_supply_to_price(&usdc, &usdt, [999, 0, 0, 0], [1000, 0, 0, 0]);
+    assert!(matches!(supply, Ok(None)), "{supply:?}");
 }
