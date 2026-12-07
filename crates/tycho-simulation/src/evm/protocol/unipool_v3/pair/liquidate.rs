@@ -18,98 +18,99 @@ use super::{
 
 /// `UniPoolPairConstants.PREAMBLE_LIQUIDATION_ITER` (UniPoolPairConstants.sol:27): the tick budget
 /// of the preamble's settle.
-pub const PREAMBLE_LIQUIDATION_ITER: u64 = 64;
+const PREAMBLE_LIQUIDATION_ITER: u64 = 64;
 
 /// `UniPoolPairConstants.PREAMBLE_LIQUIDATION_PASSES` (UniPoolPairConstants.sol:45): the passes of
 /// the bounded convergence.
-pub const PREAMBLE_LIQUIDATION_PASSES: u64 = 8;
+const PREAMBLE_LIQUIDATION_PASSES: u64 = 8;
 
 /// `type(uint96).max`.
 const MAX_UINT96: U256 = U256::from_limbs([u64::MAX, 0xffff_ffff, 0, 0]);
 
 /// `type(int128).min` as an `int256` word.
-pub const MIN_INT128: U256 = U256::from_limbs([0, 0x8000_0000_0000_0000, u64::MAX, u64::MAX]);
+pub(super) const MIN_INT128: U256 =
+    U256::from_limbs([0, 0x8000_0000_0000_0000, u64::MAX, u64::MAX]);
 
 /// `UniPoolTypes.LiquidationResult` (UniPoolTypes.sol:696): one liquidation's totals per side, the
 /// reserves it leaves, the debt before it, the front loss and the park verdict.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct LiquidationResult {
-    pub liquidated_ticks0: U256,
-    pub liquidated_ticks1: U256,
-    pub total_positions0: U256,
-    pub total_positions1: U256,
-    pub total_amount0: U256,          // uint128
-    pub total_amount1: U256,          // uint128
-    pub total_collateral0: U256,      // uint128
-    pub total_collateral1: U256,      // uint128
-    pub total_lent_collateral0: U256, // uint128
-    pub total_lent_collateral1: U256, // uint128
-    pub collateral_shares0: U256,     // uint128
-    pub collateral_shares1: U256,     // uint128
-    pub reserve0: U256,               // uint128
-    pub reserve1: U256,               // uint128
-    pub debt_before0: U256,
-    pub debt_before1: U256,
-    pub front_loss0: U256, // uint128
-    pub front_loss1: U256, // uint128
-    pub parked0: bool,
-    pub parked1: bool,
+pub(super) struct LiquidationResult {
+    pub(super) liquidated_ticks0: U256,
+    pub(super) liquidated_ticks1: U256,
+    pub(super) total_positions0: U256,
+    pub(super) total_positions1: U256,
+    pub(super) total_amount0: U256,          // uint128
+    pub(super) total_amount1: U256,          // uint128
+    pub(super) total_collateral0: U256,      // uint128
+    pub(super) total_collateral1: U256,      // uint128
+    pub(super) total_lent_collateral0: U256, // uint128
+    pub(super) total_lent_collateral1: U256, // uint128
+    pub(super) collateral_shares0: U256,     // uint128
+    pub(super) collateral_shares1: U256,     // uint128
+    pub(super) reserve0: U256,               // uint128
+    pub(super) reserve1: U256,               // uint128
+    pub(super) debt_before0: U256,
+    pub(super) debt_before1: U256,
+    pub(super) front_loss0: U256, // uint128
+    pub(super) front_loss1: U256, // uint128
+    pub(super) parked0: bool,
+    pub(super) parked1: bool,
 }
 
 /// `UniPoolPairLiquidate.EntryTicks` (UniPoolPairLiquidate.sol:181): both sides' walk-entry
 /// thresholds.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct EntryTicks {
-    pub known: bool,
-    pub tick0: i32, // int24
-    pub tick1: i32, // int24
-    pub priced0: bool,
-    pub priced1: bool,
+pub(super) struct EntryTicks {
+    pub(super) known: bool,
+    tick0: i32, // int24
+    tick1: i32, // int24
+    priced0: bool,
+    priced1: bool,
 }
 
 /// `UniPoolPairLiquidate.PlanSolves` (UniPoolPairLiquidate.sol:197): what the walk plan solved,
 /// handed to the commit it admits.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct PlanSolves {
-    pub settled: CurveSolve,
-    pub rebased: EntryTicks,
-    pub rebased_reserve0: U256, // uint128
-    pub rebased_reserve1: U256, // uint128
+pub(super) struct PlanSolves {
+    pub(super) settled: CurveSolve,
+    rebased: EntryTicks,
+    rebased_reserve0: U256, // uint128
+    rebased_reserve1: U256, // uint128
 }
 
 /// `UniPoolPairLiquidate.SideProjection` (UniPoolPairLiquidate.sol:79): one side's projected
 /// post-settle ledger in the view twin, every field a `uint256`.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct SideProjection {
-    pub scaled_borrow: U256,
-    pub total_borrowed: U256,
-    pub reserve_shares: U256,
-    pub total_supply_shares: U256,
-    pub fronted_yield: U256,
-    pub reserve_dust: U256,
-    pub reserve_dust_fraction: U256,
-    pub supply_index: U256,
-    pub interest_multiplier: U256,
-    pub unrealized_interest_cut: U256,
-    pub interest_cut_fraction: U256,
-    pub senior_principal: U256,
-    pub lent_collat_total: U256,
+struct SideProjection {
+    scaled_borrow: U256,
+    total_borrowed: U256,
+    reserve_shares: U256,
+    total_supply_shares: U256,
+    fronted_yield: U256,
+    reserve_dust: U256,
+    reserve_dust_fraction: U256,
+    supply_index: U256,
+    interest_multiplier: U256,
+    unrealized_interest_cut: U256,
+    interest_cut_fraction: U256,
+    senior_principal: U256,
+    lent_collat_total: U256,
 }
 
 /// `UniPoolPairLiquidate.PreviewPass` (UniPoolPairLiquidate.sol:109): the preview's cross-pass
 /// state.
 #[expect(clippy::struct_excessive_bools, reason = "the source's memory struct")]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct PreviewPass {
-    pub p0: SideProjection,
-    pub p1: SideProjection,
-    pub last0: i32, // int24
-    pub last1: i32, // int24
-    pub armed_work: bool,
-    pub left_domain: bool,
-    pub liq0: bool,
-    pub liq1: bool,
-    pub solves: PlanSolves,
+pub(super) struct PreviewPass {
+    p0: SideProjection,
+    p1: SideProjection,
+    pub(super) last0: i32, // int24
+    pub(super) last1: i32, // int24
+    pub(super) armed_work: bool,
+    pub(super) left_domain: bool,
+    liq0: bool,
+    liq1: bool,
+    pub(super) solves: PlanSolves,
 }
 
 /// `UniPoolPairLiquidate.LiquidationEffects` (UniPoolPairLiquidate.sol:47): one walk's accumulator.
@@ -161,18 +162,18 @@ struct GateContext {
 }
 
 /// The explicit `uint128(x)`: the low 128 bits.
-pub fn low128(x: U256) -> U256 {
+pub(super) fn low128(x: U256) -> U256 {
     x & MAX_UINT128
 }
 
 /// The explicit `uint96(x)`: the low 96 bits.
-pub fn low96(x: U256) -> U256 {
+pub(super) fn low96(x: U256) -> U256 {
     x & MAX_UINT96
 }
 
 /// The explicit `int128(x)` of an `int256` or `uint128` word: its low 128 bits, sign-extended to
 /// the `int256` word the state holds an `int128` in.
-pub fn int128_of(x: U256) -> U256 {
+pub(super) fn int128_of(x: U256) -> U256 {
     let low = x & MAX_UINT128;
     if x.bit(127) {
         low | !MAX_UINT128
@@ -182,7 +183,7 @@ pub fn int128_of(x: U256) -> U256 {
 }
 
 /// Whether the `int256` word `x` is above zero (`frontSigned > 0`).
-pub fn positive(x: U256) -> bool {
+pub(super) fn positive(x: U256) -> bool {
     !evm::is_neg(x) && !x.is_zero()
 }
 
@@ -198,7 +199,10 @@ impl Call<'_> {
     /// side's spend never opens this side's fence.
     ///
     /// port of UniPoolPairLiquidate.stabilizeEntryFencedOut (UniPoolPairLiquidate.sol:286).
-    pub fn stabilize_entry_fenced_out(&mut self, is_token0_out: bool) -> Result<()> {
+    pub(in crate::evm::protocol::unipool_v3) fn stabilize_entry_fenced_out(
+        &mut self,
+        is_token0_out: bool,
+    ) -> Result<()> {
         let state = self.update_state()?;
         let mut res = self.liquidate_until_stable(&state)?;
         // the budget stop parks both sides blind: re-read each side at the commit
@@ -220,7 +224,7 @@ impl Call<'_> {
     /// checkpoint: `(result, unpriceable)`.
     ///
     /// port of UniPoolPairLiquidate._liquidate (UniPoolPairLiquidate.sol:317).
-    pub fn liquidate(
+    fn liquidate(
         &mut self,
         max_iter: U256,
         state: &UpdatedState,
@@ -271,7 +275,7 @@ impl Call<'_> {
     /// transaction; the aggregated result.
     ///
     /// port of UniPoolPairLiquidate.liquidateUntilStable (UniPoolPairLiquidate.sol:379).
-    pub fn liquidate_until_stable(&mut self, state: &UpdatedState) -> Result<LiquidationResult> {
+    fn liquidate_until_stable(&mut self, state: &UpdatedState) -> Result<LiquidationResult> {
         let mut result = LiquidationResult::default();
         // with no tick due on either side neither the plan nor the settle previews or settles
         // anything: skip both
@@ -503,7 +507,7 @@ impl Call<'_> {
     /// `int24.min` for a side without loans: `(entry, solve)`, the raw solve they priced off.
     ///
     /// port of UniPoolPairLiquidate._entryTicks (UniPoolPairLiquidate.sol:625).
-    pub fn entry_ticks(
+    pub(super) fn entry_ticks(
         &self,
         state: &UpdatedState,
         result: &LiquidationResult,
@@ -538,7 +542,7 @@ impl Call<'_> {
     /// none).
     ///
     /// port of UniPoolPairLiquidate._processLiquidation (UniPoolPairLiquidate.sol:877).
-    pub fn process_liquidation(
+    fn process_liquidation(
         &mut self,
         is_token0: bool,
         max_iter: U256,
@@ -701,7 +705,7 @@ impl Call<'_> {
     /// accumulating the walks.
     ///
     /// port of UniPoolPairLiquidate._computeStableLiquidation (UniPoolPairLiquidate.sol:1170).
-    pub fn compute_stable_liquidation(
+    pub(super) fn compute_stable_liquidation(
         &self,
         max_iter: U256,
         state: &UpdatedState,
@@ -776,7 +780,7 @@ impl Call<'_> {
     /// (`int24.max`): the first pass's walk entry.
     ///
     /// port of UniPoolPairLiquidate._seedPreview (UniPoolPairLiquidate.sol:1271).
-    pub fn seed_preview(&self, state: &UpdatedState) -> Result<PreviewPass> {
+    pub(super) fn seed_preview(&self, state: &UpdatedState) -> Result<PreviewPass> {
         let p0 = self.seed_projection(Side::Token0, state.interest_multiplier0)?;
         let p1 = self.seed_projection(Side::Token1, state.interest_multiplier1)?;
         Ok(PreviewPass { p0, p1, last0: INT24_MAX, last1: INT24_MAX, ..Default::default() })
@@ -909,7 +913,7 @@ impl Call<'_> {
     /// `result`; the raw solve the thresholds priced off.
     ///
     /// port of UniPoolPairLiquidate._parkTicksDue (UniPoolPairLiquidate.sol:1581).
-    pub fn park_ticks_due(
+    pub(super) fn park_ticks_due(
         &self,
         state: &UpdatedState,
         result: &mut LiquidationResult,
@@ -1132,7 +1136,7 @@ impl Call<'_> {
 /// post-loss claim: `(absorbed, reserveDust, reserveDustFraction, pricingReserve)`.
 ///
 /// port of UniPoolPairLiquidate._juniorLoss (UniPoolPairLiquidate.sol:669).
-pub fn junior_loss(
+pub(super) fn junior_loss(
     reserve_shares: U256,
     total_supply_shares: U256,
     reserve_dust: U256,
@@ -1169,7 +1173,7 @@ pub fn junior_loss(
 /// basis rounded up.
 ///
 /// port of UniPoolPairLiquidate._retainableFront (UniPoolPairLiquidate.sol:707).
-pub fn retainable_front(
+pub(super) fn retainable_front(
     surviving_supplier_interest: U256,
     scaled_borrow: U256,
     interest_multiplier: U256,
@@ -1193,7 +1197,7 @@ pub fn retainable_front(
 /// back.
 ///
 /// port of UniPoolPairLiquidate._survivingSupplierInterest (UniPoolPairLiquidate.sol:728).
-pub fn surviving_supplier_interest(
+pub(super) fn surviving_supplier_interest(
     debt_after: U256,
     total_borrowed: U256,
     surviving_cut: U256,
@@ -1211,7 +1215,7 @@ pub fn surviving_supplier_interest(
 /// own dead cut.
 ///
 /// port of UniPoolPairLiquidate._passLoss (UniPoolPairLiquidate.sol:757).
-pub fn pass_loss(
+pub(super) fn pass_loss(
     debt_before: U256,
     debt_after: U256,
     total_borrowed: U256,
@@ -1233,7 +1237,7 @@ pub fn pass_loss(
 /// A pass's split of one side's tracked unrealized cut: `(cutAfter, deadCut)`.
 ///
 /// port of UniPoolPairLiquidate._splitPassCut (UniPoolPairLiquidate.sol:783).
-pub fn split_pass_cut(
+pub(super) fn split_pass_cut(
     cut_before: U256,
     debt_after: U256,
     debt_before: U256,
@@ -1259,7 +1263,7 @@ pub fn split_pass_cut(
 /// capped at what the front write-off left of it.
 ///
 /// port of UniPoolPairLiquidate._deadSupplierCharge (UniPoolPairLiquidate.sol:812).
-pub fn dead_supplier_charge(
+pub(super) fn dead_supplier_charge(
     debt_before: U256,
     debt_after: U256,
     principal_removed: U256,
@@ -1292,12 +1296,7 @@ pub fn dead_supplier_charge(
 /// The senior slice of a pass's written-off dead interest, rounded down.
 ///
 /// port of UniPoolPairLiquidate._seniorDeadSlice (UniPoolPairLiquidate.sol:844).
-pub fn senior_dead_slice(
-    dead_interest: U256,
-    dead_cut: U256,
-    senior: U256,
-    tss: U256,
-) -> Result<U256> {
+fn senior_dead_slice(dead_interest: U256, dead_cut: U256, senior: U256, tss: U256) -> Result<U256> {
     // slice_ = deadInterest.zeroFloorSub(deadCut).fullMulDiv(senior, tss)
     fp::full_mul_div(fp::zero_floor_sub(dead_interest, dead_cut), senior, tss)
 }
@@ -1305,7 +1304,7 @@ pub fn senior_dead_slice(
 /// The senior book's growth over its principal at the supply index, rounded down.
 ///
 /// port of UniPoolPairLiquidate._seniorGrowth (UniPoolPairLiquidate.sol:859).
-pub fn senior_growth(
+pub(super) fn senior_growth(
     reserve_shares: U256,
     total_supply_shares: U256,
     supply_index: U256,

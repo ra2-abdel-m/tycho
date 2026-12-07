@@ -18,7 +18,7 @@ impl Call<'_> {
     /// the seizure credit on the other side, then each walking side's junior write-down.
     ///
     /// port of UniPoolPairLiquidateCommit.commit (UniPoolPairLiquidateCommit.sol:44).
-    pub fn commit_liquidation(
+    pub(super) fn commit_liquidation(
         &mut self,
         last_liq_tick0: i32,
         last_liq_tick1: i32,

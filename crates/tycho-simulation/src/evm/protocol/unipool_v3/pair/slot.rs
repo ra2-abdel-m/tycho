@@ -15,7 +15,7 @@ use super::{
 };
 
 /// `UniPoolPairSlot.PARKED` (UniPoolPairSlot.sol:18), `1 << 255`: the tag of a parked custody word.
-pub const PARKED: U256 =
+const PARKED: U256 =
     uint!(57896044618658097711785492504343953926634992332820282019728792003956564819968_U256);
 
 /// `type(uint128).max`: an explicit `uint128(x)` keeps these bits.
@@ -65,7 +65,7 @@ impl ExecBucket {
     /// The slot's custody mirror, on either layout (0 once parked).
     ///
     /// port of UniPoolPairSlot._custody (UniPoolPairSlot.sol:54).
-    pub fn custody(&self) -> U256 {
+    pub(super) fn custody(&self) -> U256 {
         let word = self.filled_yield_value;
         if parked(word) {
             U256::ZERO
@@ -78,7 +78,7 @@ impl ExecBucket {
     /// `has_pot`) non-lent.
     ///
     /// port of UniPoolPairSlot._liveNorm (UniPoolPairSlot.sol:271).
-    pub fn live_norm(&self, is_lent: bool, has_pot: bool) -> Result<U256> {
+    pub(super) fn live_norm(&self, is_lent: bool, has_pot: bool) -> Result<U256> {
         if is_lent {
             return Ok(self.order_norm_shares);
         }
@@ -92,7 +92,7 @@ impl ExecBucket {
     /// Asserts the slot's custody word is untagged (not parked).
     ///
     /// port of UniPoolPairSlot._assertLiveSlot (UniPoolPairSlot.sol:341).
-    pub fn assert_live_slot(&self) -> Result<()> {
+    pub(super) fn assert_live_slot(&self) -> Result<()> {
         assert_live(self.filled_yield_value)
     }
 
@@ -100,7 +100,7 @@ impl ExecBucket {
     /// place.
     ///
     /// port of UniPoolPairSlot._bookFill (UniPoolPairSlot.sol:170).
-    pub fn book_fill(
+    pub(super) fn book_fill(
         &mut self,
         kept_proceeds: U256,
         custody_debit: U256,
@@ -120,7 +120,7 @@ impl ExecBucket {
     /// Writes a FRESH slot's custody, its pot norm less `custody_debit`, over its unwritten word.
     ///
     /// port of UniPoolPairSlot._writeFreshCustody (UniPoolPairSlot.sol:182).
-    pub fn write_fresh_custody(&mut self, custody_debit: U256) -> Result<()> {
+    pub(super) fn write_fresh_custody(&mut self, custody_debit: U256) -> Result<()> {
         crate::evm::protocol::unipool_v3::gas::fresh_custody(self, custody_debit);
         crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.partials);
         assert_live(self.filled_yield_value)?;
@@ -131,7 +131,7 @@ impl ExecBucket {
     /// Registers a pot booking's custody on the slot.
     ///
     /// port of UniPoolPairSlot._joinPot (UniPoolPairSlot.sol:295).
-    pub fn join_pot(&mut self, custody: U256) -> Result<()> {
+    pub(super) fn join_pot(&mut self, custody: U256) -> Result<()> {
         crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.joins);
         assert_live(self.filled_yield_value)?;
         self.filled_yield_value = fixedpoint::add(self.filled_yield_value, custody)?;
@@ -141,7 +141,7 @@ impl ExecBucket {
     /// Zeroes a drained slot's stale accumulator and plain norm as a FRESH pot booking reopens it.
     ///
     /// port of UniPoolPairSlot._clearDrained (UniPoolPairSlot.sol:303).
-    pub fn clear_drained(&mut self) {
+    pub(super) fn clear_drained(&mut self) {
         self.yield_fill_acc = U256::ZERO;
         self.order_fixed_norm = U256::ZERO;
     }
@@ -149,7 +149,7 @@ impl ExecBucket {
     /// Floors a rescaled slot's norms by [`SCALE_STEP`].
     ///
     /// port of UniPoolPairSlot._rescaleNorms (UniPoolPairSlot.sol:349).
-    pub fn rescale_norms(&mut self, is_lent: bool) -> Result<()> {
+    pub(super) fn rescale_norms(&mut self, is_lent: bool) -> Result<()> {
         assert_live(self.filled_yield_value)?;
         if is_lent {
             self.order_norm_shares = fixedpoint::div(self.order_norm_shares, SCALE_STEP)?;
@@ -173,7 +173,7 @@ impl ExecBucket {
 /// and the checked pot and accumulator it parks are kept.
 ///
 /// port of UniPoolPairSlot._close (UniPoolPairSlot.sol:194).
-pub fn close(
+pub(super) fn close(
     input_side: &mut Token,
     output_side: &mut Token,
     bucket: &ExecBucket,
@@ -202,7 +202,7 @@ pub fn close(
 /// `output_side.fillClaimsOwed` (a FRESH slot: its custody is its pot norm, nothing else to book).
 ///
 /// port of UniPoolPairSlot._drain (UniPoolPairSlot.sol:243).
-pub fn drain(
+pub(super) fn drain(
     input_side: &mut Token,
     output_side: &mut Token,
     bucket: &mut ExecBucket,

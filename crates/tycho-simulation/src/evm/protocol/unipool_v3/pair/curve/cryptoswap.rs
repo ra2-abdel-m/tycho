@@ -19,16 +19,16 @@ use super::{
 };
 
 /// `CryptoSwapMath.WAD_SQ`, 1e36 (CryptoSwapMath.sol:37).
-pub const WAD_SQ: U256 = uint!(1000000000000000000000000000000000000_U256);
-pub const ZERO: U256 = U256::ZERO;
-pub const ONE: U256 = U256::ONE;
-pub const TWO: U256 = uint!(2_U256);
-pub const THREE: U256 = uint!(3_U256);
-pub const FOUR: U256 = uint!(4_U256);
+pub(super) const WAD_SQ: U256 = uint!(1000000000000000000000000000000000000_U256);
+pub(super) const ZERO: U256 = U256::ZERO;
+pub(super) const ONE: U256 = U256::ONE;
+pub(super) const TWO: U256 = uint!(2_U256);
+const THREE: U256 = uint!(3_U256);
+pub(super) const FOUR: U256 = uint!(4_U256);
 const SIXTEEN: U256 = uint!(16_U256);
 const TWENTY_SEVEN: U256 = uint!(27_U256);
-pub const TWO_WAD: U256 = uint!(2000000000000000000_U256);
-pub const THREE_WAD: U256 = uint!(3000000000000000000_U256);
+const TWO_WAD: U256 = uint!(2000000000000000000_U256);
+pub(super) const THREE_WAD: U256 = uint!(3000000000000000000_U256);
 const FOUR_WAD: U256 = uint!(4000000000000000000_U256);
 const EIGHT_WAD: U256 = uint!(8000000000000000000_U256);
 const FOUR_WAD_SQ: U256 = uint!(4000000000000000000000000000000000000_U256);
@@ -38,7 +38,7 @@ const TEN_POW_14: U256 = uint!(100000000000000_U256);
 const TEN_POW_16: U256 = uint!(10000000000000000_U256);
 const HUNDRED: U256 = uint!(100_U256);
 /// `10 ** 36 / 2`, folded by the compiler.
-pub const WAD_SQ_HALF: U256 = uint!(500000000000000000000000000000000000_U256);
+pub(super) const WAD_SQ_HALF: U256 = uint!(500000000000000000000000000000000000_U256);
 /// `A_MULTIPLIER * WAD`, folded by the compiler.
 const A_MUL_WAD: U256 = uint!(10000000000000000000000_U256);
 /// `IWAD`, the int256 WAD (CryptoSwapConstants.sol:48), as its word.
@@ -47,7 +47,7 @@ const IWAD: U256 = WAD;
 const CARDANO_P_FLOOR: U256 = uint!(1000000_U256);
 
 /// The `ann`/`gamma` gate every solver opens with: `CryptoSwapInvalidInput` outside the domain.
-pub fn check_params(ann: U256, gamma: U256) -> Result<()> {
+pub(super) fn check_params(ann: U256, gamma: U256) -> Result<()> {
     crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.solves);
     if ann < MIN_A || ann > MAX_A || gamma < MIN_GAMMA || gamma > MAX_GAMMA {
         return Err(Revert::CryptoSwapInvalidInput);
@@ -56,7 +56,7 @@ pub fn check_params(ann: U256, gamma: U256) -> Result<()> {
 }
 
 /// `(hi, lo) = x0 >= x1 ? (x0, x1) : (x1, x0)`.
-pub fn sort_desc(x0: U256, x1: U256) -> (U256, U256) {
+pub(super) fn sort_desc(x0: U256, x1: U256) -> (U256, U256) {
     if x0 >= x1 {
         (x0, x1)
     } else {
@@ -65,12 +65,12 @@ pub fn sort_desc(x0: U256, x1: U256) -> (U256, U256) {
 }
 
 /// `lo * WAD / hi < MIN_X_RATIO` (checked; `hi` is at least `MIN_X` here).
-pub fn below_ratio(hi: U256, lo: U256) -> Result<bool> {
+pub(super) fn below_ratio(hi: U256, lo: U256) -> Result<bool> {
     Ok(fp::div(fp::mul(lo, WAD)?, hi)? < MIN_X_RATIO)
 }
 
 /// `a > b ? a - b : b - a`.
-pub fn abs_diff(a: U256, b: U256) -> Result<U256> {
+fn abs_diff(a: U256, b: U256) -> Result<U256> {
     if a > b {
         fp::sub(a, b)
     } else {
@@ -82,7 +82,12 @@ pub fn abs_diff(a: U256, b: U256) -> Result<U256> {
 /// as `(d, false)`; the parameter range, the largest balance's scale and non-convergence revert.
 ///
 /// port of CryptoSwapMath._tryGetD (CryptoSwapMath.sol:132).
-pub fn try_get_d(ann: U256, gamma: U256, x0: U256, x1: U256) -> Result<(U256, bool)> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn try_get_d(
+    ann: U256,
+    gamma: U256,
+    x0: U256,
+    x1: U256,
+) -> Result<(U256, bool)> {
     check_params(ann, gamma)?;
     let (hi, lo) = sort_desc(x0, x1);
     if hi < MIN_X || hi > MAX_X {
@@ -121,7 +126,7 @@ fn converged(d: U256, d_prev: U256) -> Result<bool> {
 /// `(d, false)`.
 ///
 /// port of CryptoSwapMath._classifyD (CryptoSwapMath.sol:210).
-pub fn classify_d(gamma: U256, hi: U256, lo: U256, d: U256) -> Result<(U256, bool)> {
+pub(super) fn classify_d(gamma: U256, hi: U256, lo: U256, d: U256) -> Result<(U256, bool)> {
     let lim_mul = lim_mul(gamma)?;
     // lower = 10 ** 36 / 2 / limMul; upper = limMul / 2
     let lower = fp::div(WAD_SQ_HALF, lim_mul)?;
@@ -190,7 +195,7 @@ fn newton_d_step(ann: U256, gamma: U256, hi: U256, lo: U256, d: U256) -> Result<
 /// [`try_get_y`] fails as a value.
 ///
 /// port of CryptoSwapMath._getY (CryptoSwapMath.sol:289).
-pub fn get_y(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> {
+pub(super) fn get_y(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> {
     let (y, ok) = try_get_y(ann, gamma, x, d)?;
     if !ok {
         return Err(Revert::CryptoSwapInvalidInput);
@@ -202,7 +207,12 @@ pub fn get_y(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> {
 /// false)`; the parameter range and non-convergence revert.
 ///
 /// port of CryptoSwapMath._tryGetY (CryptoSwapMath.sol:303).
-pub fn try_get_y(ann: U256, gamma: U256, x: U256, d: U256) -> Result<(U256, bool)> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn try_get_y(
+    ann: U256,
+    gamma: U256,
+    x: U256,
+    d: U256,
+) -> Result<(U256, bool)> {
     check_params(ann, gamma)?;
     if d < MIN_D || d > MAX_D {
         return Ok((ZERO, false));
@@ -231,7 +241,7 @@ pub fn try_get_y(ann: U256, gamma: U256, x: U256, d: U256) -> Result<(U256, bool
 }
 
 /// The drift gate `k0i < 10 ** 36 / limMul || k0i > limMul`.
-pub fn k0i_out(k0i: U256, lim_mul: U256) -> Result<bool> {
+fn k0i_out(k0i: U256, lim_mul: U256) -> Result<bool> {
     Ok(k0i < fp::div(WAD_SQ, lim_mul)? || k0i > lim_mul)
 }
 
@@ -265,7 +275,7 @@ fn y_converged(
 /// `get_y`'s drift limit: `100·WAD`, tightened by `MAX_GAMMA_SMALL/gamma` above `MAX_GAMMA_SMALL`.
 ///
 /// port of CryptoSwapMath._limMul (CryptoSwapMath.sol:337).
-pub fn lim_mul(gamma: U256) -> Result<U256> {
+pub(super) fn lim_mul(gamma: U256) -> Result<U256> {
     let mut lim = HUNDRED_WAD;
     if gamma > MAX_GAMMA_SMALL {
         lim = fp::div(fp::mul(lim, MAX_GAMMA_SMALL)?, gamma)?;
@@ -276,7 +286,7 @@ pub fn lim_mul(gamma: U256) -> Result<U256> {
 /// [`try_get_y_seeded`] reverting `CryptoSwapInvalidInput` where it fails as a value.
 ///
 /// port of CryptoSwapMath._getYSeeded (CryptoSwapMath.sol:351).
-pub fn get_y_seeded(ann: U256, gamma: U256, x: U256, d: U256, y_seed: U256) -> Result<U256> {
+pub(super) fn get_y_seeded(ann: U256, gamma: U256, x: U256, d: U256, y_seed: U256) -> Result<U256> {
     let (y, ok) = try_get_y_seeded(ann, gamma, x, d, y_seed)?;
     if !ok {
         return Err(Revert::CryptoSwapInvalidInput);
@@ -288,7 +298,7 @@ pub fn get_y_seeded(ann: U256, gamma: U256, x: U256, d: U256, y_seed: U256) -> R
 /// above `K0 = 1 + gamma/2`, re-solves cold.
 ///
 /// port of CryptoSwapMath._tryGetYSeeded (CryptoSwapMath.sol:369).
-pub fn try_get_y_seeded(
+pub(super) fn try_get_y_seeded(
     ann: U256,
     gamma: U256,
     x: U256,
@@ -335,7 +345,12 @@ fn half_gamma_cap(gamma: U256) -> Result<U256> {
 /// [`get_y_seeded`] from the Cardano analytic root.
 ///
 /// port of CryptoSwapMath.getYAnalytic (CryptoSwapMath.sol:415).
-pub fn get_y_analytic(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn get_y_analytic(
+    ann: U256,
+    gamma: U256,
+    x: U256,
+    d: U256,
+) -> Result<U256> {
     let seed = cardano_y_seed(ann, gamma, x, d)?;
     get_y_seeded(ann, gamma, x, d, seed)
 }
@@ -344,7 +359,12 @@ pub fn get_y_analytic(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> 
 ///
 /// port of CryptoSwapMath.tryGetYAnalytic (CryptoSwapMath.sol:426) and _tryGetYAnalytic
 /// (CryptoSwapMath.sol:441).
-pub fn try_get_y_analytic(ann: U256, gamma: U256, x: U256, d: U256) -> Result<(U256, bool)> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn try_get_y_analytic(
+    ann: U256,
+    gamma: U256,
+    x: U256,
+    d: U256,
+) -> Result<(U256, bool)> {
     let seed = cardano_y_seed(ann, gamma, x, d)?;
     try_get_y_seeded(ann, gamma, x, d, seed)
 }
@@ -352,7 +372,7 @@ pub fn try_get_y_analytic(ann: U256, gamma: U256, x: U256, d: U256) -> Result<(U
 /// The Cardano root of the fixed-D `get_y` cubic as a Newton seed, 0 on any gate.
 ///
 /// port of CryptoSwapMath._cardanoYSeed (CryptoSwapMath.sol:457).
-pub fn cardano_y_seed(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> {
+pub(super) fn cardano_y_seed(ann: U256, gamma: U256, x: U256, d: U256) -> Result<U256> {
     if x.is_zero() || d < MIN_D || d > MAX_D {
         return Ok(ZERO);
     }
@@ -506,7 +526,13 @@ fn cold_y_seed(x: U256, d: U256) -> Result<U256> {
 /// The spot price of coin 1 in coin 0 (WAD, before the price scale): Curve `get_p`.
 ///
 /// port of CryptoSwapMath._getP (CryptoSwapMath.sol:593).
-pub fn get_p(ann: U256, gamma: U256, x0: U256, x1: U256, d: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn get_p(
+    ann: U256,
+    gamma: U256,
+    x0: U256,
+    x1: U256,
+    d: U256,
+) -> Result<U256> {
     if d < MIN_D || d > MAX_D {
         return Err(Revert::CryptoSwapInvalidInput);
     }
@@ -538,7 +564,10 @@ pub fn get_p(ann: U256, gamma: U256, x0: U256, x1: U256, d: U256) -> Result<U256
 /// `D / (2·√priceScale)` in WAD: Curve `get_xcp`.
 ///
 /// port of CryptoSwapMath._getXcp (CryptoSwapMath.sol:640).
-pub fn get_xcp(d: U256, price_scale: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn get_xcp(
+    d: U256,
+    price_scale: U256,
+) -> Result<U256> {
     if price_scale.is_zero() {
         return Err(Revert::CryptoSwapInvalidInput);
     }
@@ -550,7 +579,7 @@ pub fn get_xcp(d: U256, price_scale: U256) -> Result<U256> {
 /// twocrypto-ng's imbalance-scaled fee in pips, rounded up.
 ///
 /// port of CryptoSwapMath._getFeeRate (CryptoSwapMath.sol:654).
-pub fn get_fee_rate(
+pub(super) fn get_fee_rate(
     mid_fee_pips: U256,
     out_fee_pips: U256,
     fee_gamma: U256,
@@ -591,7 +620,7 @@ fn bal_add(bal: &mut [U256; 2], i: usize, dx: U256) -> Result<()> {
 /// cached `d`; an unpriceable post-state is `outFeePips`.
 ///
 /// port of CryptoSwapMath._getDynamicFeePips (CryptoSwapMath.sol:681).
-pub fn get_dynamic_fee_pips(
+pub(in crate::evm::protocol::unipool_v3::pair) fn get_dynamic_fee_pips(
     st: &State,
     i: usize,
     dx: U256,
@@ -623,7 +652,12 @@ fn check_coins(i: usize, j: usize) -> Result<()> {
 /// The fee-free exact-in leg priced on a D freshly solved from `st`'s reserves (never `st.d`).
 ///
 /// port of CryptoSwapMath.tryGetDy (CryptoSwapMath.sol:724).
-pub fn try_get_dy(st: &State, i: usize, j: usize, dx: U256) -> Result<(U256, bool)> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn try_get_dy(
+    st: &State,
+    i: usize,
+    j: usize,
+    dx: U256,
+) -> Result<(U256, bool)> {
     check_coins(i, j)?;
     let (d, solved) = try_solve_reserve_d(st)?;
     if !solved {
@@ -635,7 +669,7 @@ pub fn try_get_dy(st: &State, i: usize, j: usize, dx: U256) -> Result<(U256, boo
 /// [`try_get_dy`] on an invariant the caller already solved from `st`'s reserves.
 ///
 /// port of CryptoSwapMath.tryGetDyOn (CryptoSwapMath.sol:750).
-pub fn try_get_dy_on(
+pub(in crate::evm::protocol::unipool_v3::pair) fn try_get_dy_on(
     st: &State,
     i: usize,
     j: usize,
@@ -672,7 +706,13 @@ fn try_get_dy_at_d(st: &State, i: usize, j: usize, dx: U256, d: U256) -> Result<
 /// [`try_get_dy`]'s pricing on a `y` the caller solved for the post-leg IN balance and invariant.
 ///
 /// port of CryptoSwapMath._tryDyAtY (CryptoSwapMath.sol:968).
-pub fn try_dy_at_y(st: &State, i: usize, j: usize, dx: U256, y: U256) -> Result<(U256, bool)> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn try_dy_at_y(
+    st: &State,
+    i: usize,
+    j: usize,
+    dx: U256,
+    y: U256,
+) -> Result<(U256, bool)> {
     let mut bal = [st.reserve0, st.reserve1];
     bal_add(&mut bal, i, dx)?;
     let xj = to_value_unit(bal_at(&bal, j)?, j, st)?;
@@ -690,7 +730,7 @@ pub fn try_dy_at_y(st: &State, i: usize, j: usize, dx: U256, y: U256) -> Result<
 /// value.
 ///
 /// port of CryptoSwapMath._trySolveReserveD (CryptoSwapMath.sol:989).
-pub fn try_solve_reserve_d(st: &State) -> Result<(U256, bool)> {
+pub(super) fn try_solve_reserve_d(st: &State) -> Result<(U256, bool)> {
     let x0 = to_value_unit(st.reserve0, 0, st)?;
     let x1 = to_value_unit(st.reserve1, 1, st)?;
     let hi = fp::max(x0, x1);
@@ -703,7 +743,7 @@ pub fn try_solve_reserve_d(st: &State) -> Result<(U256, bool)> {
 /// A raw balance of `coin` in the WAD value unit (coin 1 by the price scale; floor).
 ///
 /// port of CryptoSwapMath._toValueUnit (CryptoSwapMath.sol:1205).
-pub fn to_value_unit(bal: U256, coin: usize, st: &State) -> Result<U256> {
+fn to_value_unit(bal: U256, coin: usize, st: &State) -> Result<U256> {
     if coin == 0 {
         return fp::mul(bal, st.precision0);
     }
@@ -713,7 +753,7 @@ pub fn to_value_unit(bal: U256, coin: usize, st: &State) -> Result<U256> {
 /// A WAD value-unit amount of `coin` back in raw units (floor).
 ///
 /// port of CryptoSwapMath._fromValueUnit (CryptoSwapMath.sol:1218).
-pub fn from_value_unit(value: U256, coin: usize, st: &State) -> Result<U256> {
+fn from_value_unit(value: U256, coin: usize, st: &State) -> Result<U256> {
     if coin == 0 {
         return fp::div(value, st.precision0);
     }

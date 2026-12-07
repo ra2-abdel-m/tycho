@@ -20,188 +20,188 @@ use super::{
 /// `UniPoolPairSweep.SweepResult` (UniPoolPairSweep.sol:55): one forward-pass sweep's result, which
 /// the swap commits.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct SweepResult {
+pub(super) struct SweepResult {
     /// Total OUT-token the taker receives: the walls' `filledInput` at `B` plus the curve
     /// residual's output.
-    pub taker_out: U256,
+    pub(super) taker_out: U256,
     /// The NET IN-token that moved the curve: `net = Σ flowUsed + residualNetIn`.
-    pub residual_net_in: U256,
+    pub(super) residual_net_in: U256,
     /// The OUT-token the curve paid for the residual.
-    pub residual_out: U256,
+    pub(super) residual_out: U256,
     /// The LP-fee share redirected to the filled makers.
-    pub maker_fee_reserved: U256,
+    pub(super) maker_fee_reserved: U256,
     /// The spot where an anchored curve leg stopped (WAD); 0 when the leg priced raw or did not
     /// run.
-    pub walk_end: U256,
+    pub(super) walk_end: U256,
     /// The maker-input custody the fills consume (quote-only: zero on the swap).
-    pub custody_debit: U256,
+    pub(super) custody_debit: U256,
     /// The admitted-lent order principal the fills consume (quote-only).
-    pub lent_principal_filled: U256,
+    pub(super) lent_principal_filled: U256,
     /// The growth the fills book onto `frontedYield` (quote-only).
-    pub growth_booked: U256,
+    pub(super) growth_booked: U256,
 }
 
 /// `UniPoolPairSweep.Pass` (UniPoolPairSweep.sol:87): the single mutable pass state.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Pass {
+pub(in crate::evm::protocol::unipool_v3) struct Pass {
     /// The taker's remaining NET IN budget.
-    pub in_remaining: U256,
+    pub(super) in_remaining: U256,
     /// The non-lent delivery sub-budget.
-    pub dead_budget: U256,
+    pub(super) dead_budget: U256,
     /// The lent delivery sub-budget.
-    pub lent_budget: U256,
+    pub(super) lent_budget: U256,
     /// The backing surplus funding the lent fills' delivered growth.
-    pub surplus_budget: U256,
+    pub(super) surplus_budget: U256,
     /// The advance sub-budget (`UniPoolPairClaim.frontableCeiling`).
-    pub front_budget: U256,
+    pub(super) front_budget: U256,
     /// The principal-unit room the side cap leaves lent exits.
-    pub capacity_budget: U256,
+    pub(super) capacity_budget: U256,
     /// The lent principal past the lend budget, which the side cap does not count.
-    pub uncounted_budget: U256,
+    pub(super) uncounted_budget: U256,
     /// The lent total the side cap counts, less the counted principal the fills took.
-    pub counted_lent: U256,
+    pub(super) counted_lent: U256,
     /// The side cap less the gross debt, in tokens, after the fills so far.
-    pub headroom: U256,
+    pub(super) headroom: U256,
     /// The backing surplus the growth no front books may still draw.
-    pub unbooked_budget: U256,
+    pub(super) unbooked_budget: U256,
     /// The supplier-net receivable less the positive front.
-    pub receivable_room: U256,
+    pub(super) receivable_room: U256,
     /// The prepaid credit a booking absorbs first, `max(−frontedYield, 0)`.
-    pub front_credit: U256,
+    pub(super) front_credit: U256,
     /// The pair's lent-escrow borrow fraction.
-    pub lend_borrow_bps: U256,
+    pub(super) lend_borrow_bps: U256,
     /// The moving Curve V2 memory reserves.
-    pub curve: curve::State,
+    pub(in crate::evm::protocol::unipool_v3) curve: curve::State,
     /// The invariant solved from `curve`'s current reserves; zero once they move or when none is
     /// held.
-    pub reserve_d: U256,
+    pub(super) reserve_d: U256,
     /// The accumulating result.
-    pub res: SweepResult,
+    pub(super) res: SweepResult,
     /// The fills' ledger increases on `frontedYield`.
-    pub front_booked: U256,
+    pub(super) front_booked: U256,
     /// Whether a quoted sub-bucket filled short of its whole resting since the flag was cleared.
-    pub under_filled: bool,
+    pub(super) under_filled: bool,
 }
 
 /// `UniPoolPairSweep.Ctx` (UniPoolPairSweep.sol:138): the per-sweep context.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Ctx {
+pub(in crate::evm::protocol::unipool_v3) struct Ctx {
     /// Whether token0 is the taker OUT token.
-    pub is_token0_out: bool,
+    pub(super) is_token0_out: bool,
     /// The taker IN token's Curve coin index, 0 or 1.
-    pub in_coin: usize,
+    pub(super) in_coin: usize,
     /// The taker OUT token's Curve coin index, 0 or 1.
-    pub out_coin: usize,
+    out_coin: usize,
     /// The raw WAD spot captured once pre-pass: the stale classifier.
-    pub spot0: U256,
+    pub(super) spot0: U256,
     /// The reconstruction bracket's `x0` floor.
-    pub bracket_lo: U256,
+    pub(super) bracket_lo: U256,
     /// The bracket's `x0` ceiling.
-    pub bracket_hi: U256,
+    pub(super) bracket_hi: U256,
     /// The bracket's price floor (`get_p` at `bracketLo`, WAD pre-scale).
-    pub p_lo_pwad: U256,
+    pub(super) p_lo_pwad: U256,
     /// The bracket's price ceiling (`get_p` at `bracketHi`, WAD pre-scale).
-    pub p_hi_pwad: U256,
+    pub(super) p_hi_pwad: U256,
     /// The token0 raw → 18-decimal value multiplier.
-    pub precision0: U256,
+    precision0: U256,
     /// The token1 raw → 18-decimal value multiplier.
-    pub precision1: U256,
+    precision1: U256,
     /// The static mid LP rate driving the maker-fee split.
-    pub lp_swap_fee_pips_resolved: U256,
+    lp_swap_fee_pips_resolved: U256,
     /// The share of a lent fill's mid-rate LP fee redirected to the maker.
-    pub maker_fee_lent_pips: U256,
+    maker_fee_lent_pips: U256,
     /// The share of a non-lent fill's mid-rate LP fee redirected to the maker.
-    pub maker_fee_non_lent_pips: U256,
+    maker_fee_non_lent_pips: U256,
     /// The maker-input side's placement minimum (raw units).
-    pub min_residual: U256,
+    min_residual: U256,
     /// The pair's tick grid pricing every collected tick's `B`.
-    pub grid: TickGrid,
+    pub(in crate::evm::protocol::unipool_v3) grid: TickGrid,
     /// A `get_p` target at or above it is at or above `pLoPwad` (0 when none).
-    pub cert_above: U256,
+    pub(super) cert_above: U256,
     /// A `get_p` target at or below it is at or below `pHiPwad` (0 when none).
-    pub cert_below: U256,
+    pub(super) cert_below: U256,
     /// Whether the pass's curve leg prices on the consumed band anchor's effective reserves.
-    pub anchored: bool,
+    pub(super) anchored: bool,
 }
 
 /// `UniPoolTypes.OrderFill` (UniPoolTypes.sol:429): one sub-bucket fill's order-leg working
 /// amounts.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct OrderFill {
+pub(in crate::evm::protocol::unipool_v3) struct OrderFill {
     /// The bucket's pre-fill resting yield-leg shares.
-    pub yield_shares: U256,
+    pub(in crate::evm::protocol::unipool_v3) yield_shares: U256,
     /// `toUnderlying(yieldShares, L)`.
-    pub yield_value: U256,
+    pub(in crate::evm::protocol::unipool_v3) yield_value: U256,
     /// The bucket's pre-fill resting dead-leg principal.
-    pub fixed_resting: U256,
+    pub(in crate::evm::protocol::unipool_v3) fixed_resting: U256,
     /// `yieldValue + fixedResting`.
-    pub combined: U256,
+    pub(in crate::evm::protocol::unipool_v3) combined: U256,
     /// The order-leg maker input consumed this fill.
-    pub filled_input: U256,
+    pub(in crate::evm::protocol::unipool_v3) filled_input: U256,
     /// The order-leg reserved output.
-    pub maker_output: U256,
+    pub(in crate::evm::protocol::unipool_v3) maker_output: U256,
     /// The LP-fee share redirected to this sub-bucket's makers.
-    pub maker_fee: U256,
+    pub(in crate::evm::protocol::unipool_v3) maker_fee: U256,
     /// The dead leg's consumed principal.
-    pub fixed_filled: U256,
+    pub(in crate::evm::protocol::unipool_v3) fixed_filled: U256,
     /// The yield leg's consumed value.
-    pub yield_filled: U256,
+    pub(in crate::evm::protocol::unipool_v3) yield_filled: U256,
     /// The yield leg's consumed supply shares.
-    pub shares_consumed: U256,
+    pub(in crate::evm::protocol::unipool_v3) shares_consumed: U256,
     /// The `orderBalance` decrement.
-    pub custody_debit: U256,
+    pub(in crate::evm::protocol::unipool_v3) custody_debit: U256,
     /// The reserved-output share the flip re-routed to the flip cell.
-    pub flipped_proceeds: U256,
+    pub(in crate::evm::protocol::unipool_v3) flipped_proceeds: U256,
     /// The reserved output the claim pot keeps.
-    pub kept_proceeds: U256,
+    pub(in crate::evm::protocol::unipool_v3) kept_proceeds: U256,
 }
 
 /// `UniPoolPairSweep.WallFill` (UniPoolPairSweep.sol:787): one wall fill's amount split.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct WallFill {
+struct WallFill {
     /// Total maker input consumed (the taker's OUT at the wall).
-    pub filled_input: U256,
+    filled_input: U256,
     /// The maker's reserved output: the fill's value at `B`, rounded down.
-    pub maker_output: U256,
+    maker_output: U256,
     /// The taker NET IN flow the fill consumes.
-    pub flow_used: U256,
+    flow_used: U256,
 }
 
 /// `UniPoolPairSweep.SubBucketFill` (UniPoolPairSweep.sol:804): one sub-bucket fill's decisions.
 #[expect(clippy::struct_excessive_bools, reason = "the source's memory struct")]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct SubBucketFill {
+pub(in crate::evm::protocol::unipool_v3) struct SubBucketFill {
     /// Whether the sub-bucket carries no resting value, or one worth under one raw IN unit at `B`.
-    pub empty: bool,
+    pub(super) empty: bool,
     /// Whether a fill lands.
-    pub filled: bool,
+    pub(in crate::evm::protocol::unipool_v3) filled: bool,
     /// Whether the fill consumes the whole sub-bucket.
-    pub fully_consumed: bool,
+    fully_consumed: bool,
     /// Whether the tag carries `SLOT_FRESH`.
-    pub fresh: bool,
+    fresh: bool,
     /// The pre-fill remaining factor.
-    pub factor: U256,
+    factor: U256,
     /// The post-fill remaining factor.
-    pub new_factor: U256,
+    new_factor: U256,
     /// The taker flow the fill consumes.
-    pub flow_used: U256,
+    pub(super) flow_used: U256,
 }
 
 /// `UniPoolPairSweep.UNBOUNDED_FLOW` (UniPoolPairSweep.sol:530), `1 << 200`: the projection's flow
 /// sentinel.
-pub const UNBOUNDED_FLOW: U256 = U256::from_limbs([0, 0, 0, 1 << 8]);
+pub(super) const UNBOUNDED_FLOW: U256 = U256::from_limbs([0, 0, 0, 1 << 8]);
 
 /// `UniPoolPairSweep.STOP_SHORT_MARGIN_DIV` (UniPoolPairSweep.sol:534), 1e6.
-pub const STOP_SHORT_MARGIN_DIV: U256 = uint!(1000000_U256);
+pub(super) const STOP_SHORT_MARGIN_DIV: U256 = uint!(1000000_U256);
 
 /// `UniPoolPairSweep.CERT_MARGIN_DIV` (UniPoolPairSweep.sol:537), 1e6.
-pub const CERT_MARGIN_DIV: U256 = uint!(1000000_U256);
+pub(super) const CERT_MARGIN_DIV: U256 = uint!(1000000_U256);
 
 /// `UniPoolPairEffectiveState.BRACKET_LO_DIV` (UniPoolPairEffectiveState.sol:20).
-pub const BRACKET_LO_DIV: U256 = uint!(64_U256);
+pub(super) const BRACKET_LO_DIV: U256 = uint!(64_U256);
 
 /// `UniPoolPairEffectiveState.BRACKET_HI_MUL` (UniPoolPairEffectiveState.sol:22).
-pub const BRACKET_HI_MUL: U256 = uint!(4_U256);
+pub(super) const BRACKET_HI_MUL: U256 = uint!(4_U256);
 
 /// `type(uint16).max`: `_lentValueCharge`'s per-fill ceil allowance (UniPoolPairSweep.sol:1688).
 const UINT16_MAX: U256 = uint!(65535_U256);
@@ -210,7 +210,7 @@ const UINT16_MAX: U256 = uint!(65535_U256);
 const TWO_BPS: U256 = uint!(20000_U256);
 
 /// The memory array read `a[i]`: `Panic(0x32)` past its length.
-pub fn at<T: Copy>(a: &[T], i: u64) -> Result<T> {
+pub(super) fn at<T: Copy>(a: &[T], i: u64) -> Result<T> {
     usize::try_from(i)
         .ok()
         .and_then(|i| a.get(i))
@@ -220,13 +220,13 @@ pub fn at<T: Copy>(a: &[T], i: u64) -> Result<T> {
 
 /// The checked `uint256` sum of two counts: `Panic(0x11)` past 2^64 (where the source's word would
 /// not overflow, a count past 2^64 indexes no memory array the walk can hold).
-pub fn add_idx(a: u64, b: u64) -> Result<u64> {
+pub(super) fn add_idx(a: u64, b: u64) -> Result<u64> {
     a.checked_add(b)
         .ok_or(Revert::Panic(PANIC_OVERFLOW))
 }
 
 /// The checked `uint256` difference of two counts: `Panic(0x11)` below zero.
-pub fn sub_idx(a: u64, b: u64) -> Result<u64> {
+pub(super) fn sub_idx(a: u64, b: u64) -> Result<u64> {
     a.checked_sub(b)
         .ok_or(Revert::Panic(PANIC_OVERFLOW))
 }
@@ -237,7 +237,11 @@ impl Call<'_> {
     /// on the curve; writes the fills into the state and returns the result the swap commits.
     ///
     /// port of UniPoolPairSweep.sweep (UniPoolPairSweep.sol:175).
-    pub fn sweep(&mut self, is_token0_out: bool, net_amount_in: U256) -> Result<SweepResult> {
+    pub(super) fn sweep(
+        &mut self,
+        is_token0_out: bool,
+        net_amount_in: U256,
+    ) -> Result<SweepResult> {
         // the crossed exec grid is the taker OUT side (== the maker INPUT side): token0-out fills
         // token0-sellers
         let input_side = Side::of(is_token0_out);
@@ -299,7 +303,7 @@ impl Call<'_> {
     /// the wall-pricing fields; `false` when both delivery budgets are zero.
     ///
     /// port of UniPoolPairSweep._prepareDeliveryBudgets (UniPoolPairSweep.sol:325).
-    pub fn prepare_delivery_budgets(
+    pub(in crate::evm::protocol::unipool_v3) fn prepare_delivery_budgets(
         &self,
         input_side: Side,
         ctx: &mut Ctx,
@@ -356,7 +360,7 @@ impl Call<'_> {
     /// `nTicks`, 0 on a short-circuit.
     ///
     /// port of UniPoolPairSweep._preparePass (UniPoolPairSweep.sol:384).
-    pub fn prepare_pass(
+    pub(in crate::evm::protocol::unipool_v3) fn prepare_pass(
         &self,
         input_side: Side,
         is_token0_out: bool,
@@ -473,7 +477,7 @@ impl Call<'_> {
     /// filled.
     ///
     /// port of UniPoolPairSweep._planCleared (UniPoolPairSweep.sol:547).
-    pub fn plan_cleared(
+    fn plan_cleared(
         &self,
         ctx: &mut Ctx,
         input_side: Side,
@@ -496,7 +500,7 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairSweep._priceSubBucket (UniPoolPairSweep.sol:663).
     #[expect(clippy::too_many_arguments, reason = "the source's parameters")]
-    pub fn price_sub_bucket(
+    pub(in crate::evm::protocol::unipool_v3) fn price_sub_bucket(
         &self,
         ctx: &Ctx,
         input_side: Side,
@@ -862,7 +866,7 @@ impl Call<'_> {
 /// Whether a wall at `b` sits at or past the pass spot against the sweep direction (inclusive).
 ///
 /// port of UniPoolPairSweep._isStale (UniPoolPairSweep.sol:451).
-pub fn is_stale(ctx: &Ctx, b: U256) -> bool {
+fn is_stale(ctx: &Ctx, b: U256) -> bool {
     if ctx.is_token0_out {
         b >= ctx.spot0
     } else {
@@ -915,7 +919,7 @@ fn stops_short(ctx: &mut Ctx, p: &Pass, b: U256) -> Result<bool> {
 /// candidates): whether `budget` leaves the curve short of `b`.
 ///
 /// port of UniPoolPairSweep._stopsShortAt (UniPoolPairSweep.sol:593).
-pub fn stops_short_at(ctx: &Ctx, c: &curve::State, budget: U256, b: U256) -> Result<bool> {
+pub(super) fn stops_short_at(ctx: &Ctx, c: &curve::State, budget: U256, b: U256) -> Result<bool> {
     Ok(stops_short_end(ctx, c, budget, b)?.0)
 }
 
@@ -923,7 +927,7 @@ pub fn stops_short_at(ctx: &Ctx, c: &curve::State, budget: U256, b: U256) -> Res
 /// pEnd)`.
 ///
 /// port of UniPoolPairSweep._stopsShortEnd (UniPoolPairSweep.sol:610).
-pub fn stops_short_end(
+fn stops_short_end(
     ctx: &Ctx,
     c: &curve::State,
     budget: U256,
@@ -971,7 +975,7 @@ pub fn stops_short_end(
 /// Prices the taker's entire remaining net budget on the curve as one `_getDy`, the final residual.
 ///
 /// port of UniPoolPairSweep._advanceFinalResidual (UniPoolPairSweep.sol:733).
-pub fn advance_final_residual(ctx: &Ctx, p: &mut Pass) -> Result<()> {
+fn advance_final_residual(ctx: &Ctx, p: &mut Pass) -> Result<()> {
     let net = p.in_remaining;
     apply_curve_segment(ctx, p, net)
 }
@@ -1029,7 +1033,7 @@ fn advance_curve(ctx: &Ctx, p: &mut Pass, net: U256, out_amt: U256) -> Result<()
 /// delivery-budget cap; all zero when nothing fills.
 ///
 /// port of UniPoolPairSweep._computeWallFill (UniPoolPairSweep.sol:828).
-pub fn compute_wall_fill(
+fn compute_wall_fill(
     ctx: &Ctx,
     b: U256,
     in_remaining: U256,
@@ -1111,11 +1115,7 @@ fn wall_fill(
 /// growth still fits `fundable` (`surplusBudget + frontBudget`).
 ///
 /// port of UniPoolPairSweep._growthFundedCap (UniPoolPairSweep.sol:925).
-pub fn growth_funded_cap(
-    order_resting: U256,
-    resting_growth: U256,
-    fundable: U256,
-) -> Result<U256> {
+fn growth_funded_cap(order_resting: U256, resting_growth: U256, fundable: U256) -> Result<U256> {
     // a fill's growth never exceeds the bucket's whole resting growth: funding at or above it
     // cannot bind
     if resting_growth.is_zero() || fundable >= resting_growth {
@@ -1182,7 +1182,7 @@ fn lent_delivery_cap(bucket: &ExecBucket, o: &OrderFill, p: &Pass, factor: U256)
 /// The largest counted principal whose exit the side cap admits, at the lend-borrow fraction.
 ///
 /// port of UniPoolPairSweep._exitRoom (UniPoolPairSweep.sol:1152).
-pub fn exit_room(counted: U256, headroom: U256, lend_borrow_bps: U256) -> Result<U256> {
+fn exit_room(counted: U256, headroom: U256, lend_borrow_bps: U256) -> Result<U256> {
     let lent_term = fp::full_mul_div(counted, lend_borrow_bps, BPS)?;
     if headroom >= lent_term {
         return Ok(counted);
@@ -1194,7 +1194,7 @@ pub fn exit_room(counted: U256, headroom: U256, lend_borrow_bps: U256) -> Result
 /// The token headroom the side cap leaves once `counted` lent principal is out.
 ///
 /// port of UniPoolPairSweep._headroomAfter (UniPoolPairSweep.sol:1163).
-pub fn headroom_after(p: &Pass, counted: U256) -> Result<U256> {
+fn headroom_after(p: &Pass, counted: U256) -> Result<U256> {
     let lent = p.counted_lent;
     let lend_borrow_bps = p.lend_borrow_bps;
     // round DOWN, as the side cap floors its lent term
@@ -1212,7 +1212,7 @@ pub fn headroom_after(p: &Pass, counted: U256) -> Result<U256> {
 /// `headroom`), the pass's rooms consumed in place. `(booked, posRise)`.
 ///
 /// port of UniPoolPairSweep._bookedGrowth (UniPoolPairSweep.sol:1178).
-pub fn booked_growth(p: &mut Pass, growth: U256, headroom: U256) -> Result<(U256, U256)> {
+fn booked_growth(p: &mut Pass, growth: U256, headroom: U256) -> Result<(U256, U256)> {
     let absorbed = fp::min(growth, p.front_credit);
     p.front_credit = fp::sub(p.front_credit, absorbed)?;
     let pos_rise = fp::min(fp::sub(growth, absorbed)?, fp::min(p.receivable_room, headroom));
@@ -1228,7 +1228,7 @@ pub fn booked_growth(p: &mut Pass, growth: U256, headroom: U256) -> Result<(U256
 /// `(custodyDebit, yieldPrincipalFilled, growthBooked, growthPaid)`.
 ///
 /// port of UniPoolPairSweep._consumeFillBudgets (UniPoolPairSweep.sol:1205).
-pub fn consume_fill_budgets(
+pub(super) fn consume_fill_budgets(
     bucket: &ExecBucket,
     o: &OrderFill,
     p: &mut Pass,
@@ -1337,7 +1337,7 @@ fn in_to_out(
 /// The IN-token value of `filled_input` of OUT-token at `b`, rounded down once.
 ///
 /// port of UniPoolPairSweep._outToIn (UniPoolPairSweep.sol:1457).
-pub fn out_to_in(
+fn out_to_in(
     is_token0_out: bool,
     filled_input: U256,
     b: U256,
@@ -1354,7 +1354,7 @@ pub fn out_to_in(
 /// The IN-token the taker pays for `amount_out` of OUT-token at `b`, rounded up once, saturating.
 ///
 /// port of UniPoolPairSweep._outToInCeil (UniPoolPairSweep.sol:1495).
-pub fn out_to_in_ceil(
+fn out_to_in_ceil(
     is_token0_out: bool,
     amount_out: U256,
     b: U256,
@@ -1421,7 +1421,7 @@ fn saturating_div_wad_up(a: U256, b: U256) -> Result<U256> {
 ///
 /// port of UniPoolPairSweep._targetPwad (UniPoolPairSweep.sol:1552). The unchecked block opcode for
 /// opcode: `mm = mulmod(b, WAD, 2^256 − 1)`, `hi = mm − b·WAD`, both wrapping.
-pub fn target_pwad(b: U256, price_scale: U256) -> Result<U256> {
+pub(super) fn target_pwad(b: U256, price_scale: U256) -> Result<U256> {
     let mm = fp::evm::mulmod(b, WAD, U256::MAX);
     let hi = fp::evm::sub(mm, fp::evm::mul(b, WAD));
     if hi >= price_scale {

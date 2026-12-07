@@ -20,7 +20,7 @@ use crate::protocol::errors::InvalidSnapshotError;
 
 /// A malformed attribute.
 #[derive(Debug, PartialEq, Eq)]
-pub struct AttributeError(pub String);
+pub(super) struct AttributeError(String);
 
 impl From<AttributeError> for TransitionError {
     fn from(error: AttributeError) -> Self {
@@ -85,7 +85,7 @@ macro_rules! attributes {
     ($names:ident, $set:ident, $entity:ty, {
         $($name:literal => $($field:ident).+,)*
     }) => {
-        pub const $names: &[&str] = &[$($name),*];
+        pub(super) const $names: &[&str] = &[$($name),*];
 
         /// Sets the field `name` names, if any; `None` when the value does not fit it.
         fn $set(entity: &mut $entity, name: &str, value: &[u8]) -> Option<()> {
@@ -241,7 +241,7 @@ fn target(name: &str) -> Option<Target<'_>> {
 }
 
 /// Sets the field an attribute names; an attribute this version does not know sets none.
-pub fn apply(state: &mut State, name: &str, value: &[u8]) -> Result<(), AttributeError> {
+pub(super) fn apply(state: &mut State, name: &str, value: &[u8]) -> Result<(), AttributeError> {
     let Some(target) = target(name) else { return Ok(()) };
     let set = match target {
         Target::Pair(field) => set_pair(&mut state.pair, field, value),
@@ -273,7 +273,7 @@ fn i128_word(value: &[u8]) -> Option<U256> {
 }
 
 /// Sets the pair's balance of each token `balances` holds.
-pub fn apply_balances(
+pub(super) fn apply_balances(
     state: &mut State,
     balances: &HashMap<Bytes, Bytes>,
 ) -> Result<(), AttributeError> {
@@ -287,7 +287,7 @@ pub fn apply_balances(
 }
 
 /// Removes the tick a deleted attribute belongs to: its others are deleted with it.
-pub fn delete(state: &mut State, name: &str) {
+pub(super) fn delete(state: &mut State, name: &str) {
     match target(name) {
         Some(Target::Orders(side, tick, _)) => state.exec[side]
             .ticks

@@ -11,7 +11,7 @@ use super::{
 /// Supply shares as underlying at the supply index `l`: `shares·L/RAY`, rounded down.
 ///
 /// port of UniPoolPairSupplyIndex._toUnderlying (UniPoolPairSupplyIndex.sol:51).
-pub fn to_underlying(shares: U256, l: U256) -> Result<U256> {
+pub(super) fn to_underlying(shares: U256, l: U256) -> Result<U256> {
     fixedpoint::full_mul_div(shares, l, RAY)
 }
 
@@ -19,7 +19,7 @@ pub fn to_underlying(shares: U256, l: U256) -> Result<U256> {
 /// unrealizedInterestCut`, clamped at zero.
 ///
 /// port of UniPoolPairSupplyIndex._realizedFeeReserve (UniPoolPairSupplyIndex.sol:324).
-pub fn realized_fee_reserve(
+pub(super) fn realized_fee_reserve(
     protocol_fees_accumulated: U256,
     unrealized_interest_cut: U256,
 ) -> U256 {
@@ -31,7 +31,7 @@ pub fn realized_fee_reserve(
 /// `unrealizedInterestCut`, each clamped at zero.
 ///
 /// port of UniPoolPairSupplyIndex._supplierUnpaidInterest (UniPoolPairSupplyIndex.sol:426).
-pub fn supplier_unpaid_interest(
+pub(super) fn supplier_unpaid_interest(
     scaled_borrow: U256,
     m: U256,
     total_borrowed: U256,
@@ -60,7 +60,7 @@ pub fn supplier_unpaid_interest(
 /// RAY).
 ///
 /// port of UniPoolPairSupplyIndex._reserveValue (UniPoolPairSupplyIndex.sol:94).
-pub fn reserve_value(
+fn reserve_value(
     reserve_shares: U256,
     l: U256,
     dust: U256,
@@ -80,7 +80,7 @@ pub fn reserve_value(
 /// newFraction)`.
 ///
 /// port of UniPoolPairSupplyIndex._foldReserveInflow (UniPoolPairSupplyIndex.sol:115).
-pub fn fold_reserve_inflow(
+pub(super) fn fold_reserve_inflow(
     amount: U256,
     added_fraction: U256,
     dust: U256,
@@ -106,7 +106,7 @@ pub fn fold_reserve_inflow(
 /// `reserve_shares`, the over-burn banks: `(shares, newDust, newFraction)`.
 ///
 /// port of UniPoolPairSupplyIndex._foldReserveOutflow (UniPoolPairSupplyIndex.sol:142).
-pub fn fold_reserve_outflow(
+pub(super) fn fold_reserve_outflow(
     amount: U256,
     reserve_shares: U256,
     dust: U256,
@@ -160,7 +160,7 @@ pub fn fold_reserve_outflow(
 /// (RAY).
 ///
 /// port of UniPoolPairSupplyIndex._unrepresented (UniPoolPairSupplyIndex.sol:203).
-pub fn unrepresented(lent_principal: U256, shares: U256, l: U256) -> Result<(U256, U256)> {
+pub(super) fn unrepresented(lent_principal: U256, shares: U256, l: U256) -> Result<(U256, U256)> {
     let (image, image_fraction) = reserve_value(shares, l, U256::ZERO, U256::ZERO)?;
     if lent_principal <= image {
         return Ok((U256::ZERO, U256::ZERO));
@@ -180,7 +180,7 @@ pub fn unrepresented(lent_principal: U256, shares: U256, l: U256) -> Result<(U25
 /// exact share: `(newL, protocolCut, cutFraction)`.
 ///
 /// port of UniPoolPairSupplyIndex._accrueSupplyIndex (UniPoolPairSupplyIndex.sol:233).
-pub fn accrue_supply_index(
+pub(super) fn accrue_supply_index(
     l: U256,
     m_old: U256,
     m_new: U256,
@@ -225,7 +225,7 @@ pub fn accrue_supply_index(
 /// shares' step.
 ///
 /// port of UniPoolPairSupplyIndex._capLentAccrual (UniPoolPairSupplyIndex.sol:275).
-pub fn cap_lent_accrual(
+pub(super) fn cap_lent_accrual(
     step: U256,
     reserve_shares: U256,
     total_supply_shares: U256,
@@ -262,7 +262,7 @@ pub fn cap_lent_accrual(
 /// The aggregate debt `scaledBorrow·M/RAY`, rounded up.
 ///
 /// port of UniPoolPairSupplyIndex._aggregateDebt (UniPoolPairSupplyIndex.sol:313).
-pub fn aggregate_debt(scaled_borrow: U256, m: U256) -> Result<U256> {
+pub(super) fn aggregate_debt(scaled_borrow: U256, m: U256) -> Result<U256> {
     // debt_ = scaledBorrow.fullMulDivUp(M, RAY): UP, debt to the pool
     fixedpoint::full_mul_div_up(scaled_borrow, m, RAY)
 }
@@ -271,7 +271,7 @@ pub fn aggregate_debt(scaled_borrow: U256, m: U256) -> Result<U256> {
 /// following what the pot took: `(pot, cut)`.
 ///
 /// port of UniPoolPairSupplyIndex._bookInterestCut (UniPoolPairSupplyIndex.sol:338).
-pub fn book_interest_cut(
+pub(super) fn book_interest_cut(
     protocol_fees_accumulated: U256,
     unrealized_interest_cut: U256,
     protocol_cut: U256,
@@ -291,7 +291,7 @@ pub fn book_interest_cut(
 /// from `unpaid_before` to `unpaid_after`.
 ///
 /// port of UniPoolPairSupplyIndex._survivingInterestCut (UniPoolPairSupplyIndex.sol:380).
-pub fn surviving_interest_cut(
+pub(super) fn surviving_interest_cut(
     unrealized_interest_cut: U256,
     unpaid_before: U256,
     unpaid_after: U256,
@@ -309,7 +309,7 @@ pub fn surviving_interest_cut(
 /// dead)`.
 ///
 /// port of UniPoolPairSupplyIndex._splitInterestCut (UniPoolPairSupplyIndex.sol:401).
-pub fn split_interest_cut(
+pub(super) fn split_interest_cut(
     unrealized_interest_cut: U256,
     unpaid_before: U256,
     unpaid_after: U256,
@@ -331,7 +331,7 @@ pub fn split_interest_cut(
 /// One side's LP claim basis: the whole raw units of the reserve's value, rounded down.
 ///
 /// port of UniPoolPairSupplyIndex._lpPricingBasis (UniPoolPairSupplyIndex.sol:456).
-pub fn lp_pricing_basis(
+pub(super) fn lp_pricing_basis(
     reserve_shares: U256,
     l: U256,
     reserve_dust: U256,

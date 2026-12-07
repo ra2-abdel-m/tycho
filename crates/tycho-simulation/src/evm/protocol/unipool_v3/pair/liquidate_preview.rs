@@ -15,7 +15,7 @@ impl Call<'_> {
     /// `(planned, admits, work0, work1, solves)`.
     ///
     /// port of UniPoolPairLiquidatePreview.planLiquidation (UniPoolPairLiquidatePreview.sol:40).
-    pub fn plan_liquidation(
+    pub(super) fn plan_liquidation(
         &self,
         budget: U256,
         state: &UpdatedState,

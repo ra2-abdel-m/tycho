@@ -16,7 +16,7 @@ impl Call<'_> {
     /// `_swap` resolved.
     ///
     /// port of UniPoolPairSwap._applyFeesAndResidual (UniPoolPairSwap.sol:538).
-    pub fn apply_fees_and_residual(
+    pub(super) fn apply_fees_and_residual(
         &mut self,
         is_token0_out: bool,
         amount_in: U256,
@@ -152,7 +152,7 @@ impl Call<'_> {
     /// `delta_out` debited from `token_out` (both `uint128`).
     ///
     /// port of UniPoolPairSwap._mirrorSwapShares (UniPoolPairSwap.sol:694).
-    pub fn mirror_swap_shares(
+    fn mirror_swap_shares(
         &mut self,
         token_in: Side,
         token_out: Side,

@@ -52,7 +52,7 @@ fn refusal(revert: Revert) -> SimulationError {
 }
 
 /// Refuses an implementation `pair` does not simulate.
-pub fn check_implementation(implementation: &Bytes) -> Result<(), String> {
+pub(super) fn check_implementation(implementation: &Bytes) -> Result<(), String> {
     if implementation.as_ref() == IMPLEMENTATION.as_slice() {
         return Ok(());
     }

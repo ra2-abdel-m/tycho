@@ -10,17 +10,17 @@ mod effective_state;
 mod tests;
 mod types;
 
-pub use basis::{
+pub(in crate::evm::protocol::unipool_v3) use basis::{
     apply_execution_basis, basis_in_domain, execution_pick, get_p_on_cached_d, solve_d_and_spot,
     spot_from_get_p, value_balances, walk_end_spot, walked_anchor,
 };
-pub use cryptoswap::{
+pub(super) use cryptoswap::{
     get_dynamic_fee_pips, get_p, get_xcp, get_y_analytic, try_dy_at_y, try_get_d, try_get_dy,
     try_get_dy_on, try_get_y, try_get_y_analytic,
 };
-pub use cryptoswap_verified::try_get_d_verified;
-pub use effective_state::{
+pub(super) use cryptoswap_verified::try_get_d_verified;
+pub(super) use effective_state::{
     bracket_floor, bracket_hi, bracket_lo, canonical_point, solve_positioning, try_fast_canonical,
     try_fast_reconstruct,
 };
-pub use types::*;
+pub(in crate::evm::protocol::unipool_v3) use types::*;

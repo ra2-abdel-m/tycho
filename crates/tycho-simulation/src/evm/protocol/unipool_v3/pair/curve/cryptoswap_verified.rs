@@ -34,7 +34,7 @@ const TWO_POW_250: U256 =
 /// `(dCandidate >> 60) + 16`; any other candidate solves cold. Same verdict, same failure surface.
 ///
 /// port of CryptoSwapMath._tryGetDVerified (CryptoSwapMath.sol:1039).
-pub fn try_get_d_verified(
+pub(in crate::evm::protocol::unipool_v3::pair) fn try_get_d_verified(
     ann: U256,
     gamma: U256,
     x0: U256,
@@ -63,7 +63,7 @@ pub fn try_get_d_verified(
 /// the one-sided staged residual: an accepted `d` always does; a true one may still be refused.
 ///
 /// port of CryptoSwapMath._dWithin (CryptoSwapMath.sol:1066).
-pub fn d_within(
+pub(super) fn d_within(
     ann: U256,
     gamma: U256,
     x0: U256,
@@ -98,7 +98,7 @@ pub fn d_within(
 /// (checked), capped at 195.
 ///
 /// port of CryptoSwapMath._rootK (CryptoSwapMath.sol:1109).
-pub fn root_k(bound: U256) -> Result<u64> {
+pub(super) fn root_k(bound: U256) -> Result<u64> {
     let k = fp::sub(uint!(253_U256), fp::log2(bound))?;
     let [low, ..] = k.into_limbs();
     Ok(if low > ROOT_K_MAX { ROOT_K_MAX } else { low })
@@ -134,7 +134,7 @@ fn high_word(a: U256, b: U256) -> (U256, U256) {
 ///
 /// port of CryptoSwapMath._rootResidual (CryptoSwapMath.sol:1125), its assembly word for word
 /// (every operation wraps; shifts of 256 or more are zero; `div` and `mod` by zero are zero).
-pub fn root_residual(
+pub(super) fn root_residual(
     ann: U256,
     gamma: U256,
     x0: U256,

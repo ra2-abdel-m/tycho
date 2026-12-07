@@ -12,18 +12,18 @@ use super::{
 /// `UniPoolPairState.MAX_INTEREST_RATE_RAY` (UniPoolPairState.sol:30):
 /// `UniPoolFactoryConstants.MAX_INTEREST_RATE_BPS · BPS_TO_RAY` = 100 000 · 1e23 = 1e28
 /// (UniPoolFactoryConstants.sol:59, UniPoolConstants.sol:15).
-pub const MAX_INTEREST_RATE_RAY: U256 = uint!(10000000000000000000000000000_U256);
+const MAX_INTEREST_RATE_RAY: U256 = uint!(10000000000000000000000000000_U256);
 
 /// `UniPoolPairState.MAX_INTEREST_MULTIPLIER` (UniPoolPairState.sol:34): `RAY · RAY` = 1e54, where
 /// compounding saturates.
-pub const MAX_INTEREST_MULTIPLIER: U256 =
+pub(super) const MAX_INTEREST_MULTIPLIER: U256 =
     uint!(1000000000000000000000000000000000000000000000000000000_U256);
 
 /// The utilization rate in RAY, capped at [`MAX_INTEREST_RATE_RAY`]: the base rate, plus the rate
 /// at optimum scaled by usage up to the kink, plus the add-on rate past it, each leg rounded up.
 ///
 /// port of UniPoolPairState._calcInterestRate (UniPoolPairState.sol:618).
-pub fn calc_interest_rate(gross_borrowed: U256, max_borrowable: U256, t: &Token) -> Result<U256> {
+fn calc_interest_rate(gross_borrowed: U256, max_borrowable: U256, t: &Token) -> Result<U256> {
     if max_borrowable.is_zero() {
         // the theoretical rate is infinite: cap
         return Ok(MAX_INTEREST_RATE_RAY);
@@ -61,7 +61,7 @@ pub fn calc_interest_rate(gross_borrowed: U256, max_borrowable: U256, t: &Token)
 /// parameter.
 ///
 /// port of UniPoolPairState._calcInterestMultiplier (UniPoolPairState.sol:659).
-pub fn calc_interest_multiplier(
+pub(super) fn calc_interest_multiplier(
     elapsed: U256,
     total_borrowed: U256,
     gross_borrowed: U256,

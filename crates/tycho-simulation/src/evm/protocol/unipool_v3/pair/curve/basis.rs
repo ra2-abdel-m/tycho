@@ -16,7 +16,11 @@ use super::{
 /// The marginal spot in the band's orientation, `getP·priceScale/WAD`, rounded up or down.
 ///
 /// port of UniPoolPairPriceEma._spotFromGetP (UniPoolPairPriceEma.sol:252).
-pub fn spot_from_get_p(get_p_wad: U256, price_scale: U256, round_up: bool) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3) fn spot_from_get_p(
+    get_p_wad: U256,
+    price_scale: U256,
+    round_up: bool,
+) -> Result<U256> {
     if round_up {
         fp::full_mul_div_up(get_p_wad, price_scale, WAD)
     } else {
@@ -28,7 +32,10 @@ pub fn spot_from_get_p(get_p_wad: U256, price_scale: U256, round_up: bool) -> Re
 /// in the walk's direction (up for a token1-out leg).
 ///
 /// port of UniPoolPairPriceEma._walkEndSpot (UniPoolPairPriceEma.sol:263).
-pub fn walk_end_spot(curve: &State, is_token0_out: bool) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3) fn walk_end_spot(
+    curve: &State,
+    is_token0_out: bool,
+) -> Result<U256> {
     spot_from_get_p(get_p_on_cached_d(curve)?, curve.price_scale, !is_token0_out)
 }
 
@@ -36,7 +43,12 @@ pub fn walk_end_spot(curve: &State, is_token0_out: bool) -> Result<U256> {
 /// unchanged; outward only, never zero.
 ///
 /// port of UniPoolPairPriceEma._walkedAnchor (UniPoolPairPriceEma.sol:278).
-pub fn walked_anchor(anchor: U256, walk_end: U256, spot: U256, is_token0_out: bool) -> U256 {
+pub(in crate::evm::protocol::unipool_v3) fn walked_anchor(
+    anchor: U256,
+    walk_end: U256,
+    spot: U256,
+    is_token0_out: bool,
+) -> U256 {
     if is_token0_out {
         return if !walk_end.is_zero() && walk_end < anchor && walk_end < spot {
             walk_end
@@ -55,14 +67,14 @@ pub fn walked_anchor(anchor: U256, walk_end: U256, spot: U256, is_token0_out: bo
 /// reserves nonzero); false prices the leg raw.
 ///
 /// port of UniPoolPairPriceEma._basisInDomain (UniPoolPairPriceEma.sol:409).
-pub fn basis_in_domain(curve: &State) -> bool {
+pub(in crate::evm::protocol::unipool_v3) fn basis_in_domain(curve: &State) -> bool {
     curve.d >= MIN_D && curve.d <= MAX_D && !curve.reserve0.is_zero() && !curve.reserve1.is_zero()
 }
 
 /// The value-unit `get_p` of `curve`'s raw reserves on its cached `d`.
 ///
 /// port of UniPoolPairPriceEma._getPOnCachedD (UniPoolPairPriceEma.sol:423).
-pub fn get_p_on_cached_d(curve: &State) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3) fn get_p_on_cached_d(curve: &State) -> Result<U256> {
     let (value0, value1) = value_balances(curve)?;
     get_p(curve.ann, curve.gamma, value0, value1, curve.d)
 }
@@ -70,7 +82,7 @@ pub fn get_p_on_cached_d(curve: &State) -> Result<U256> {
 /// The consumed-side anchor when it is displaced beyond the floored spot, else zero.
 ///
 /// port of UniPoolPairPriceEma._executionPick (UniPoolPairPriceEma.sol:435).
-pub fn execution_pick(
+pub(in crate::evm::protocol::unipool_v3) fn execution_pick(
     get_p: U256,
     price_scale: U256,
     is_token0_out: bool,
@@ -97,7 +109,11 @@ pub fn execution_pick(
 /// reserves.
 ///
 /// port of UniPoolPairPriceEma._applyExecutionBasis (UniPoolPairPriceEma.sol:461).
-pub fn apply_execution_basis(curve: &mut State, is_token0_out: bool, pick: U256) -> Result<bool> {
+pub(in crate::evm::protocol::unipool_v3) fn apply_execution_basis(
+    curve: &mut State,
+    is_token0_out: bool,
+    pick: U256,
+) -> Result<bool> {
     // targetP = isToken0Out ? pick.fullMulDiv(WAD, priceScale) : pick.fullMulDivUp(WAD, priceScale)
     let target_p = if is_token0_out {
         fp::full_mul_div(pick, WAD, curve.price_scale)?
@@ -123,7 +139,7 @@ pub fn apply_execution_basis(curve: &mut State, is_token0_out: bool, pick: U256)
 /// the live balance product, the canonical bisection on a miss. `(ok, x0, x1)`.
 ///
 /// port of UniPoolPairPriceEma._reconstructBasis (UniPoolPairPriceEma.sol:493).
-pub fn reconstruct_basis(
+fn reconstruct_basis(
     curve: &State,
     favor_credit: bool,
     target_p: U256,
@@ -148,7 +164,7 @@ pub fn reconstruct_basis(
 /// reserve1·precision1·priceScale/WAD)`.
 ///
 /// port of UniPoolPairPriceEma._valueBalances (UniPoolPairPriceEma.sol:1133).
-pub fn value_balances(curve: &State) -> Result<(U256, U256)> {
+pub(in crate::evm::protocol::unipool_v3) fn value_balances(curve: &State) -> Result<(U256, U256)> {
     let value0 = fp::mul(curve.reserve0, curve.precision0)?;
     let value1 =
         fp::full_mul_div(fp::mul(curve.reserve1, curve.precision1)?, curve.price_scale, WAD)?;
@@ -160,7 +176,7 @@ pub fn value_balances(curve: &State) -> Result<(U256, U256)> {
 /// relative geometry. `(status, d, live_spot_wad)`.
 ///
 /// port of UniPoolPairPriceEma._solveDAndSpot (UniPoolPairPriceEma.sol:1178).
-pub fn solve_d_and_spot(
+pub(in crate::evm::protocol::unipool_v3) fn solve_d_and_spot(
     ann: U256,
     gamma: U256,
     value0: U256,

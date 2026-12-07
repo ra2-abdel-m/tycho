@@ -29,7 +29,7 @@ impl Call<'_> {
     /// draw. `(deadBudget, lentBudget, surplus, frontable, headroom, receivableRoom)`.
     ///
     /// port of UniPoolPairClaim.sweepBudgets (UniPoolPairClaim.sol:73).
-    pub fn sweep_budgets(&self, side: Side) -> Result<(U256, U256, U256, U256, U256, U256)> {
+    pub(super) fn sweep_budgets(&self, side: Side) -> Result<(U256, U256, U256, U256, U256, U256)> {
         let t = self.token(side);
         // no flash loan of the pair is out during a route: its balance is what backs the claims
         let backing = t.balance_of;
@@ -62,7 +62,7 @@ impl Call<'_> {
     /// advance. The ledger's increase (`legBooked`, a `uint128`).
     ///
     /// port of UniPoolPairClaim._bookInterestLeg (UniPoolPairClaim.sol:211).
-    pub fn book_interest_leg(&mut self, side: Side, leg: U256, paid: U256) -> Result<U256> {
+    fn book_interest_leg(&mut self, side: Side, leg: U256, paid: U256) -> Result<U256> {
         let current = self.token(side).fronted_yield;
         let mut booked = current;
         let mut advance_stands = false;
@@ -88,7 +88,7 @@ impl Call<'_> {
     /// front leaves (`fronted_after`, an `int256` word).
     ///
     /// port of UniPoolPairClaim.settleSurplusAdvance (UniPoolPairClaim.sol:237).
-    pub fn settle_surplus_advance(
+    fn settle_surplus_advance(
         &mut self,
         side: Side,
         unbooked: U256,
@@ -108,7 +108,7 @@ impl Call<'_> {
     /// commit's write-down, `UniPoolPairLiquidateCommit._releaseAbandonedAdvance`, calls it).
     ///
     /// port of UniPoolPairClaim.clampSurplusAdvance (UniPoolPairClaim.sol:276).
-    pub fn clamp_surplus_advance(&mut self, side: Side, room: U256) -> Result<U256> {
+    pub(super) fn clamp_surplus_advance(&mut self, side: Side, room: U256) -> Result<U256> {
         let advance = self.surplus_advance_of(side);
         let mut dropped = U256::ZERO;
         if advance > room {
@@ -199,7 +199,7 @@ impl Call<'_> {
     /// ceiling is an `int256` word.
     ///
     /// port of UniPoolPairClaim._positiveFrontCeiling (UniPoolPairClaim.sol:443).
-    pub fn positive_front_ceiling(&self, side: Side, current: U256) -> Result<U256> {
+    fn positive_front_ceiling(&self, side: Side, current: U256) -> Result<U256> {
         let receivable = self.supplier_receivable(side)?;
         // round the cap DOWN (borrow-gate side): the envelope never overstates the headroom
         let envelope = fp::zero_floor_sub(self.side_cap(side)?, self.token(side).total_borrowed);
@@ -248,7 +248,7 @@ impl Call<'_> {
     /// netted out.
     ///
     /// port of UniPoolPairClaim._realizedFeeReserve (UniPoolPairClaim.sol:646).
-    pub fn realized_fee_reserve(&self, side: Side) -> U256 {
+    fn realized_fee_reserve(&self, side: Side) -> U256 {
         let t = self.token(side);
         supplyindex::realized_fee_reserve(t.protocol_fees_accumulated, t.unrealized_interest_cut)
     }
@@ -257,7 +257,7 @@ impl Call<'_> {
     /// `lentOrderTotal` debits, each floored at zero. The booking's ledger increase.
     ///
     /// port of UniPoolPairClaim._applyFillCustody (UniPoolPairClaim.sol:683).
-    pub fn apply_fill_custody(
+    pub(super) fn apply_fill_custody(
         &mut self,
         side: Side,
         growth_paid: U256,
@@ -313,7 +313,7 @@ impl Call<'_> {
 /// accumulator kept.
 ///
 /// port of UniPoolPairClaim.rescaleBucket (UniPoolPairClaim.sol:655).
-pub fn rescale_bucket(bucket: &mut ExecBucket, is_lent: bool) -> Result<()> {
+pub(super) fn rescale_bucket(bucket: &mut ExecBucket, is_lent: bool) -> Result<()> {
     let factor = fp::mul(bucket.remaining_factor, SCALE_STEP)?;
     // assert(factor >= ExecMath.MIN_ENTRY_FACTOR * ExecMath.SCALE_STEP && factor < RAY)
     if factor < fp::mul(MIN_ENTRY_FACTOR, SCALE_STEP)? || factor >= RAY {

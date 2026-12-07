@@ -12,7 +12,7 @@ use super::{
 };
 
 /// `UniPoolPairConstants.MIN_PRICE_SCALE` = `2 * WAD / MIN_X_RATIO` (UniPoolPairConstants.sol:14).
-pub const MIN_PRICE_SCALE: U256 = uint!(20000_U256);
+const MIN_PRICE_SCALE: U256 = uint!(20000_U256);
 
 /// `WAD / BPS` (UniPoolPairRepeg.sol:582).
 const WAD_PER_BPS: U256 = uint!(100000000000000_U256);
@@ -67,7 +67,7 @@ impl Call<'_> {
     /// committed reserves price.
     ///
     /// port of UniPoolPairRepeg.tweakPriceGuarded (UniPoolPairRepeg.sol:108).
-    pub fn tweak_price_guarded(&mut self, is_token0_out: bool) -> Result<bool> {
+    pub(super) fn tweak_price_guarded(&mut self, is_token0_out: bool) -> Result<bool> {
         let (priceable, live_spot_wad, price_scale) = self.tweak_price()?;
         self.validate_spreads(is_token0_out, live_spot_wad, price_scale)?;
         Ok(priceable)
@@ -314,7 +314,7 @@ fn profit_gate_passed(value: U256, xcp_profit: U256) -> bool {
 /// limb recovers the high limb, with a borrow when it wrapped.
 ///
 /// port of UniPoolPairRepeg._fullMul (UniPoolPairRepeg.sol:503), an `unchecked` block.
-pub fn full_mul(x: U256, y: U256) -> (U256, U256) {
+fn full_mul(x: U256, y: U256) -> (U256, U256) {
     let mm = evm::mulmod(x, y, U256::MAX);
     let lo = evm::mul(x, y);
     // hi_ = mm - lo_ - (mm < lo_ ? 1 : 0)

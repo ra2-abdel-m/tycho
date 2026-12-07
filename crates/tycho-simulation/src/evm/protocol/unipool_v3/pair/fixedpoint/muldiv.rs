@@ -34,7 +34,11 @@ fn full_mul_div_rem(x: U256, y: U256, d: U256) -> Result<(U256, bool)> {
 /// fit a word.
 ///
 /// port of FixedPointMathLib.fullMulDiv (FixedPointMathLib.sol:455).
-pub fn full_mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn full_mul_div(
+    x: U256,
+    y: U256,
+    d: U256,
+) -> Result<U256> {
     full_mul_div_rem(x, y, d).map(|(q, _)| q)
 }
 
@@ -42,7 +46,11 @@ pub fn full_mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
 /// nonzero, `FullMulDivFailed` if that increment wraps.
 ///
 /// port of FixedPointMathLib.fullMulDivUp (FixedPointMathLib.sol:548).
-pub fn full_mul_div_up(x: U256, y: U256, d: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn full_mul_div_up(
+    x: U256,
+    y: U256,
+    d: U256,
+) -> Result<U256> {
     let (z, inexact) = full_mul_div_rem(x, y, d)?;
     if inexact {
         // z := add(z, 1); if iszero(z) revert FullMulDivFailed()
@@ -60,7 +68,7 @@ pub fn full_mul_div_up(x: U256, y: U256, d: U256) -> Result<U256> {
 ///
 /// port of FixedPointMathLib.fullMulDivUnchecked (FixedPointMathLib.sol:517), its assembly word for
 /// word.
-pub fn full_mul_div_unchecked(x: U256, y: U256, d: U256) -> U256 {
+pub(super) fn full_mul_div_unchecked(x: U256, y: U256, d: U256) -> U256 {
     let z = mul(x, y);
     let mm = mulmod(x, y, U256::MAX);
     let p1 = sub(mm, add(z, evm::lt(mm, z)));
@@ -84,7 +92,7 @@ pub fn full_mul_div_unchecked(x: U256, y: U256, d: U256) -> U256 {
 ///
 /// port of FixedPointMathLib.mulDiv (FixedPointMathLib.sol:595):
 /// `if iszero(mul(or(iszero(x), eq(div(z, x), y)), d)) revert MulDivFailed(); z := div(z, d)`.
-pub fn mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
+fn mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
     let (z, overflow) = x.overflowing_mul(y);
     if overflow || d.is_zero() {
         return Err(Revert::MulDivFailed);
@@ -96,7 +104,11 @@ pub fn mul_div(x: U256, y: U256, d: U256) -> Result<U256> {
 ///
 /// port of FixedPointMathLib.mulDivUp (FixedPointMathLib.sol:610): `z := add(iszero(iszero(mod(z,
 /// d))), div(z, d))`.
-pub fn mul_div_up(x: U256, y: U256, d: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn mul_div_up(
+    x: U256,
+    y: U256,
+    d: U256,
+) -> Result<U256> {
     let (z, overflow) = x.overflowing_mul(y);
     if overflow || d.is_zero() {
         return Err(Revert::MulDivFailed);
@@ -108,7 +120,7 @@ pub fn mul_div_up(x: U256, y: U256, d: U256) -> Result<U256> {
 ///
 /// port of FixedPointMathLib.divUp (FixedPointMathLib.sol:645): `z := add(iszero(iszero(mod(x,
 /// d))), div(x, d))`.
-pub fn div_up(x: U256, d: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn div_up(x: U256, d: U256) -> Result<U256> {
     if d.is_zero() {
         return Err(Revert::DivFailed);
     }
@@ -118,13 +130,17 @@ pub fn div_up(x: U256, d: U256) -> Result<U256> {
 /// [`mul_div`], then the result truncated to its low 128 bits (`uint128(...)`, no check).
 ///
 /// port of MathUtils.mulDivUnchecked (MathUtils.sol:35).
-pub fn mul_div_unchecked(x: U256, y: U256, d: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn mul_div_unchecked(
+    x: U256,
+    y: U256,
+    d: U256,
+) -> Result<U256> {
     Ok(and(mul_div(x, y, d)?, MAX_UINT128))
 }
 
 /// The `uint128` `x − y` of an `unchecked` block: wrapping modulo 2^128.
 ///
 /// port of MathUtils.rawSub (MathUtils.sol:43).
-pub fn raw_sub128(x: U256, y: U256) -> U256 {
+pub(in crate::evm::protocol::unipool_v3::pair) fn raw_sub128(x: U256, y: U256) -> U256 {
     and(sub(x, y), MAX_UINT128)
 }

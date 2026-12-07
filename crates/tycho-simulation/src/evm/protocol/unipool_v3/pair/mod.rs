@@ -11,46 +11,47 @@
 //! implementation, at the same address, has the same code hash):
 //! <https://repo.sourcify.dev/1/0xe9a6bec51b484f5eb55b0528616e4378fa3080d7>.
 
-pub mod availability;
+mod availability;
 mod call;
-pub mod claim;
+mod claim;
 mod commit;
-pub mod curve;
-pub mod execmath;
-pub mod fees;
-pub mod fixedpoint;
-pub mod flip;
+pub(super) mod curve;
+mod execmath;
+mod fees;
+mod fixedpoint;
+mod flip;
 mod getters;
-pub mod interest;
-pub mod lending_ticks;
-pub mod liquidate;
+mod interest;
+mod lending_ticks;
+mod liquidate;
 mod liquidate_commit;
 mod liquidate_preview;
-pub mod price_ema;
+mod price_ema;
 mod ramp;
-pub mod repeg;
+mod repeg;
 mod repeg_checkpoint;
 mod reserve;
-pub mod revert;
-pub mod slot;
+mod revert;
+mod slot;
 mod state;
-pub mod state_accrual;
-pub mod supplyindex;
-pub mod swap;
-pub mod sweep;
-pub mod sweep_plan;
-pub mod tickmath;
+mod state_accrual;
+mod supplyindex;
+mod swap;
+pub(super) mod sweep;
+mod sweep_plan;
+pub(super) mod tickmath;
 
-pub use call::Call;
-pub use revert::Revert;
-pub use state::*;
-pub use swap::SwapResult;
+pub(super) use call::Call;
+pub(super) use revert::Revert;
+pub(super) use state::*;
+pub(super) use swap::SwapResult;
 
 /// The EVM word: ruint's `Uint<256, 4>`, alloy-primitives' `U256`.
-pub type U256 = ruint::Uint<256, 4>;
+pub(super) type U256 = ruint::Uint<256, 4>;
 
 /// A computation of the pair: its value, or the revert it raises.
-pub type Result<T> = core::result::Result<T, Revert>;
+pub(super) type Result<T> = core::result::Result<T, Revert>;
 
 /// The pair implementation the module simulates.
-pub const IMPLEMENTATION: Address = hex_literal::hex!("e9a6bec51b484f5eb55b0528616e4378fa3080d7");
+pub(super) const IMPLEMENTATION: Address =
+    hex_literal::hex!("e9a6bec51b484f5eb55b0528616e4378fa3080d7");

@@ -37,43 +37,43 @@ fn put(a: &mut [U256], i: u64, v: U256) -> Result<()> {
 
 /// `UniPoolPairSweepPlan.POS_SOLVE` (UniPoolPairSweepPlan.sol:64): `SplitPlan.mode`'s positioning
 /// solve.
-pub const POS_SOLVE: u8 = 0;
+const POS_SOLVE: u8 = 0;
 
 /// `UniPoolPairSweepPlan.POS_SNAP` (UniPoolPairSweepPlan.sol:66): the solve, then its canonical
 /// lattice point.
-pub const POS_SNAP: u8 = 1;
+const POS_SNAP: u8 = 1;
 
 /// `UniPoolPairSweepPlan.SplitPlan` (UniPoolPairSweepPlan.sol:43): the split plan's working state.
 #[derive(Clone, Debug, Default)]
-pub struct SplitPlan {
+struct SplitPlan {
     /// Index of the first in-path tick in the collected walk.
-    pub start: u64,
+    start: u64,
     /// The candidate count.
-    pub count: u64,
+    count: u64,
     /// How many candidates the lazy full-fill projection has covered so far.
-    pub projected: u64,
+    projected: u64,
     /// `cumW[j]`: the cumulative taker-flow consumption of candidates `0..j` filling fully.
-    pub cum_w: Vec<U256>,
+    cum_w: Vec<U256>,
     /// The projection pass.
-    pub proj: Pass,
+    proj: Pass,
     /// The positioning solver's warm-start memo.
-    pub memo: curve::Bracket,
+    memo: curve::Bracket,
     /// The largest candidate count a deciding probe reached (0: none yet).
-    pub good: u64,
+    good: u64,
     /// The deciding positioning input at `good`.
-    pub good_need: U256,
+    good_need: U256,
     /// The smallest candidate count a deciding probe missed (`count + 1`: none yet).
-    pub bad: u64,
+    bad: u64,
     /// How the next probe positions: [`POS_SOLVE`] or [`POS_SNAP`].
-    pub mode: u8,
+    mode: u8,
     /// `prices[j]`: candidate `j`'s static price `B`.
-    pub prices: Vec<U256>,
+    prices: Vec<U256>,
     /// Whether the list ended at a bracketed candidate no budget split reaches.
-    pub truncated: bool,
+    truncated: bool,
     /// The leading candidates priced past the bracket's near end.
-    pub near: u64,
+    near: u64,
     /// Whether the planning curve already lies past them.
-    pub near_behind: bool,
+    near_behind: bool,
 }
 
 /// `UniPoolPairSweepPlan.Locator` (UniPoolPairSweepPlan.sol:318): the boundary lies in `[k0, bad)`
@@ -98,7 +98,7 @@ impl Call<'_> {
     /// the residual it was solved for. `(kStar, posInput, yFinal, netFinal)`.
     ///
     /// port of UniPoolPairSweepPlan.planSplit (UniPoolPairSweepPlan.sol:79).
-    pub fn plan_split(
+    pub(super) fn plan_split(
         &self,
         ctx: Ctx,
         input_side: Side,
@@ -457,7 +457,7 @@ impl Call<'_> {
     /// The view twin of the sweep's tick fill: the same reads and pass bookkeeping, no state write.
     ///
     /// port of UniPoolPairSweepPlan._quoteFillTick (UniPoolPairSweepPlan.sol:765).
-    pub fn quote_fill_tick(
+    fn quote_fill_tick(
         &self,
         ctx: &Ctx,
         input_side: Side,
@@ -517,7 +517,7 @@ impl Call<'_> {
 /// residual's solve: the end's `get_y` when it lies past `b` by the margin, else 0.
 ///
 /// port of UniPoolPairSweepPlan._endsPast (UniPoolPairSweepPlan.sol:185).
-pub fn ends_past(ctx: &Ctx, c: &curve::State, net: U256, b: U256) -> Result<U256> {
+fn ends_past(ctx: &Ctx, c: &curve::State, net: U256, b: U256) -> Result<U256> {
     let coin0 = ctx.in_coin == 0;
     // tryGetDyOn's own IN balance and get_y for this input: the solve the residual reuses
     let x_in = end_balance(c, coin0, net)?;
@@ -549,7 +549,7 @@ pub fn ends_past(ctx: &Ctx, c: &curve::State, net: U256, b: U256) -> Result<U256
 /// it solves written into `ctx`).
 ///
 /// port of UniPoolPairSweepPlan._openPlan (UniPoolPairSweepPlan.sol:215).
-pub fn open_plan(
+fn open_plan(
     ctx: &mut Ctx,
     ticks: &[i32],
     start: u64,

@@ -9,7 +9,7 @@ use super::{
 };
 
 /// `TickMath.MAX_PRICE` (TickMath.sol:36), the highest price of every grid.
-pub const MAX_PRICE: U256 = ruint::uint!(
+const MAX_PRICE: U256 = ruint::uint!(
     57815022151131386756303782211187007940748075867886491464141064982387492939866_U256
 );
 
@@ -62,14 +62,17 @@ fn low24(w: U256) -> i32 {
 ///
 /// port of TickMath._minPrice (TickMath.sol:156): `div(1000000000000000000, and(grid,
 /// 0xffffffffffffffff))`.
-pub fn min_price(grid: TickGrid) -> U256 {
+fn min_price(grid: TickGrid) -> U256 {
     evm::div(PRICE_DIVISOR, U256::from(grid.ln_base))
 }
 
 /// `e^(tick·lnBase)` (WAD), `tick` an int24.
 ///
 /// port of TickMath._calcPriceAtTick (TickMath.sol:177).
-pub fn price_at_tick(tick: i32, grid: TickGrid) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3) fn price_at_tick(
+    tick: i32,
+    grid: TickGrid,
+) -> Result<U256> {
     // outside := or(sgt(tick, maxTick), slt(tick, minTick)); lnBase := and(grid,
     // 0xffffffffffffffff)
     let outside = tick > grid.max_tick || tick < grid.min_tick;
@@ -86,7 +89,7 @@ pub fn price_at_tick(tick: i32, grid: TickGrid) -> Result<U256> {
 /// `[minTick, maxTick]`.
 ///
 /// port of TickMath._calcTickAtPrice (TickMath.sol:196).
-pub fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
+pub(super) fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
     // lnBase (bits 0-63), minTick (bits 64-87), maxTick (bits 88-111); minPrice := div(1e18,
     // lnBase)
     let ln_base = U256::from(grid.ln_base);
@@ -156,7 +159,7 @@ fn exp_at(tick: i32, ln_base: U256) -> Result<U256> {
 /// `round_up`). `yield_accumulator` is unused, as on chain (UniPoolPairTicks.sol:96).
 ///
 /// port of UniPoolPairTicks._calcTickAtPrice (UniPoolPairTicks.sol:89).
-pub fn tick_at_price_adjusted(
+pub(super) fn tick_at_price_adjusted(
     price: U256,
     interest_multiplier: U256,
     grid: TickGrid,

@@ -15,7 +15,7 @@ impl Call<'_> {
     /// Every check runs before the writes.
     ///
     /// port of UniPoolPairState._debitReserveOutflow (UniPoolPairState.sol:75).
-    pub fn debit_reserve_outflow(&mut self, side: Side, amount: U256) -> Result<()> {
+    pub(super) fn debit_reserve_outflow(&mut self, side: Side, amount: U256) -> Result<()> {
         let t = self.token(side);
         let reserve_shares = t.reserve_shares;
         let (shares, mut new_dust, new_fraction) = supplyindex::fold_reserve_outflow(
@@ -47,7 +47,7 @@ impl Call<'_> {
     /// held at the cap and the excess taken off the uncashed interest cut.
     ///
     /// port of UniPoolPairState._creditProtocolFee (UniPoolPairState.sol:115).
-    pub fn credit_protocol_fee(&mut self, side: Side, fee: U256) -> Result<()> {
+    pub(super) fn credit_protocol_fee(&mut self, side: Side, fee: U256) -> Result<()> {
         let t = self.s.token_mut(side);
         // uint256 pot = uint256(token.protocolFeesAccumulated) + fee
         let mut pot = fp::add(t.protocol_fees_accumulated, fee)?;
@@ -67,7 +67,7 @@ impl Call<'_> {
     /// curve's scale bound, at `price_scale`.
     ///
     /// port of UniPoolPairUtils._collateralFoldWithinDomain (UniPoolPairUtils.sol:225).
-    pub fn collateral_fold_within_domain(&self, price_scale: U256) -> Result<bool> {
+    pub(super) fn collateral_fold_within_domain(&self, price_scale: U256) -> Result<bool> {
         let [t0, t1] = &self.s.token;
         self.collateral_fold_within_domain_at(price_scale, t0.pricing_reserve, t1.pricing_reserve)
     }
@@ -75,7 +75,7 @@ impl Call<'_> {
     /// [`Call::collateral_fold_within_domain`] on the given pricing reserves.
     ///
     /// port of UniPoolPairUtils._collateralFoldWithinDomainAt (UniPoolPairUtils.sol:240).
-    pub fn collateral_fold_within_domain_at(
+    pub(super) fn collateral_fold_within_domain_at(
         &self,
         price_scale: U256,
         reserve0: U256,

@@ -20,7 +20,7 @@ const THREE: U256 = uint!(3_U256);
 /// `floor(√x)`.
 ///
 /// port of FixedPointMathLib.sqrt (FixedPointMathLib.sol:775).
-pub fn sqrt(x: U256) -> U256 {
+pub(in crate::evm::protocol::unipool_v3::pair) fn sqrt(x: U256) -> U256 {
     // z := 181
     let mut z = uint!(181_U256);
     // r := shl(7, lt(0xff…ff (136 bits), x)), then the 72-, 40- and 24-bit steps
@@ -43,7 +43,7 @@ pub fn sqrt(x: U256) -> U256 {
 /// `floor(∛x)`.
 ///
 /// port of FixedPointMathLib.cbrt (FixedPointMathLib.sol:833).
-pub fn cbrt(x: U256) -> U256 {
+fn cbrt(x: U256) -> U256 {
     let mut r = shl_u(7, lt(uint!(0xffffffffffffffffffffffffffffffff_U256), x));
     r = or(r, shl_u(6, lt(uint!(0xffffffffffffffff_U256), shr(r, x))));
     r = or(r, shl_u(5, lt(uint!(0xffffffff_U256), shr(r, x))));
@@ -65,7 +65,7 @@ pub fn cbrt(x: U256) -> U256 {
 /// `floor(√x)` denominated in WAD: `floor(√(x·10^18))`.
 ///
 /// port of FixedPointMathLib.sqrtWad (FixedPointMathLib.sol:857).
-pub fn sqrt_wad(x: U256) -> U256 {
+pub(in crate::evm::protocol::unipool_v3::pair) fn sqrt_wad(x: U256) -> U256 {
     // unchecked { if (x <= type(uint256).max / 10 ** 18) return sqrt(x * 10 ** 18);
     if x <= div(U256::MAX, WAD) {
         return sqrt(mul(x, WAD));
@@ -80,7 +80,7 @@ pub fn sqrt_wad(x: U256) -> U256 {
 /// `floor(∛x)` denominated in WAD: `floor(∛(x·10^36))`.
 ///
 /// port of FixedPointMathLib.cbrtWad (FixedPointMathLib.sol:872).
-pub fn cbrt_wad(x: U256) -> U256 {
+pub(in crate::evm::protocol::unipool_v3::pair) fn cbrt_wad(x: U256) -> U256 {
     // unchecked { if (x <= type(uint256).max / 10 ** 36) return cbrt(x * 10 ** 36);
     if x <= div(U256::MAX, TEN_POW_36) {
         return cbrt(mul(x, TEN_POW_36));

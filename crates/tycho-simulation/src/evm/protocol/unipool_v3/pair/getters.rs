@@ -14,7 +14,11 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairGetters._previewInterestMultiplierElapsed (UniPoolPairGetters.sol:87),
     /// whose `bool isToken0` is the side.
-    pub fn preview_interest_multiplier_elapsed(&self, side: Side, elapsed: U256) -> Result<U256> {
+    pub(super) fn preview_interest_multiplier_elapsed(
+        &self,
+        side: Side,
+        elapsed: U256,
+    ) -> Result<U256> {
         let t = self.token(side);
         let total_borrowed = t.total_borrowed;
         // mirrors _calcInterestMultiplier's first three branches, returning before the reads that

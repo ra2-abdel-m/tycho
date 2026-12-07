@@ -32,7 +32,7 @@ const EXP_SCALE: U256 = uint!(3822833074963236453042738258902158003155416615667_
 /// below −41.446…·1e18, `ExpOverflow()` at or above 135.305…·1e18.
 ///
 /// port of FixedPointMathLib.expWad (FixedPointMathLib.sol:207).
-pub fn exp_wad(x: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn exp_wad(x: U256) -> Result<U256> {
     // if (x <= -41446531673892822313) return r;
     if !sgt(x, EXP_MIN_X) {
         return Ok(U256::ZERO);
@@ -98,7 +98,7 @@ const LN_BASE: U256 =
 /// `ln(x)` for an int256 WAD `x > 0`, as an int256 WAD; `LnWadUndefined()` when `x <= 0`.
 ///
 /// port of FixedPointMathLib.lnWad (FixedPointMathLib.sol:277), its assembly word for word.
-pub fn ln_wad(x: U256) -> Result<U256> {
+pub(in crate::evm::protocol::unipool_v3::pair) fn ln_wad(x: U256) -> Result<U256> {
     // r := shl(7, lt(0xff…ff (128 bits), x)), then the 64-, 32-, 16- and 8-bit steps, on x as
     // unsigned
     let mut r = shl_u(7, lt(uint!(0xffffffffffffffffffffffffffffffff_U256), x));

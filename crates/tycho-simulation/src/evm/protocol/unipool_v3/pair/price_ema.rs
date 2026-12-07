@@ -12,28 +12,33 @@ use super::{
 
 /// `UniPoolPairPriceEma.CurveSolve` (UniPoolPairPriceEma.sol:50): one raw solve of a reserve pair.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CurveSolve {
+pub(super) struct CurveSolve {
     /// `known`: whether the solve is set.
-    pub known: bool,
+    pub(super) known: bool,
     /// `reserve0` (uint128): the token0 pricing reserve solved.
-    pub reserve0: U256,
+    pub(super) reserve0: U256,
     /// `reserve1` (uint128): the token1 pricing reserve solved.
-    pub reserve1: U256,
+    pub(super) reserve1: U256,
     /// `status`: the solve's classification.
-    pub status: Priceability,
+    pub(super) status: Priceability,
     /// `d`: the solved invariant; zero unless `Priced`.
-    pub d: U256,
+    d: U256,
     /// `liveSpotWad`: the solved value-unit `get_p`; zero unless `Priced`.
-    pub live_spot_wad: U256,
+    pub(super) live_spot_wad: U256,
     /// `key`: the spot-cache key the solve ran cold under, as its preimage; `None` (the contract's
     /// zero key) when the cache served it.
-    pub key: Option<SpotKey>,
+    key: Option<SpotKey>,
 }
 
 /// A band anchor decayed linearly toward `pSpot` over `elapsed` of a `decay` window, rounded down.
 ///
 /// port of UniPoolPairPriceEma._calcDecayedPrice (UniPoolPairPriceEma.sol:90).
-pub fn calc_decayed_price(price: U256, p_spot: U256, elapsed: U256, decay: U256) -> Result<U256> {
+pub(super) fn calc_decayed_price(
+    price: U256,
+    p_spot: U256,
+    elapsed: U256,
+    decay: U256,
+) -> Result<U256> {
     if elapsed >= decay {
         return Ok(p_spot);
     }
@@ -71,7 +76,7 @@ fn decay_band(
 /// state whose `get_p` is zero.
 ///
 /// port of UniPoolPairPriceEma._spotOf (UniPoolPairPriceEma.sol:920).
-pub fn spot_of(
+pub(super) fn spot_of(
     status: Priceability,
     live_spot_wad: U256,
     price_scale: U256,
@@ -120,7 +125,7 @@ impl Call<'_> {
     /// solve. `(classified, status, spot)`.
     ///
     /// port of UniPoolPairPriceEma._advanceBand (UniPoolPairPriceEma.sol:114).
-    pub fn advance_band(&mut self, elapsed: U256) -> Result<(bool, Priceability, U256)> {
+    pub(super) fn advance_band(&mut self, elapsed: U256) -> Result<(bool, Priceability, U256)> {
         if elapsed.is_zero() || self.s.pair.invariant_d.is_zero() {
             return Ok((false, Priceability::Priced, U256::ZERO));
         }
@@ -141,7 +146,7 @@ impl Call<'_> {
     /// The band as [`Call::advance_band`] would leave it at `block.timestamp`.
     ///
     /// port of UniPoolPairPriceEma.previewBand (UniPoolPairPriceEma.sol:140).
-    pub fn preview_band(&self) -> Result<(U256, U256)> {
+    pub(super) fn preview_band(&self) -> Result<(U256, U256)> {
         let p = &self.s.pair;
         let (price_buy, price_sell) = (p.price_buy, p.price_sell);
         let elapsed = fp::sub(word(self.now), word(p.last_update_timestamp))?;
@@ -162,7 +167,7 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairPriceEma.sweepBasis (UniPoolPairPriceEma.sol:366), with `_copyRaw` (:392)
     /// as a value copy.
-    pub fn sweep_basis(
+    pub(super) fn sweep_basis(
         &self,
         c: &curve::State,
         is_token0_out: bool,
@@ -196,7 +201,7 @@ impl Call<'_> {
     /// d)`.
     ///
     /// port of UniPoolPairPriceEma.spotWadAndD (UniPoolPairPriceEma.sol:573).
-    pub fn spot_wad_and_d(&self, round_up: bool) -> Result<(U256, U256)> {
+    pub(super) fn spot_wad_and_d(&self, round_up: bool) -> Result<(U256, U256)> {
         let c = self.curve_from_storage()?;
         let (solved, d, live_spot_wad) = self.try_solve_committed(&c)?;
         let (status, spot) = spot_of(solved, live_spot_wad, c.price_scale, round_up)?;
@@ -211,7 +216,7 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairPriceEma.projectedSolve (UniPoolPairPriceEma.sol:693) and _projectedSolve
     /// (UniPoolPairPriceEma.sol:708): the public twin only names the pair's storage.
-    pub fn projected_solve(&self, reserve0: U256, reserve1: U256) -> Result<CurveSolve> {
+    pub(super) fn projected_solve(&self, reserve0: U256, reserve1: U256) -> Result<CurveSolve> {
         let c = self.projected_curve(reserve0, reserve1)?;
         let (value0, value1) = curve::value_balances(&c)?;
         let key = spot_cache_key(c.ann, c.gamma, value0, value1);
@@ -257,7 +262,7 @@ impl Call<'_> {
     /// The committed curve: committed pricing reserves, ramp-aware `ann` and `gamma`, `d` 0.
     ///
     /// port of UniPoolPairPriceEma._curveFromStorage (UniPoolPairPriceEma.sol:961).
-    pub fn curve_from_storage(&self) -> Result<curve::State> {
+    pub(super) fn curve_from_storage(&self) -> Result<curve::State> {
         let (ann, gamma) = self.current_a_gamma()?;
         let p = &self.s.pair;
         let [t0, t1] = &self.s.token;
@@ -277,7 +282,7 @@ impl Call<'_> {
     /// it on a miss. `(status, d, liveSpotWad)`.
     ///
     /// port of UniPoolPairPriceEma._solveValuesCached (UniPoolPairPriceEma.sol:1006).
-    pub fn solve_values_cached(
+    pub(super) fn solve_values_cached(
         &mut self,
         ann: U256,
         gamma: U256,
@@ -299,7 +304,7 @@ impl Call<'_> {
     /// `get_p`.
     ///
     /// port of UniPoolPairPriceEma._cacheSolvedValues (UniPoolPairPriceEma.sol:1027).
-    pub fn cache_solved_values(
+    pub(super) fn cache_solved_values(
         &mut self,
         ann: U256,
         gamma: U256,
@@ -321,7 +326,7 @@ impl Call<'_> {
     /// nothing.
     ///
     /// port of UniPoolPairPriceEma._seedSpotCache (UniPoolPairPriceEma.sol:1039).
-    pub fn seed_spot_cache(&mut self, solve: &CurveSolve) {
+    pub(super) fn seed_spot_cache(&mut self, solve: &CurveSolve) {
         if let Some(key) = solve.key {
             self.set_spot_cache(key, solve.status, solve.d, solve.live_spot_wad);
         }
@@ -364,7 +369,7 @@ impl Call<'_> {
     /// [`Call::try_solve_committed`] writing a miss into the spot cache.
     ///
     /// port of UniPoolPairPriceEma._solveCommittedCached (UniPoolPairPriceEma.sol:1085).
-    pub fn solve_committed_cached(
+    pub(super) fn solve_committed_cached(
         &mut self,
         c: &curve::State,
     ) -> Result<(Priceability, U256, U256)> {

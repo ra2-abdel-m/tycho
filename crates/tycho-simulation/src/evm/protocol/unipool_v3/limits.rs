@@ -17,7 +17,7 @@ const RAGGED_WINDOW: u128 = 256;
 ///    edge when there are none.
 ///
 /// `None` when halving finds no accepted input.
-pub fn max_input(accepts: impl Fn(u128) -> bool) -> Option<u128> {
+pub(super) fn max_input(accepts: impl Fn(u128) -> bool) -> Option<u128> {
     let edge = edge_below(u128::MAX, &accepts)?;
     if edge == u128::MAX {
         return Some(edge);
@@ -38,7 +38,7 @@ pub fn max_input(accepts: impl Fn(u128) -> bool) -> Option<u128> {
 /// holds for, then bisecting up to one it holds for whose successor it does not. `None` when
 /// halving finds none. A hole under the edge, inputs it does not hold for between ones it does,
 /// can end the bisection below the largest input it holds for.
-pub fn edge_below(top: u128, holds: impl Fn(u128) -> bool) -> Option<u128> {
+pub(super) fn edge_below(top: u128, holds: impl Fn(u128) -> bool) -> Option<u128> {
     if holds(top) {
         return Some(top);
     }

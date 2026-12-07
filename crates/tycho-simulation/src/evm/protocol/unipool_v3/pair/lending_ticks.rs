@@ -10,11 +10,11 @@ use super::{
 
 /// `type(int24).max`: a side's `lowestTick` while it has no loan (UniPoolPairState._hasLoans,
 /// UniPoolPairState.sol:720), and `_findLowestTick`'s answer when no tick is populated (:709).
-pub const INT24_MAX: i32 = (1 << 23) - 1;
+pub(super) const INT24_MAX: i32 = (1 << 23) - 1;
 
 /// `type(int24).min`: the lending tick of a side not priced (UniPoolPairPriceEma._lendingTicks,
 /// UniPoolPairPriceEma.sol:835).
-pub const INT24_MIN: i32 = -(1 << 23);
+pub(super) const INT24_MIN: i32 = -(1 << 23);
 
 /// The loan's lending price (WAD), the borrower-favoring pick of a band anchor against the live
 /// spot: its WAD reciprocal rounded up for a token0 loan (`2^256 − 1` on a zero pick).
@@ -62,7 +62,7 @@ impl Call<'_> {
     /// multiplier skips its side.
     ///
     /// port of UniPoolPairPriceEma.cacheCommittedLendingTicks (UniPoolPairPriceEma.sol:519).
-    pub fn cache_committed_lending_ticks(
+    pub(super) fn cache_committed_lending_ticks(
         &mut self,
         multiplier0: U256,
         multiplier1: U256,
@@ -79,7 +79,7 @@ impl Call<'_> {
     /// tick1, solve)`, the solve's key set only when it ran cold.
     ///
     /// port of UniPoolPairPriceEma.lendingTicks (UniPoolPairPriceEma.sol:544).
-    pub fn lending_ticks(
+    pub(super) fn lending_ticks(
         &self,
         reserve0: U256,
         reserve1: U256,

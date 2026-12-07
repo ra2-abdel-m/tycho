@@ -16,10 +16,10 @@ const PAUSE_SWAP: u64 = 1;
 
 /// What an accepted swap returns.
 #[derive(Clone, Debug)]
-pub struct SwapResult {
-    pub amount_out: U256,
+pub(in crate::evm::protocol::unipool_v3) struct SwapResult {
+    pub(in crate::evm::protocol::unipool_v3) amount_out: U256,
     /// The state after the swap, for the next one of the same transaction.
-    pub post: State,
+    pub(in crate::evm::protocol::unipool_v3) post: State,
 }
 
 impl State {
@@ -31,7 +31,7 @@ impl State {
     /// # Errors
     ///
     /// The pair's revert, or [`Revert::OutputNotHeld`].
-    pub fn swap_exact_in(
+    pub(in crate::evm::protocol::unipool_v3) fn swap_exact_in(
         &self,
         is_token0_out: bool,
         amount_in: u128,
@@ -47,7 +47,7 @@ impl State {
 
 impl Call<'_> {
     /// port of UniPoolPairUtils._requireNotPaused (UniPoolPairUtils.sol:73), for the swap's flag.
-    pub fn require_not_paused(&self) -> Result<()> {
+    pub(in crate::evm::protocol::unipool_v3) fn require_not_paused(&self) -> Result<()> {
         if self.s.pair.paused_mask & PAUSE_SWAP != 0 {
             return Err(Revert::UniPoolPairPaused(PAUSE_SWAP));
         }

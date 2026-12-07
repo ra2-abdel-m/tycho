@@ -19,7 +19,11 @@ use super::pair::{
 ///
 /// The pair's revert when it refuses to trade this way, [`Revert::OutputNotHeld`] when it holds
 /// nothing to pay out.
-pub fn marginal_price(state: &State, is_token0_out: bool, timestamp: u64) -> Result<(U256, u32)> {
+pub(super) fn marginal_price(
+    state: &State,
+    is_token0_out: bool,
+    timestamp: u64,
+) -> Result<(U256, u32)> {
     let (price, _) = state.call(timestamp, |x| {
         x.require_not_paused()?;
         x.stabilize_entry_fenced_out(is_token0_out)?;

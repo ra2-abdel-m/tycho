@@ -5,7 +5,7 @@ use core::fmt;
 
 /// The errors a swap can revert with, named as the contract names them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Revert {
+pub(in crate::evm::protocol::unipool_v3) enum Revert {
     // IUniPoolPairCore.sol
     /// The `pausedMask` bit that pauses the call.
     UniPoolPairPaused(u64),
@@ -42,13 +42,13 @@ pub enum Revert {
 }
 
 /// `Panic(0x01)`: a failed `assert`.
-pub const PANIC_ASSERT: u64 = 0x01;
+pub(super) const PANIC_ASSERT: u64 = 0x01;
 /// `Panic(0x11)`: a checked arithmetic over- or underflow.
-pub const PANIC_OVERFLOW: u64 = 0x11;
+pub(super) const PANIC_OVERFLOW: u64 = 0x11;
 /// `Panic(0x12)`: a division or modulo by zero.
-pub const PANIC_DIV_BY_ZERO: u64 = 0x12;
+pub(super) const PANIC_DIV_BY_ZERO: u64 = 0x12;
 /// `Panic(0x32)`: an array index out of bounds.
-pub const PANIC_ARRAY_INDEX: u64 = 0x32;
+pub(super) const PANIC_ARRAY_INDEX: u64 = 0x32;
 
 impl fmt::Display for Revert {
     /// The error as Solidity writes it: `Panic(17)`, `CryptoSwapInvalidInput()`.

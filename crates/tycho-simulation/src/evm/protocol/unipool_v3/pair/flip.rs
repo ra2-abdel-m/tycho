@@ -27,7 +27,7 @@ impl Call<'_> {
     /// fill. `(flipped, kept)`.
     ///
     /// port of UniPoolPairFlip.flipOnFill (UniPoolPairFlip.sol:323).
-    pub fn flip_on_fill(
+    pub(super) fn flip_on_fill(
         &mut self,
         bucket: &ExecBucket,
         is_token0_out: bool,
@@ -157,7 +157,7 @@ impl Call<'_> {
     /// The side's raw native-unit minimum position size (`minTokenAmount0` or `minTokenAmount1`).
     ///
     /// port of UniPoolPairLimitOrder._minTokenAmount (UniPoolPairLimitOrder.sol:709).
-    pub fn min_token_amount(&self, input_is_token0: bool) -> U256 {
+    fn min_token_amount(&self, input_is_token0: bool) -> U256 {
         let p = &self.s.pair;
         if input_is_token0 {
             p.min_token_amount0
