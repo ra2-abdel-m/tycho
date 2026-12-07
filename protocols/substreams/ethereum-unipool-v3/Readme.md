@@ -70,16 +70,20 @@ tick's own at every version (`owners.rs`): its cell's idle tokens and, for each 
 `tickVersion` and `execVersions` slots and its two bitmap words. The slots of an order bucket and of
 a loan's tick data sit at a version, and every write of one logs an event naming its tick:
 `OrderPlaced`, `OrderFilled`, `ExecBucketUpdated`, `ExecBucketPotUpdated`, `OutputOwedUpdated`,
-`ClosedSlotSettled` or `TickDataUpdated`. After each transaction of a pair, `map_protocol_changes`
-looks up the slots the transaction wrote, outside the `Storage` struct's own. A cell or
-`tickVersion` slot brings in its tick, an `execVersions` slot those of its two ticks that were
-named, a bitmap word the named ticks whose bit changed (a sweep clears the bit of a sub-bucket worth
-nothing without a log). The ticks the transaction's logs name are brought in when a naming event
-ever named them. Each tick brought in is read before and after, and its attribute changes are
-emitted. A tick's storage becomes nonzero only at an action that logs one of the four naming events:
-every write of the implementation to a tick mapping either names its tick or needs state of that
-tick that such an action created. The pairs' histories to 4 December 2026 hold no tick write before
-its tick was named.
+`ClosedSlotSettled` or `TickDataUpdated`. `ticks.rs` lists each function of the implementation that
+writes one, with the line of the event that follows the write in the same call. The pair's fallback
+delegates its view selectors to a satellite outside the implementation's source, which
+`UniPoolPair.sol:61-62` states implements only view and pure functions, so it writes none. After
+each transaction of a pair, `map_protocol_changes` looks up the slots the transaction wrote, outside
+the `Storage` struct's own. A cell or `tickVersion` slot brings in its tick, an `execVersions` slot
+those of its two ticks that were named, a bitmap word the named ticks whose bit changed (a sweep
+clears the bit of a sub-bucket worth nothing without a log, `UniPoolPairSweep.sol:995-998`, and a
+liquidation bumps a loan tick's version and clears its bit, `UniPoolPairLiquidate.sol:1831-1832`).
+The ticks the transaction's logs name are brought in when a naming event ever named them. Each tick
+brought in is read before and after, and its attribute changes are emitted. A tick's storage becomes
+nonzero only at an action that logs one of the four naming events: every write of the implementation
+to a tick mapping either names its tick or needs state of that tick that such an action created. The
+pairs' histories to 4 December 2026 hold no tick write before its tick was named.
 
 A transaction reads, each once, the slots of the `Storage` struct it wrote that hold scalars, the
 slot of `pausedMask`, the earlier value of each bitmap word it wrote and the slots of the ticks

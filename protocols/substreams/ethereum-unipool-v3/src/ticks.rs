@@ -3,8 +3,44 @@
 //! A tick holds storage only after one of these four events named it: an order placed, liquidity
 //! deposited, a loan taken or moved. Every other action is on a tick that holds storage already.
 //!
-//! Six more events name the tick of the order bucket or loan tick data they follow; every write of
-//! one logs one (`logged_tick`).
+//! Six more events name the tick of the order bucket or loan tick data they follow
+//! (`logged_tick`). A word of either sits at a version, so its slot cannot be traced back to its
+//! tick; instead, in the implementation's verified source (`lib.rs`), every write of one is
+//! followed, in the same call and with no return in between, by one of the six for the written
+//! word's `TickId`. The writers and their events:
+//!
+//! - an order placed, `_commit` (`UniPoolPairLimitOrder.sol:350-442`): `OrderPlaced` (`:441`,
+//!   `:515`);
+//! - a sub-bucket filled by a swap or `fillTick`, `_fillSubBucket`
+//!   (`UniPoolPairSweep.sol:1012-1110`): `OrderFilled` (`:1096-1098`), its two returns (`:1030`,
+//!   `:1033`) before any write and the rescale that may follow it (`:1102-1104`) in the same call;
+//! - a cell's pot booked by a deposit or a fill's flip, `_book` (`UniPoolPairFlip.sol:690-727`,
+//!   from `:168-169` and `:342`): `ExecBucketPotUpdated` or `ExecBucketUpdated` (`:725-726`), its
+//!   returns (`:698`, `:704`) before any bucket write;
+//! - a cell's pot redeemed, `_redeemPotLeg` and `_resetBucket` (`UniPoolPairFlip.sol:813-883`): the
+//!   same two (`:851-852`), its returns (`:823`, `:826`) before any write;
+//! - a resting order cancelled, `_removeResting` and `_resetIfEmpty`
+//!   (`UniPoolPairLimitOrderExit.sol:582-685`): `ExecBucketUpdated` (`:684`, `:479-483`);
+//! - a filled order's output drawn from its slot's pot, `_drawFilledSlices`
+//!   (`UniPoolPairLimitOrderExit.sol:960-966`, from `_settleFilledOutput`, `:912-942`):
+//!   `OutputOwedUpdated` on a collect (`:865`, `:932`), and the event of the exit that follows
+//!   otherwise, a cancel's (`:311`, `:328`, `:330`) or a closed slot's settle (`:432-433`);
+//! - a closed slot's claimant settled, `_noteClosedSlotSettled`
+//!   (`UniPoolPairLimitOrderExit.sol:1066-1079`): `ClosedSlotSettled` (`:1078`);
+//! - a borrow, `_createLoan` (`UniPoolPairBorrow.sol:259-331`): `TickDataUpdated` (`:330`);
+//! - a lend and an unlend of a loan's collateral, `_lend` and `_unlend`
+//!   (`UniPoolPairLend.sol:137-200`, `:208-302`): `TickDataUpdated` (`:198`, `:300`);
+//! - a repay, `_repayOne` (`UniPoolPairRepay.sol:144-362`): `TickDataUpdated` (`:361`), its return
+//!   (`:164`) before any write;
+//! - a loan moved, `_leaveTick` and `_joinTick` (`UniPoolPairMoveLoan.sol:158-171`, `:299-331`):
+//!   `TickDataUpdated` for both ticks (`:104-105`).
+//!
+//! Two tick writes are followed by none of the ten events, and both write only slots a tick owns at
+//! every version (`owners.rs`): a liquidation bumps the tick's version and clears its bitmap bit,
+//! leaving its data behind (`UniPoolPairLiquidate.sol:1824-1832`), and a sweep clears the bit of a
+//! sub-bucket worth nothing (`UniPoolPairSweep.sol:995-998`, `:1024-1030`). The pair's fallback
+//! delegates its view selectors to a satellite outside that source, which `UniPoolPair.sol:61-62`
+//! states implements only view and pure functions and so cannot write the pair's state.
 //!
 //! Decoded by position rather than through Abigen bindings: some carry a struct of more than 12
 //! fields, and Abigen derives `Debug` and `PartialEq` on tuples, which Rust implements up to 12.
