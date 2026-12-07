@@ -3,11 +3,13 @@
 //! A tick holds storage only after one of these four events named it: an order placed, liquidity
 //! deposited, a loan taken or moved. Every other action is on a tick that holds storage already.
 //!
-//! Six more events name the tick of the order bucket or loan tick data they follow
+//! Six more events name the tick of the order bucket or loan tick data written in their call
 //! (`logged_tick`). A word of either sits at a version, so its slot cannot be traced back to its
-//! tick; instead, in the implementation's verified source (`lib.rs`), every write of one is
-//! followed, in the same call and with no return in between, by an event naming its `TickId`:
-//! `OrderPlaced` for a placement, one of the six otherwise. The writers and their events:
+//! tick; instead, in the implementation's verified source (`lib.rs`), every write of one sits in
+//! the same call as an event naming its `TickId`, with no return between them: `OrderPlaced` for a
+//! placement, one of the six otherwise. The event follows the write, except that a fill's rescale
+//! writes right after the fill's `OrderFilled` (`UniPoolPairSweep.sol:1096-1104`). The writers and
+//! their events:
 //!
 //! - an order placed, `_commit` (`UniPoolPairLimitOrder.sol:350-442`): `OrderPlaced` (`:441`,
 //!   `:515`);
@@ -106,8 +108,8 @@ pub fn tick_of_log(log: &Log) -> Option<i32> {
 }
 
 /// The tick a log of the pair names, if it is one of the four events of [`tick_of_log`] or one of
-/// the six whose topic 1 is the `TickId` of the slot written before it: they follow every write of
-/// an order bucket or of a loan's tick data except a placement, which logs `OrderPlaced`.
+/// the six whose topic 1 is a `TickId`: every write of an order bucket or of a loan's tick data
+/// sits in the same call as `OrderPlaced` (a placement) or one of the six (module doc).
 pub fn logged_tick(log: &Log) -> Option<i32> {
     if let Some(tick) = tick_of_log(log) {
         return Some(tick);
