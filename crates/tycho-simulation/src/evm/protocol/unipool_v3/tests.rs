@@ -5,10 +5,11 @@
 //!   last two blocks are simulated on top of the chain's (`eth_simulateV1`): orders, loans and
 //!   liquidity, then only a transfer of USDT to the pair.
 //! - `assets/swaps.json`: transactions of one or more swaps and the pair's answer to each, its
-//!   output or its revert, on states of the pairs and states reached by real calls on a fork.
-//!   `after` is what the transaction left changed, `parked` and `solve` what it left in its
-//!   transient storage, `parked_before` what an earlier call of it left parked. Some transactions
-//!   come without `after`: their source recorded only the answers.
+//!   output or its revert, on states of the pairs and states reached by real calls on a fork. A
+//!   swap the pair refused at the caller's output floor carries that floor. `after` is what the
+//!   transaction left changed, `parked` and `solve` what it left in its transient storage,
+//!   `parked_before` what an earlier call of it left parked. Some transactions come without
+//!   `after`: their source recorded only the answers.
 //! - `assets/curve.json`: the deployed code's answers of the curve's and the pair's pure math, for
 //!   `pair/curve/tests.rs`.
 //!
@@ -206,8 +207,9 @@ struct Case {
 #[derive(Deserialize)]
 struct Transaction {
     timestamp: u64,
-    /// The side that comes out, the input, and the pair's answer.
-    swaps: Vec<(usize, String, String)>,
+    /// The side that comes out, the input, the pair's answer and, for a swap it refused at the
+    /// caller's output floor, that floor.
+    swaps: Vec<Swap>,
     after: Option<HashMap<String, Bytes>>,
     /// The sides the transaction left parked, in its transient storage, where recorded.
     parked: Option<[bool; 2]>,
@@ -218,6 +220,18 @@ struct Transaction {
     /// keccak256 the pair keeps), status, D and spot, or none.
     solve: Option<Vec<String>>,
 }
+
+#[derive(Deserialize)]
+struct Swap(usize, String, String, #[serde(default)] Option<String>);
+
+/// The refusals of the swap's entry and preamble, which the pair raises before its sweep: a swap it
+/// refused at the caller's output floor, checked right after the sweep, got past them.
+const BEFORE_THE_FLOOR: [&str; 4] = [
+    "UniPoolPairPaused(1)",
+    "UniPoolPairInvalidAmount()",
+    "UniPoolPairLiquidationParked()",
+    "UniPoolPairLiquidationUnpriceable()",
+];
 
 /// Sets the attributes of `values`, an empty one to zero.
 fn set(state: &mut State, values: &HashMap<String, Bytes>) {
@@ -262,9 +276,26 @@ fn test_swaps_match_the_chain() {
             }
             let mut state: Box<dyn ProtocolSim> = Box::new(start);
             state.apply_block(&BlockContext::new(0, transaction.timestamp));
-            for (side, amount_in, answer) in &transaction.swaps {
+            for Swap(side, amount_in, answer, floor) in &transaction.swaps {
                 let amount_in = BigUint::from_str(amount_in).unwrap();
-                match state.get_amount_out(amount_in, &tokens[1 - side], &tokens[*side]) {
+                let quote = state.get_amount_out(amount_in, &tokens[1 - side], &tokens[*side]);
+                if let Some(floor) = floor {
+                    // a refusal at the floor undoes the call: the swap leaves nothing
+                    assert_eq!(answer, "UniPoolPairInsufficientOutput()");
+                    match quote {
+                        Ok(quote) => {
+                            let floor = BigUint::from_str(floor).unwrap();
+                            assert!(quote.amount < floor, "{name}, transaction {i}");
+                        }
+                        refused => {
+                            let refusal = refusal(refused);
+                            let early = BEFORE_THE_FLOOR.contains(&refusal.as_str());
+                            assert!(!early, "{name}, transaction {i}: {refusal}");
+                        }
+                    }
+                    continue;
+                }
+                match quote {
                     Ok(quote) => {
                         assert_eq!(quote.amount.to_string(), *answer, "{name}, transaction {i}");
                         state = quote.new_state;
