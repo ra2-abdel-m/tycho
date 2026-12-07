@@ -16,6 +16,9 @@ pub type Word = [u8; 32];
 pub const STORAGE_MAIN: Word =
     hex!("437b3950e7479785ca551c4cb45c62a70cbd1a37f13845eeab0b7f480290cd00");
 
+/// The slots of the `Storage` struct itself: it ends with `surplusAdvance0/1` at slot 1100.
+pub const STORAGE_SLOTS: u64 = 1101;
+
 /// `Storage.token0` and `Storage.token1`, each a `TokenStorage`.
 pub const TOKEN_BASE: [u64; 2] = [22, 556];
 /// `Storage.flipCell`: `mapping(int24 => FlipCell)`.
@@ -206,6 +209,23 @@ pub fn main_slot(k: u64) -> Word {
     add(&STORAGE_MAIN, k)
 }
 
+/// Whether a slot is one of the `Storage` struct's own, `STORAGE_MAIN + k` with `k` under
+/// [`STORAGE_SLOTS`]: every scalar, the bitmaps' `top` and `mid` words, the `TokenStorage` scalars.
+/// No mapping entry is one, short of a keccak collision.
+pub fn is_struct_slot(slot: &Word) -> bool {
+    // slot - STORAGE_MAIN, wrapping at 2^256 as slot arithmetic does
+    let mut k = [0u8; 32];
+    let mut borrow = 0;
+    for i in (0..32).rev() {
+        let difference = i16::from(slot[i]) - i16::from(STORAGE_MAIN[i]) - borrow;
+        borrow = i16::from(difference < 0);
+        k[i] = difference.rem_euclid(256) as u8;
+    }
+    let mut low = [0u8; 8];
+    low.copy_from_slice(&k[24..]);
+    k[..24].iter().all(|b| *b == 0) && u64::from_be_bytes(low) < STORAGE_SLOTS
+}
+
 /// The first slot of side `side`'s `TokenStorage`.
 pub fn token_slot(side: usize, k: u64) -> Word {
     add(&STORAGE_MAIN, TOKEN_BASE[side] + k)
@@ -248,6 +268,14 @@ pub fn tick_id(tick: i32, version: &Word) -> Word {
 /// `index >> 8`, its bit `index & 0xff`.
 pub fn bitmap_index(tick: i32) -> u32 {
     (0x0080_7fff_i64 - i64::from(tick)).rem_euclid(1 << 24) as u32
+}
+
+/// The tick of bit `bit` of bitmap word `word`, the inverse of [`bitmap_index`]:
+/// `(0x807fff - (256 * word + bit)) mod 2^24`, sign-extended from 24 bits.
+pub fn tick_of_bit(word: u32, bit: u32) -> i32 {
+    let index = 256 * i64::from(word) + i64::from(bit);
+    let tick = (0x0080_7fff_i64 - index).rem_euclid(1 << 24);
+    (if tick >= 1 << 23 { tick - (1 << 24) } else { tick }) as i32
 }
 
 /// Whether bit `bit` (0 = least significant) of a word is set.
@@ -302,5 +330,58 @@ mod tests {
         assert_eq!(out[30], 0);
         assert_eq!(out[31], 0);
         assert_eq!(add(&[0xff; 32], 1), [0u8; 32]);
+    }
+
+    /// The bitmap's first and last index (ticks -8355841 and -8355840), the grid's ends and the
+    /// ticks around 0 come back from their word and bit.
+    #[test]
+    fn test_tick_of_bit_inverts_bitmap_index() {
+        for tick in [-(1 << 23), -8355841, -8355840, -49, -1, 0, 1, 451, 40000, (1 << 23) - 1] {
+            let index = bitmap_index(tick);
+            assert_eq!(tick_of_bit(index >> 8, index & 0xff), tick, "{tick}");
+        }
+        assert_eq!(bitmap_index(-8355841), 0);
+        assert_eq!(bitmap_index(-8355840), (1 << 24) - 1);
+    }
+
+    /// Every scalar sits in the struct, as do the bitmaps' `top` and `mid` words and its last slot;
+    /// the slot after it, and no slot of a tick at any of a few versions, is one of its own.
+    #[test]
+    fn test_struct_slots_hold_every_scalar_and_no_tick_slot() {
+        use crate::state::{scalar_slots, tick_slots, Slots};
+
+        /// Storage where every word is `[byte; 32]`.
+        struct Filled(u8);
+        impl Slots for Filled {
+            fn word(&self, _slot: &Word) -> Word {
+                [self.0; 32]
+            }
+        }
+
+        assert!(scalar_slots()
+            .keys()
+            .all(is_struct_slot));
+        for side in 0..2 {
+            for base in [TOKEN_TICK_BITMAP, TOKEN_EXEC_BITMAP] {
+                assert!(is_struct_slot(&token_slot(side, base + 1)));
+                assert!(is_struct_slot(&token_slot(side, base + 257)));
+            }
+        }
+        assert!(is_struct_slot(&main_slot(STORAGE_SLOTS - 1)));
+        assert!(!is_struct_slot(&main_slot(STORAGE_SLOTS)));
+        assert!(!is_struct_slot(&add(&STORAGE_MAIN, u64::MAX)));
+        let mut below = STORAGE_MAIN;
+        below[31] = 0xff;
+        below[30] -= 1;
+        assert!(!is_struct_slot(&below));
+        for tick in [-(1 << 23), -49, 0, 451, 40000, (1 << 23) - 1] {
+            // buckets and tick data at version 0, at the versions a word of 0x10 bytes holds, at
+            // the largest
+            for storage in [Filled(0), Filled(0x10), Filled(0xff)] {
+                assert!(!tick_slots(&storage, tick)
+                    .iter()
+                    .any(is_struct_slot));
+            }
+        }
     }
 }

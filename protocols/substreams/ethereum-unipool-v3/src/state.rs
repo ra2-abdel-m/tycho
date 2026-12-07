@@ -74,15 +74,15 @@ fn words(s: &impl Slots, base: &Word, n: u64) -> Vec<Word> {
         .collect()
 }
 
-/// Where a tick's state lives, for one side.
-struct SideSlots {
-    versions: Word,
-    exec_map: Word,
-    loan_map: Word,
-    tick_version: Word,
+/// Where a tick's state lives, for one side: the slots that are the tick's own at every version.
+pub(crate) struct SideSlots {
+    pub(crate) versions: Word,
+    pub(crate) exec_map: Word,
+    pub(crate) loan_map: Word,
+    pub(crate) tick_version: Word,
 }
 
-fn side_slots(side: usize, tick: i32) -> SideSlots {
+pub(crate) fn side_slots(side: usize, tick: i32) -> SideSlots {
     let word_key = uint_key(u64::from(bitmap_index(tick) >> 8));
     SideSlots {
         versions: mapping_slot(
@@ -99,7 +99,7 @@ fn side_slots(side: usize, tick: i32) -> SideSlots {
 }
 
 /// The slot of the cell's idle tokens.
-fn cell_slot(tick: i32) -> Word {
+pub(crate) fn cell_slot(tick: i32) -> Word {
     add(&mapping_slot(&int_key(i64::from(tick)), &main_slot(FLIP_CELL)), CELL_IDLE)
 }
 
@@ -165,7 +165,7 @@ fn loan(s: &impl Slots, side: usize, tick: i32) -> Option<Attrs> {
 
 /// Every slot whose value a tick's attributes depend on, its buckets and data at the versions
 /// `s` holds: a transaction that writes none of them leaves the tick's attributes as they were.
-fn tick_slots(s: &impl Slots, tick: i32) -> Vec<Word> {
+pub(crate) fn tick_slots(s: &impl Slots, tick: i32) -> Vec<Word> {
     let mut out = vec![cell_slot(tick)];
     for side in 0..2 {
         let slots = side_slots(side, tick);
@@ -237,8 +237,9 @@ fn swap_paused(s: &impl Slots) -> bool {
 }
 
 /// The attribute changes of one transaction of a pair: `writes` are the last values of the slots
-/// it wrote, `before` the storage before it, `ticks` the pair's index. At the pair's creation,
-/// `created`, every scalar is created.
+/// it wrote, `before` the storage before it, `ticks` the ticks the transaction may have written:
+/// any superset of them gives the same changes, as each is checked against its slots. At the
+/// pair's creation, `created`, every scalar is created.
 pub fn pair_tx_changes(
     before: &impl Slots,
     writes: &HashMap<Word, Word>,

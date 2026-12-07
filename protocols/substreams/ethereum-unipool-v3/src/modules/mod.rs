@@ -59,6 +59,16 @@ pub fn slot_key(pair: &[u8], slot: &[u8]) -> String {
     format!("{}{}", hex::encode(pair), hex::encode(slot))
 }
 
+/// The store key of the marker that a naming event of the pair named `tick` (`store_pair_slots`).
+pub fn named_key(pair: &[u8], tick: i32) -> String {
+    format!("{}:t{tick}", hex::encode(pair))
+}
+
+/// The store key of the owner of one pair slot, one of a named tick's own (`owners.rs`).
+pub fn owner_key(pair: &[u8], slot: &[u8]) -> String {
+    format!("{}:o{}", hex::encode(pair), hex::encode(slot))
+}
+
 /// The tick index's keys: a pair's regions (`tick >> 16`), a region's shards (`tick >> 8`), a
 /// shard's ticks. Every list holds at most 256 entries.
 pub fn regions_key(pair: &[u8]) -> String {

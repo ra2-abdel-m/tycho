@@ -16,6 +16,7 @@
 pub mod abi;
 pub mod layout;
 pub mod modules;
+pub mod owners;
 pub mod pb;
 pub mod state;
 pub mod ticks;
