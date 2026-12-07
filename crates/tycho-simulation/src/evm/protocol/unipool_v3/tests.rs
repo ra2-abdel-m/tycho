@@ -585,9 +585,12 @@ async fn test_curve_mid_ramp_matches_the_pair(
 }
 
 /// `UniPoolPairRamp._currentAGamma` as the deployed library answers it one second into a ramp of
-/// ten, `ann` going up and `gamma` down: each rounds down.
+/// ten, `ann` going up and `gamma` down. `ann`'s step divides exactly, 28931070 / 10, so one unit
+/// less in its product moves `ann`; `gamma`'s step drops a remainder of 9, 28422972455859 / 10, so
+/// `gamma` stays above the exact line (26021424492889, not 26021424492888.1) and one unit more in
+/// its product moves it.
 #[test]
-fn test_a_ramp_rounds_down_both_ways() {
+fn test_a_ramp_truncates_gammas_step_and_keeps_anns_exact() {
     let mut state = State::default();
     let pair = &mut state.pair;
     (pair.initial_ann, pair.initial_gamma, pair.initial_a_gamma_time) =
