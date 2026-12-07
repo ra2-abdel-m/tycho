@@ -19,6 +19,7 @@ use std::{
     str::FromStr,
 };
 
+use alloy::primitives::keccak256;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
 use rstest::rstest;
@@ -213,8 +214,8 @@ struct Transaction {
     /// The sides the transaction had parked before these swaps (an earlier call of the same
     /// transaction), where it had.
     parked_before: Option<[bool; 2]>,
-    /// The solve of the curve its transient storage held after it, where recorded: its status, D
-    /// and spot, or none.
+    /// The solve of the curve its transient storage held after it, where recorded: its key (the
+    /// keccak256 the pair keeps), status, D and spot, or none.
     solve: Option<Vec<String>>,
 }
 
@@ -290,7 +291,11 @@ fn test_swaps_match_the_chain() {
                     .tx
                     .spot_cache
                     .map(|c| {
+                        let key = [c.key.value0, c.key.value1, c.key.ann, c.key.gamma]
+                            .map(|word| word.to_be_bytes::<32>())
+                            .concat();
                         vec![
+                            keccak256(key).to_string(),
                             format!("{:?}", c.status),
                             c.d.to_string(),
                             c.live_spot_wad.to_string(),
