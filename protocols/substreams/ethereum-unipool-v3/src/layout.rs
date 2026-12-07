@@ -277,7 +277,7 @@ mod tests {
 
     /// Every field fits its slot, and no two fields of a slot overlap.
     #[test]
-    fn fields_fit_their_slots() {
+    fn test_fields_fit_their_slots() {
         for fields in [PAIR_FIELDS, TOKEN_FIELDS, BUCKET_FIELDS, TICK_DATA_FIELDS, CELL_FIELDS] {
             for a in fields {
                 assert!(a.offset + a.bytes <= 32, "{}", a.attr);
@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn slot_arithmetic_carries() {
+    fn test_slot_arithmetic_carries() {
         let mut base = [0u8; 32];
         base[31] = 0xff;
         base[30] = 0xff;

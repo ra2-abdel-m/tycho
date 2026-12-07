@@ -54,14 +54,30 @@ recomputes the slots of every indexed tick: a tick one of whose slots the transa
 before and after, and its attribute changes emitted. A tick's storage becomes nonzero only at an
 action that logs one of the four events of `ticks.rs`.
 
+That scan costs each transaction of a pair 4 store reads and 15 hashed slots per tick of its index,
+and the index only grows. Counted by a build that reports its reads, streamed from a Substreams
+endpoint (Ethereum blocks 26527061 to 26553140, Arbitrum 529160823 to 529164430), and over the
+three pairs' histories to 4 December 2026: USDC/USDT's index holds 17 ticks and the Arbitrum pairs'
+none, so a USDC/USDT transaction that writes no tick reads 71 keys, 68 of them for the scan. A
+transaction that writes many ticks reads up to 1676, for the ticks it wrote.
+
 ## Balances
 
 The component balance of each token is the pair's `balanceOf`: the pair reads it in a swap (the
 walls' delivery budgets, `UniPoolPairClaim.sol:32-33`). It follows every `Transfer` of the token
 from or to the pair, and WETH's `Deposit` and `Withdrawal`, through
 `tycho_substreams::balances::extract_balance_deltas_from_tx`. Every transaction of a block is read,
-since a plain transfer to the pair moves its `balanceOf` without calling it; the pair lookups are
-cached per block.
+since a plain transfer to the pair moves its `balanceOf` without calling it. A log's token is
+checked first, against the pairs' tokens (the `token:` keys of `store_pairs`), and only a log of
+one of them looks its holders up as pairs; both lookups are cached per block. A transfer from the
+pair to itself, which anyone can make with `transferFrom(pair, pair, 0)`, is one delta of zero: the
+balance store refuses two deltas of a pair and token at one log.
+
+The store reads per block, each a host call, counted by a build that reports them, streamed from a
+Substreams endpoint (the deltas it emits unchanged): on Ethereum, blocks 26527061 to 26529060, a
+block read 588 keys on average (median 470, at most 11025) when every holder was looked up, and now
+reads 333 on average (51 tokens and 282 holders; median 323, at most 1536); on Arbitrum, blocks
+529160823 to 529168822, 8.7 on average (at most 378) then 4.2 (at most 160).
 
 What would move a balance without such a log, not handled: a token that rebases or charges a fee
 on transfer (USDC, USDT, WETH, USD₮0 and EV do neither today); Ethereum USDT's `destroyBlackFunds`,
@@ -69,6 +85,14 @@ which empties a blacklisted address without a `Transfer` (USDT then refuses the 
 too); a transfer to the pair's address before its creation (the pair is created with CREATE2 at a
 predictable address). The three pairs indexed so far match their `balanceOf` at every block of their
 histories.
+
+A transfer earlier in the creation block is counted, as the modules read the pair store as of the
+end of the block; one in an earlier block is not, and the pair would then start with a balance under
+its `balanceOf`, which quotes paying from its balance could feel. The package does not seed balances
+from `balanceOf` at creation: that is an RPC call from the module, which the native tests cannot
+replay, and a seed read after the creation block would need that block's own deltas of the pair
+dropped. Creating pairs is gated by the factory's `PAIR_CREATOR_ROLE`, whose holder can check that
+the predicted address holds nothing.
 
 ## Pauses
 

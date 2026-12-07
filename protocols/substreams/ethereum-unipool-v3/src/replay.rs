@@ -26,7 +26,7 @@ use crate::{
         map_protocol_changes::{block_changes, to_word, Reads},
         map_tick_index::tick_index,
         map_upgrades::upgrades,
-        pair_key, seen_keys, slot_key,
+        pair_key, seen_keys, slot_key, token_key,
     },
     pb::unipool::v3::Pair,
 };
@@ -212,6 +212,11 @@ impl Engine {
             assert!(known.is_none(), "created twice");
             self.pairs
                 .insert(index_key(pair.index), pair.clone());
+            for token in [&pair.token0, &pair.token1] {
+                self.pairs
+                    .entry(token_key(token))
+                    .or_insert_with(|| pair.clone());
+            }
         }
         let txs = pair_txs(block, |address| {
             self.pairs
@@ -239,12 +244,19 @@ impl Engine {
                 .or_default()
                 .push(entry.item);
         }
-        let deltas = balance_deltas(block, |holder| {
-            self.pairs
-                .get(&pair_key(holder))
-                .cloned()
-                .map(pair_tokens)
-        });
+        let deltas = balance_deltas(
+            block,
+            |token| {
+                self.pairs
+                    .contains_key(&token_key(token))
+            },
+            |holder| {
+                self.pairs
+                    .get(&pair_key(holder))
+                    .cloned()
+                    .map(pair_tokens)
+            },
+        );
         let mut store_deltas = Vec::new();
         for delta in &deltas.balance_deltas {
             let id = String::from_utf8(delta.component_id.clone()).unwrap();
@@ -332,13 +344,13 @@ fn replay(history: &str) {
 /// USDC/USDT: created paused, unpaused, ten swaps in both directions, two of them filling orders
 /// that flip to the other side, a limit order, liquidity added three ways and settings changed.
 #[test]
-fn ethereum_history_matches_the_chain() {
+fn test_ethereum_history_matches_the_chain() {
     replay(include_str!("../tests/fixtures/ethereum.json"));
 }
 
 /// USD₮0/WETH and EV/WETH: created paused, unpaused, swapped and given donations that move the
 /// price.
 #[test]
-fn arbitrum_history_matches_the_chain() {
+fn test_arbitrum_history_matches_the_chain() {
     replay(include_str!("../tests/fixtures/arbitrum.json"));
 }

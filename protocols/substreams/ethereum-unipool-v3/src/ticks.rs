@@ -49,7 +49,7 @@ mod tests {
     /// The topics are the keccak of the events' signatures in the ABI of the deployed
     /// implementation `0xe9a6bec51b484f5eb55b0528616e4378fa3080d7`.
     #[test]
-    fn topics_match_the_signatures() {
+    fn test_topics_match_the_signatures() {
         for (signature, topic0) in [
             ("OrderPlaced(address,uint256,(bool,bool,uint256,uint256,uint128,uint256,uint256,uint256,uint256,uint128,uint128,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256))", ORDER_PLACED),
             ("LiquidityDeposited(address,int24,uint128,uint128,uint128,uint128,uint64,uint128,uint128,uint128)", LIQUIDITY_DEPOSITED),
@@ -68,7 +68,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_tick_of_each_event() {
+    fn test_reads_the_tick_of_each_event() {
         let data = [[1, 0, 1], [0, 0, 7], [0xff, 0xff, 0xcf]].map(|tick| tick_id(tick, 9));
         let data = data.concat();
         let mut topics = vec![vec![0; 32]; 3];

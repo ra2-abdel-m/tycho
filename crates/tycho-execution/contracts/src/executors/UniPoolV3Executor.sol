@@ -5,8 +5,8 @@ import {IExecutor} from "@interfaces/IExecutor.sol";
 import {TransferManager} from "../TransferManager.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
-/// @dev The UniPool V3 pair's swap entry and token getter (implementation
-/// 0xe9a6bec51b484f5eb55b0528616e4378fa3080d7, behind the factory's beacon).
+/// @dev The UniPool V3 pair's swap entry and token getter. Pairs are beacon proxies the factory
+/// creates: `getTransferData` asks the factory's `isPair` before reading a pair's tokens.
 interface IUniPoolV3Pair {
     struct SwapParams {
         uint128 amountIn;
@@ -36,10 +36,11 @@ error UniPoolV3Executor__ZeroFactory();
 /// `transferFrom`: the router (which delegatecalls this executor) declares no
 /// `IUniPoolSwapCallback`, so the pair never calls back, and a balance pushed before the call is
 /// not counted (the pair measures its balance around its own pull). Hence `ProtocolWillDebit`.
-/// Swap data: `[pair: 20][isToken0Out: 1][kStar: 2]`. `kStar` is the pair's hint (the walls the
-/// swap fills); it changes the gas, never the output nor the state, and 0 asks the pair to search.
+/// Swap data: `[pair: 20][isToken0Out: 1][kStar: 2]`. `kStar` is the pair's hint (the number of
+/// its on-chain orders the swap fills); it changes the gas, never the output nor the state, and 0
+/// asks the pair to search.
 contract UniPoolV3Executor is IExecutor {
-    uint256 internal constant DATA_LENGTH = 23;
+    uint256 private constant _DATA_LENGTH = 23;
 
     /// @notice The factory whose pairs this executor swaps through.
     address public immutable factory;
@@ -108,7 +109,7 @@ contract UniPoolV3Executor is IExecutor {
         pure
         returns (address pair, bool isToken0Out, uint16 kStar)
     {
-        if (data.length != DATA_LENGTH) {
+        if (data.length != _DATA_LENGTH) {
             revert UniPoolV3Executor__InvalidDataLength();
         }
         pair = address(bytes20(data[0:20]));

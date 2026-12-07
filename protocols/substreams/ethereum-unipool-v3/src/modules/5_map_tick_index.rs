@@ -52,7 +52,7 @@ mod tests {
     /// Two ticks named in this block, one of them twice and in a region an earlier block named:
     /// each new tick, shard and region is appended once, the old region not again.
     #[test]
-    fn appends_each_new_entry_once() {
+    fn test_appends_each_new_entry_once() {
         let pair = vec![0x11; 20];
         let tx = |ticks: Vec<i32>| PairTx {
             pair: pair.clone(),

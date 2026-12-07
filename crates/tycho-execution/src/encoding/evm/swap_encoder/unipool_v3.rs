@@ -26,9 +26,14 @@ pub struct UniPoolV3SwapEncoder {
 impl SwapEncoder for UniPoolV3SwapEncoder {
     fn new(
         executor_address: Bytes,
-        _chain: Chain,
+        chain: Chain,
         _config: Option<HashMap<String, String>>,
     ) -> Result<Self, EncodingError> {
+        if !matches!(chain, Chain::Ethereum | Chain::Arbitrum) {
+            return Err(EncodingError::FatalError(
+                "UniPool V3 swaps are only supported on Ethereum and Arbitrum".to_string(),
+            ));
+        }
         Ok(Self { executor_address })
     }
 
@@ -93,7 +98,7 @@ mod tests {
     use tycho_common::models::protocol::ProtocolComponent;
 
     use super::*;
-    use crate::encoding::models::default_token;
+    use crate::encoding::{evm::utils::write_calldata_to_file, models::default_token};
 
     const PAIR: &str = "0x61e35fabdd47d136d8684aa7886c435979c5a5f9";
     const USDC: &str = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -125,31 +130,47 @@ mod tests {
             .encode_swap(swap, &context)
     }
 
+    /// `UniPoolV3.t.sol` decodes the bytes written here with the executor.
     #[test]
-    fn encodes_token0_out_without_hint() {
-        assert_eq!(
-            encode(encode_swap(&swap(USDT, USDC)).unwrap()),
-            concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "01", "0000")
-        );
+    fn test_unipool_v3_encodes_token0_out_without_hint() {
+        let hex_swap = encode(encode_swap(&swap(USDT, USDC)).unwrap());
+        assert_eq!(hex_swap, concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "01", "0000"));
+        write_calldata_to_file("test_encode_unipool_v3_token0_out", &hex_swap);
+    }
+
+    /// `UniPoolV3.t.sol` decodes the bytes written here with the executor.
+    #[test]
+    fn test_unipool_v3_encodes_token1_out_with_hint() {
+        let swap = swap(USDC, USDT).with_user_data(Bytes::from(vec![0x01, 0x03]));
+        let hex_swap = encode(encode_swap(&swap).unwrap());
+        assert_eq!(hex_swap, concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "00", "0103"));
+        write_calldata_to_file("test_encode_unipool_v3_token1_out_with_hint", &hex_swap);
     }
 
     #[test]
-    fn encodes_token1_out_with_hint() {
-        let swap = swap(USDC, USDT).with_user_data(Bytes::from(vec![0x00, 0x03]));
-        assert_eq!(
-            encode(encode_swap(&swap).unwrap()),
-            concat!("61e35fabdd47d136d8684aa7886c435979c5a5f9", "00", "0003")
-        );
-    }
-
-    #[test]
-    fn refuses_a_token_the_pair_does_not_trade() {
+    fn test_unipool_v3_refuses_a_token_the_pair_does_not_trade() {
         let weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
         assert!(matches!(encode_swap(&swap(USDC, weth)), Err(EncodingError::InvalidInput(_))));
     }
 
     #[test]
-    fn refuses_a_hint_that_is_not_two_bytes() {
+    fn test_unipool_v3_encoder_refuses_other_chains() {
+        for chain in [Chain::Ethereum, Chain::Arbitrum] {
+            assert!(UniPoolV3SwapEncoder::new(Bytes::zero(20), chain, None).is_ok(), "{chain}");
+        }
+        for chain in [Chain::Base, Chain::Bsc, Chain::Unichain, Chain::Polygon, Chain::Elysium] {
+            assert!(
+                matches!(
+                    UniPoolV3SwapEncoder::new(Bytes::zero(20), chain, None),
+                    Err(EncodingError::FatalError(_))
+                ),
+                "{chain}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_unipool_v3_refuses_a_hint_that_is_not_two_bytes() {
         for data in [vec![], vec![0x03], vec![0x00, 0x00, 0x03]] {
             let len = data.len();
             let swap = swap(USDC, USDT).with_user_data(Bytes::from(data));

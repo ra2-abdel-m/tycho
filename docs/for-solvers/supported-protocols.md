@@ -42,7 +42,6 @@ Currently, Tycho supports the following protocols:
 <tr><td><code>sky</code></td><td>Native (<code>SkyState</code>)</td><td>-</td><td>Ethereum</td><td></td></tr>
 <tr><td><code>lido_v4</code></td><td>Native (<code>LidoV4State</code>)</td><td>-</td><td>Ethereum</td><td></td></tr>
 <tr><td><code>etherfi</code></td><td>Native (<code>EtherfiState</code>)</td><td>-</td><td>Ethereum</td><td></td></tr>
-<tr><td><code>unipool_v3</code></td><td>Native (<code>UniPoolV3State</code>)</td><td>100 μs (0.1 ms)</td><td>Ethereum, Arbitrum</td><td></td></tr>
 <tr><td><code>lunarbase</code></td><td>Native (<code>LunarBaseState</code>)</td><td>-</td><td>Base, BSC</td><td>The venue's maker sets the pool price. While the maker does not refresh it, the pool reports a stale price and quotes fail.</td></tr>
 </tbody>
 </table>
@@ -92,7 +91,6 @@ fn register_exchanges(
                 .exchange::<EtherfiState>("etherfi", tvl_filter.clone(), None)
                 .exchange::<AeroBasicState>("aero_basic", tvl_filter.clone(), None)
                 .exchange::<AerodromeSlipstreamsState>("aero_cl", tvl_filter.clone(), None)
-                .exchange::<UniPoolV3State>("unipool_v3", tvl_filter.clone(), None)
         }
         Chain::Base => {
             builder = builder
@@ -124,7 +122,6 @@ fn register_exchanges(
                 .exchange::<UniswapV3State>("pancakeswap_v3", tvl_filter.clone(), None)
                 .exchange::<AeroBasicState>("aero_basic", tvl_filter.clone(), None)
                 .exchange::<AerodromeSlipstreamsState>("aero_cl", tvl_filter.clone(), None)
-                .exchange::<UniPoolV3State>("unipool_v3", tvl_filter.clone(), None)
         }
         Chain::Bsc => {
             builder = builder
