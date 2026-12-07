@@ -822,9 +822,10 @@ impl TestRunner {
     }
 
     /// Strict full mode on one update: runs the ladder and the declared limits' checks, executes
-    /// at the update's block, and records every check at that block. Returns whether a check
-    /// failed and whether the swaps were executed; a failed update is logged, naming its checks,
-    /// and appended to `report`.
+    /// on the update's block state, in the next block's context for a protocol
+    /// [`executes_in_next_block`] lists, and records every check at that block. Returns whether a
+    /// check failed and whether the swaps were executed; a failed update is logged, naming its
+    /// checks, and appended to `report`.
     ///
     /// At a block the node does not serve, the update is judged from the simulation alone, with
     /// `exec.ladder` not run. Executions that cannot be simulated fail every check that needs them,
