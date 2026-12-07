@@ -182,14 +182,18 @@ impl ProtocolSim for UniPoolV3State {
         Ok((amount_in.into(), u256_to_biguint(amount_out)))
     }
 
-    /// `TradeLimitPrice`: an input the pair takes whose rate (`amount_out / amount_in`, decimals
-    /// applied) is at least the limit and whose successor's is not, the successor being refused or
-    /// under the limit; or the `get_limits` input, when it clears the limit. It need not be the
-    /// largest input that clears: the rate is a sawtooth of integer rounding, and a pair refuses
-    /// holes of inputs (`limits`). The crate's generic search assumes every input under the limits
-    /// taken, and fails on the first refused one it asks; here `edge_below` searches from the
-    /// `get_limits` input on "taken, at a rate at least the limit". A zero swap when the search
-    /// finds no input that clears. `tolerance`, `min_amount_in` and `max_amount_in` are ignored.
+    /// `TradeLimitPrice`: an input the pair takes, from `min_amount_in` (1 without one) to the top
+    /// (the `get_limits` input, or `max_amount_in` when it is smaller), whose rate (`amount_out /
+    /// amount_in`, decimals applied) is at least the limit and whose successor's is not, the
+    /// successor being refused or under the limit; or the top, when it clears the limit. It need
+    /// not be the largest input that clears: the rate is a sawtooth of integer rounding, and a pair
+    /// refuses holes of inputs (`limits`). The crate's generic search assumes every input under the
+    /// limits taken, and fails on the first refused one it asks; here `edge_below` searches from
+    /// the top down to `min_amount_in` on "taken, at a rate at least the limit". A zero swap when
+    /// it finds no such input or `min_amount_in` is above the top. `tolerance` lets a search stop
+    /// early at a rate above the limit; this one always goes on to an edge, so every tolerance gets
+    /// the same answer. A negative or non-finite `tolerance`, or a `min_amount_in` above
+    /// `max_amount_in`, is refused with `InvalidInput`.
     ///
     /// `PoolTargetPrice` is refused with `InvalidInput`: a pair can quote the next swap of a
     /// transaction above what it quoted before the first (orders, cells and the transaction's
@@ -197,12 +201,28 @@ impl ProtocolSim for UniPoolV3State {
     /// is the one that moves it to a target.
     fn query_pool_swap(&self, params: &QueryPoolSwapParams) -> Result<PoolSwap, SimulationError> {
         let (token_in, token_out) = (params.token_in(), params.token_out());
-        let limit = match params.swap_constraint() {
-            SwapConstraint::TradeLimitPrice { limit, .. } => limit,
+        let (limit, tolerance, min_amount_in, max_amount_in) = match params.swap_constraint() {
+            SwapConstraint::TradeLimitPrice { limit, tolerance, min_amount_in, max_amount_in } => {
+                (limit, *tolerance, min_amount_in, max_amount_in)
+            }
             SwapConstraint::PoolTargetPrice { .. } => {
                 return Err(SimulationError::InvalidInput(TARGET_PRICE_REFUSED.into(), None))
             }
         };
+        if !tolerance.is_finite() || tolerance < 0.0 {
+            return Err(SimulationError::InvalidInput(
+                format!("tolerance {tolerance} is not a finite fraction of at least 0"),
+                None,
+            ));
+        }
+        if let (Some(min), Some(max)) = (min_amount_in, max_amount_in) {
+            if min > max {
+                return Err(SimulationError::InvalidInput(
+                    format!("min_amount_in {min} is above max_amount_in {max}"),
+                    None,
+                ));
+            }
+        }
         let limit = price_to_f64_with_decimals(limit, token_in.decimals, token_out.decimals)?;
         self.require_known_implementation()?;
         let is_token0_out = self.is_token0_out(&token_in.address, &token_out.address)?;
@@ -223,10 +243,24 @@ impl ProtocolSim for UniPoolV3State {
                 })
             })
         };
-        let Some(amount_in) = max_input(|amount_in| swap(amount_in).is_ok())
-            .and_then(|max_in| edge_below(max_in, clears))
+        let zero = || PoolSwap::new(BigUint::ZERO, BigUint::ZERO, self.clone_box(), None);
+        let Some(limits_in) = max_input(|amount_in| swap(amount_in).is_ok()) else {
+            return Ok(zero());
+        };
+        // a maximum past `uint128` bounds no input, a minimum past it leaves none; the pair
+        // refuses an input of 0
+        let top = max_amount_in
+            .as_ref()
+            .and_then(|max| u128::try_from(max).ok())
+            .map_or(limits_in, |max| max.min(limits_in));
+        let Ok(floor) = min_amount_in
+            .as_ref()
+            .map_or(Ok(1), |min| u128::try_from(min).map(|min| min.max(1)))
         else {
-            return Ok(PoolSwap::new(BigUint::ZERO, BigUint::ZERO, self.clone_box(), None));
+            return Ok(zero());
+        };
+        let Some(amount_in) = edge_below(floor, top, clears) else {
+            return Ok(zero());
         };
         let quote = self.get_amount_out(BigUint::from(amount_in), token_in, token_out)?;
         Ok(PoolSwap::new(BigUint::from(amount_in), quote.amount, quote.new_state, None))

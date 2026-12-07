@@ -1070,6 +1070,85 @@ async fn test_trade_limit_price_ends_at_an_input_the_pair_takes() {
     }
 }
 
+/// `TradeLimitPrice` answers from `min_amount_in` to the smaller of `max_amount_in` and the limits'
+/// input, the same for every tolerance: under a maximum the limit clears at, that maximum; from a
+/// minimum, an input the search finds from there, or a zero swap when it finds none or the
+/// minimum is above the limits' input. A maximum past `uint128` bounds nothing and a minimum past
+/// it leaves nothing. A negative or non-finite tolerance and a minimum above the maximum are
+/// refused.
+#[tokio::test]
+async fn test_trade_limit_price_keeps_to_its_bounds() {
+    let state = streamed(EV_WETH, 529164429).await;
+    let [ev, weth] = tokens(&state);
+    for (token_in, token_out) in [(&ev, &weth), (&weth, &ev)] {
+        let quote = |amount: u128| {
+            state
+                .get_amount_out(BigUint::from(amount), token_in, token_out)
+                .ok()
+                .map(|quote| quote.amount)
+        };
+        let rate = |amount: u128, out: &BigUint| {
+            let (amount, out) = (amount.to_f64().unwrap(), out.to_f64().unwrap());
+            calculate_trade_price(amount, out, token_in.decimals, token_out.decimals)
+        };
+        let spot = state
+            .spot_price(token_in, token_out)
+            .unwrap();
+        let (max_in, max_out) = limits(&state, token_in, token_out);
+        let max_in = max_in.to_u128().unwrap();
+        let (limit, read) =
+            trade_limit(spot - (spot - rate(max_in, &max_out)) * 0.5, token_in, token_out);
+        let clears = |amount: u128| quote(amount).is_some_and(|out| rate(amount, &out) >= read);
+        let ask = |tolerance: f64, bounds: (Option<u128>, Option<u128>)| {
+            let bounds = (bounds.0.map(BigUint::from), bounds.1.map(BigUint::from));
+            query_trade_limit(&state, (token_in, token_out), &limit, tolerance, bounds)
+        };
+        // an input from `floor` to `top` the pair takes at the limit or better, the top or one
+        // whose successor does not clear it
+        let edge = |swap: PoolSwap, floor: u128, top: u128| {
+            let amount = swap.amount_in().to_u128().unwrap();
+            assert!((floor..=top).contains(&amount), "{amount} not in {floor}..={top}");
+            assert_eq!(Some(swap.amount_out().clone()), quote(amount), "{amount}");
+            assert!(clears(amount) && (amount == top || !clears(amount + 1)), "{amount}");
+            amount
+        };
+        let zero = (BigUint::ZERO, BigUint::ZERO);
+
+        let free = edge(ask(0.0, (None, None)).unwrap(), 1, max_in);
+        assert!(free < max_in);
+        for tolerance in [1e-9, 0.01, 0.5, 1e6] {
+            assert_eq!(
+                ask(tolerance, (None, None))
+                    .unwrap()
+                    .amount_in(),
+                &BigUint::from(free)
+            );
+        }
+        let max = free / 3 * 2 + 1;
+        assert!(clears(max));
+        assert_eq!(edge(ask(0.0, (None, Some(max))).unwrap(), 1, max), max);
+        assert_eq!(edge(ask(0.0, (Some(max), Some(max))).unwrap(), max, max), max);
+        edge(ask(0.0, (Some(free), None)).unwrap(), free, max_in);
+        edge(ask(0.0, (Some(free / 2 + 1), Some(max_in))).unwrap(), free / 2 + 1, max_in);
+        for bounds in [(Some(free + 1), None), (Some(max_in + 1), None), (None, Some(0))] {
+            assert_eq!(swap_amounts(&ask(0.0, bounds).unwrap()), zero, "{bounds:?}");
+        }
+
+        let past = BigUint::from(u128::MAX) + 1u8;
+        let pair = (token_in, token_out);
+        let unbounded = query_trade_limit(&state, pair, &limit, 0.0, (None, Some(past.clone())));
+        assert_eq!(unbounded.unwrap().amount_in(), &BigUint::from(free));
+        let nothing = query_trade_limit(&state, pair, &limit, 0.0, (Some(past), None));
+        assert_eq!(swap_amounts(&nothing.unwrap()), zero);
+
+        for tolerance in [-1e-9, f64::NAN, f64::INFINITY] {
+            assert!(refusal(ask(tolerance, (None, None))).starts_with("tolerance"));
+        }
+        let inverted = refusal(ask(0.0, (Some(max + 1), Some(max))));
+        assert_eq!(inverted, format!("min_amount_in {} is above max_amount_in {max}", max + 1));
+    }
+}
+
 /// A target price is refused as an input the pair cannot serve, whatever the pair: no input is the
 /// one that moves its price there. `query_supply_to_price`, which asks `query_pool_swap` for a
 /// target price, answers that no supply reaches it.

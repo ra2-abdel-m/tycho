@@ -12,13 +12,13 @@ const RAGGED_WINDOW: u128 = 256;
 /// An input near the largest one `accepts` takes, whose successor it takes too:
 ///
 /// 1. the largest `uint128` if it is accepted;
-/// 2. else the edge [`edge_below`] finds under it;
+/// 2. else the edge [`edge_below`] finds under it, down to 1;
 /// 3. the first two consecutive accepted inputs under the edge, within [`RAGGED_WINDOW`] of it; the
 ///    edge when there are none.
 ///
 /// `None` when halving finds no accepted input.
 pub(super) fn max_input(accepts: impl Fn(u128) -> bool) -> Option<u128> {
-    let edge = edge_below(u128::MAX, &accepts)?;
+    let edge = edge_below(1, u128::MAX, &accepts)?;
     if edge == u128::MAX {
         return Some(edge);
     }
@@ -34,22 +34,30 @@ pub(super) fn max_input(accepts: impl Fn(u128) -> bool) -> Option<u128> {
     Some(edge)
 }
 
-/// `top` if `holds` holds there, else an edge under it: halving from `top` to the first input it
-/// holds for, then bisecting up to one it holds for whose successor it does not. `None` when
-/// halving finds none. A hole under the edge, inputs it does not hold for between ones it does,
-/// can end the bisection below the largest input it holds for.
-pub(super) fn edge_below(top: u128, holds: impl Fn(u128) -> bool) -> Option<u128> {
+/// An input from `floor` to `top` that `holds` holds for: `top` if it holds there, else an edge
+/// under it, one it holds for whose successor it does not. Halving from `top` asks the inputs
+/// above `floor` down to the first it holds for, else `floor`; bisecting then goes up to the edge.
+/// `None` when `top` is under `floor`, or when neither halving nor `floor` finds an input. A hole
+/// under the edge, inputs it does not hold for between ones it does, can end the bisection below
+/// the largest input it holds for.
+pub(super) fn edge_below(floor: u128, top: u128, holds: impl Fn(u128) -> bool) -> Option<u128> {
+    if top < floor {
+        return None;
+    }
     if holds(top) {
         return Some(top);
     }
     let mut refused = top;
     let mut edge = top >> 1;
-    while edge != 0 && !holds(edge) {
+    while edge > floor && !holds(edge) {
         refused = edge;
         edge >>= 1;
     }
-    if edge == 0 {
-        return None;
+    if edge <= floor {
+        if floor >= refused || !holds(floor) {
+            return None;
+        }
+        edge = floor;
     }
     while refused - edge > 1 {
         let mid = edge + (refused - edge) / 2;
@@ -77,7 +85,15 @@ mod tests {
     /// The input the first bisection step then asks.
     const STEP: u128 = 3 * (1 << 19) - 1;
 
-    /// `accepted` lists the ranges of inputs the pair accepts, bounds included.
+    /// Accepts the inputs of the ranges `accepted` lists, bounds included.
+    fn accepting(accepted: &[(u128, u128)]) -> impl Fn(u128) -> bool + '_ {
+        |amount| {
+            accepted
+                .iter()
+                .any(|(low, high)| (*low..=*high).contains(&amount))
+        }
+    }
+
     #[rstest]
     #[case::up_to_an_edge(&[(1, 1_000_000_007)], Some(1_000_000_006))]
     #[case::everything(&[(1, u128::MAX)], Some(u128::MAX))]
@@ -94,11 +110,25 @@ mod tests {
     )]
     #[case::past_the_window(&[(1, HALVED), (STEP - 257, STEP - 256), (STEP, STEP)], Some(STEP))]
     fn test_max_input(#[case] accepted: &[(u128, u128)], #[case] expected: Option<u128>) {
-        let accepts = |amount| {
-            accepted
-                .iter()
-                .any(|(low, high)| (*low..=*high).contains(&amount))
-        };
-        assert_eq!(max_input(accepts), expected);
+        assert_eq!(max_input(accepting(accepted)), expected);
+    }
+
+    /// The search never answers under `floor` nor over `top`, and asks `floor` when halving passes
+    /// it.
+    #[rstest]
+    #[case::the_top(&[(1, 1_000)], 1, 600, Some(600))]
+    #[case::the_floor_at_the_top(&[(1, 1_000)], 600, 600, Some(600))]
+    #[case::a_floor_above_the_top(&[(1, 1_000)], 601, 600, None)]
+    #[case::halving_past_the_floor(&[(5, 5), (40, 50)], 40, 1_000, Some(50))]
+    #[case::halving_past_an_island(&[(5, 5), (40, 50)], 1, 1_000, None)]
+    #[case::a_refused_floor(&[(60, 70)], 40, 1_000, Some(70))]
+    #[case::only_under_the_floor(&[(1, 30)], 40, 1_000, None)]
+    fn test_edge_below(
+        #[case] accepted: &[(u128, u128)],
+        #[case] floor: u128,
+        #[case] top: u128,
+        #[case] expected: Option<u128>,
+    ) {
+        assert_eq!(edge_below(floor, top, accepting(accepted)), expected);
     }
 }
