@@ -81,23 +81,14 @@ modules:
     output:
       type: proto:tycho.evm.v1.BlockBalanceDeltas
 
-  # Every pair slot ever written, at the ordinal of the write, so map_protocol_changes reads a
-  # pair's storage before and after each transaction.
+  # Every pair slot ever written, at the ordinal of the write, and which slots are each tick's own
+  # once a log names it, so map_protocol_changes reads a pair's storage before and after each
+  # transaction and finds the ticks it wrote.
   - name: store_pair_slots
     kind: store
     initialBlock: 528023507
     updatePolicy: set
     valueType: bytes
-    inputs:
-      - map: map_pair_txs
-
-  # The block each tick, shard and region of a pair was first named in, so map_tick_index appends
-  # each to the index once.
-  - name: store_ticks_seen
-    kind: store
-    initialBlock: 528023507
-    updatePolicy: set_if_not_exists
-    valueType: int64
     inputs:
       - map: map_pair_txs
 
@@ -108,24 +99,6 @@ modules:
     valueType: bigint
     inputs:
       - map: map_balance_deltas
-
-  - name: map_tick_index
-    kind: map
-    initialBlock: 528023507
-    inputs:
-      - map: map_pair_txs
-      - store: store_ticks_seen
-    output:
-      type: proto:unipool.v3.TickIndexEntries
-
-  # Every tick a pair's logs ever named, in three levels of at most 256 entries each.
-  - name: store_tick_index
-    kind: store
-    initialBlock: 528023507
-    updatePolicy: append
-    valueType: string
-    inputs:
-      - map: map_tick_index
 
   - name: map_protocol_changes
     kind: map
@@ -140,7 +113,6 @@ modules:
       - store: store_pairs
       - store: store_implementation
       - store: store_pair_slots
-      - store: store_tick_index
       - store: store_balances
         mode: deltas
     output:

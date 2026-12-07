@@ -83,25 +83,6 @@ pub struct PairTxs {
     #[prost(uint64, tag="2")]
     pub block_number: u64,
 }
-/// One entry of the per-pair tick index, appended once (`store_tick_index`).
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct TickIndexEntry {
-    /// The list it belongs to: `{pair}:r` (regions), `{pair}:r{region}` (shards), `{pair}:s{shard}`
-    /// (ticks).
-    #[prost(string, tag="1")]
-    pub key: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub item: ::prost::alloc::string::String,
-    #[prost(uint64, tag="3")]
-    pub ordinal: u64,
-}
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct TickIndexEntries {
-    #[prost(message, repeated, tag="1")]
-    pub entries: ::prost::alloc::vec::Vec<TickIndexEntry>,
-}
 /// A new implementation behind the pairs' beacon, from its `Upgraded` log.
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]

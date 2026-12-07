@@ -103,12 +103,12 @@ pub(crate) fn cell_slot(tick: i32) -> Word {
     add(&mapping_slot(&int_key(i64::from(tick)), &main_slot(FLIP_CELL)), CELL_IDLE)
 }
 
-fn bucket_base(side: usize, tick: i32, version: u64, lent: bool) -> Word {
+pub(crate) fn bucket_base(side: usize, tick: i32, version: u64, lent: bool) -> Word {
     let base = if lent { TOKEN_EXEC_TICK } else { TOKEN_EXEC_TICK_DEAD };
     mapping_slot(&tick_id(tick, &uint_key(version)), &token_slot(side, base))
 }
 
-fn tick_data_base(side: usize, tick: i32, version: &Word) -> Word {
+pub(crate) fn tick_data_base(side: usize, tick: i32, version: &Word) -> Word {
     mapping_slot(&tick_id(tick, version), &token_slot(side, TOKEN_TICK))
 }
 
@@ -183,7 +183,7 @@ pub(crate) fn tick_slots(s: &impl Slots, tick: i32) -> Vec<Word> {
 }
 
 /// Every entity of one tick.
-fn tick_entities(s: &impl Slots, tick: i32) -> [Option<Attrs>; 5] {
+pub(crate) fn tick_entities(s: &impl Slots, tick: i32) -> [Option<Attrs>; 5] {
     [cell(s, tick), exec(s, 0, tick), exec(s, 1, tick), loan(s, 0, tick), loan(s, 1, tick)]
 }
 

@@ -56,19 +56,6 @@ message PairTxs {
   uint64 block_number = 2;
 }
 
-// One entry of the per-pair tick index, appended once (`store_tick_index`).
-message TickIndexEntry {
-  // The list it belongs to: `{pair}:r` (regions), `{pair}:r{region}` (shards), `{pair}:s{shard}`
-  // (ticks).
-  string key = 1;
-  string item = 2;
-  uint64 ordinal = 3;
-}
-
-message TickIndexEntries {
-  repeated TickIndexEntry entries = 1;
-}
-
 // A new implementation behind the pairs' beacon, from its `Upgraded` log.
 message Upgrade {
   bytes implementation = 1;

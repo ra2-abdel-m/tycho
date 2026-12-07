@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::Result;
 use substreams::{
     pb::substreams::StoreDeltas,
-    store::{StoreGet, StoreGetArray, StoreGetProto, StoreGetRaw},
+    store::{StoreGet, StoreGetProto, StoreGetRaw},
 };
 use substreams_ethereum::pb::eth::v2 as eth;
 use tycho_substreams::{
@@ -20,9 +20,10 @@ use tycho_substreams::{
 use crate::{
     layout::Word,
     modules::{
-        component_id, index_key, region_key, regions_key, shard_key, slot_key,
+        component_id, index_key, named_key, owner_key, slot_key,
         store_implementation::IMPLEMENTATION_KEY,
     },
+    owners::{written_ticks, Owner},
     pb::unipool::v3::{Pair, PairTx, PairTxs, Pairs, Transaction, Upgrades},
     state::{pair_tx_changes, scalar_slots, Slots},
 };
@@ -37,8 +38,10 @@ pub const IMPLEMENTATION_ATTRIBUTE: &str = "implementation";
 pub trait Reads {
     /// A pair slot as of `ordinal` of this block.
     fn slot_at(&self, ordinal: u64, pair: &[u8], slot: &Word) -> Word;
-    /// A list of the tick index.
-    fn index_list(&self, key: &str) -> Vec<String>;
+    /// The owner of a pair slot, if it is one of a named tick's own, as of the end of this block.
+    fn owner(&self, pair: &[u8], slot: &Word) -> Option<Owner>;
+    /// Whether a naming event of the pair named `tick`, in this block or before.
+    fn named(&self, pair: &[u8], tick: i32) -> bool;
     /// The beacon's implementation as of `ordinal`.
     fn implementation_at(&self, ordinal: u64) -> Vec<u8>;
     /// The pair at a position of the factory's list.
@@ -51,7 +54,6 @@ struct StoreReads {
     pairs: StoreGetProto<Pair>,
     implementation: StoreGetRaw,
     slots: StoreGetRaw,
-    index: StoreGetArray<String>,
 }
 
 impl Reads for StoreReads {
@@ -62,10 +64,15 @@ impl Reads for StoreReads {
         )
     }
 
-    fn index_list(&self, key: &str) -> Vec<String> {
-        self.index
-            .get_last(key)
-            .unwrap_or_default()
+    fn owner(&self, pair: &[u8], slot: &Word) -> Option<Owner> {
+        self.slots
+            .get_last(owner_key(pair, slot))
+            .map(|value| Owner::decode(&value))
+    }
+
+    fn named(&self, pair: &[u8], tick: i32) -> bool {
+        self.slots
+            .has_last(named_key(pair, tick))
     }
 
     fn implementation_at(&self, ordinal: u64) -> Vec<u8> {
@@ -102,11 +109,10 @@ pub fn map_protocol_changes(
     pairs: StoreGetProto<Pair>,
     implementation: StoreGetRaw,
     slots: StoreGetRaw,
-    index: StoreGetArray<String>,
     balances: StoreDeltas,
 ) -> Result<BlockChanges> {
     let initial_implementation = hex::decode(params)?;
-    let reads = StoreReads { initial_implementation, pairs, implementation, slots, index };
+    let reads = StoreReads { initial_implementation, pairs, implementation, slots };
     Ok(block_changes(
         &block,
         &pairs_created,
@@ -186,11 +192,7 @@ pub fn state_changes(
 
     // state, per transaction of each pair
     let scalars = scalar_slots();
-    let mut known: HashMap<Vec<u8>, Vec<i32>> = HashMap::new();
     for pair_tx in &pair_txs.txs {
-        let ticks = known
-            .entry(pair_tx.pair.clone())
-            .or_insert_with(|| known_ticks(reads, &pair_tx.pair));
         // Deployment assumption: the factory deploys and initializes a pair in one transaction
         // (`createPairWithConfig`; 40 pair slots written at each creation, Ethereum block 26527061
         // and Arbitrum blocks 529160823 and 529163638), so the transaction of its `PairCreated`
@@ -204,7 +206,7 @@ pub fn state_changes(
                     .as_ref()
                     .is_some_and(|tx| &tx.hash == hash)
             });
-        let changes = tx_changes(pair_tx, reads, ticks, &scalars, is_creation);
+        let changes = tx_changes(pair_tx, reads, &scalars, is_creation);
         let id = component_id(&pair_tx.pair);
         let b = builder(&mut builders, &pair_tx.tx);
         if !changes.attributes.is_empty() {
@@ -269,10 +271,12 @@ impl<R: Reads> Slots for BeforeTx<'_, R> {
     }
 }
 
+/// One transaction's changes to a pair: the scalars it wrote and the ticks its written slots and
+/// its logs bring in (`owners::written_ticks`), each read before and after it. The owners and
+/// markers are read as of the end of the block, so a tick named later in the block is found too.
 fn tx_changes(
     pair_tx: &PairTx,
     reads: &impl Reads,
-    ticks: &[i32],
     scalars: &HashMap<Word, Vec<(&'static str, &'static crate::layout::Field)>>,
     is_creation: bool,
 ) -> crate::state::PairTxChanges {
@@ -281,36 +285,17 @@ fn tx_changes(
         .iter()
         .map(|write| (to_word(Some(write.slot.clone())), to_word(Some(write.value.clone()))))
         .collect();
-    let before = BeforeTx { reads, pair: &pair_tx.pair, ordinal: pair_tx.begin_ordinal };
-    pair_tx_changes(&before, &writes, ticks, scalars, is_creation)
-}
-
-/// Every tick of the pair's index, this block's included.
-fn known_ticks(reads: &impl Reads, pair: &[u8]) -> Vec<i32> {
-    let parse = |item: &String| -> i32 {
-        item.parse()
-            .expect("the tick index holds decimal integers")
-    };
-    let mut ticks = Vec::new();
-    for region in reads
-        .index_list(&regions_key(pair))
-        .iter()
-        .map(parse)
-    {
-        for shard in reads
-            .index_list(&region_key(pair, region))
-            .iter()
-            .map(parse)
-        {
-            ticks.extend(
-                reads
-                    .index_list(&shard_key(pair, shard))
-                    .iter()
-                    .map(parse),
-            );
-        }
-    }
-    ticks
+    let pair = pair_tx.pair.as_slice();
+    let before = BeforeTx { reads, pair, ordinal: pair_tx.begin_ordinal };
+    let ticks = written_ticks(
+        &writes,
+        &pair_tx.logged_ticks,
+        &pair_tx.ticks,
+        &before,
+        |slot| reads.owner(pair, slot),
+        |tick| reads.named(pair, tick),
+    );
+    pair_tx_changes(&before, &writes, &ticks, scalars, is_creation)
 }
 
 #[cfg(test)]
@@ -318,18 +303,35 @@ mod tests {
     use super::*;
     use crate::{
         layout::{
-            add, int_key, mapping_slot, tick_id, token_slot, uint_key, TOKEN_EXEC_TICK_DEAD,
-            TOKEN_EXEC_VERSIONS,
+            add, bitmap_index, int_key, mapping_slot, tick_id, token_slot, uint_key,
+            TOKEN_EXEC_BITMAP, TOKEN_EXEC_TICK_DEAD, TOKEN_EXEC_VERSIONS,
         },
+        owners::static_owners,
         pb::unipool::v3::{SlotWrite, Upgrade},
     };
 
     #[derive(Default)]
     struct Mock {
         slots: HashMap<(Vec<u8>, Word), Word>,
-        index: HashMap<String, Vec<String>>,
+        owners: HashMap<(Vec<u8>, Word), Owner>,
+        named: Vec<(Vec<u8>, i32)>,
         pairs: Vec<Pair>,
         implementation: Vec<u8>,
+    }
+
+    impl Mock {
+        /// The store of a pair whose naming events named these ticks: their markers and owners.
+        fn named(pair: &[u8], ticks: &[i32]) -> Self {
+            let mut mock = Self::default();
+            for &tick in ticks {
+                mock.named.push((pair.to_vec(), tick));
+                for (slot, owner) in static_owners(tick) {
+                    mock.owners
+                        .insert((pair.to_vec(), slot), owner);
+                }
+            }
+            mock
+        }
     }
 
     impl Reads for Mock {
@@ -339,11 +341,14 @@ mod tests {
                 .copied()
                 .unwrap_or([0; 32])
         }
-        fn index_list(&self, key: &str) -> Vec<String> {
-            self.index
-                .get(key)
-                .cloned()
-                .unwrap_or_default()
+        fn owner(&self, pair: &[u8], slot: &Word) -> Option<Owner> {
+            self.owners
+                .get(&(pair.to_vec(), *slot))
+                .copied()
+        }
+        fn named(&self, pair: &[u8], tick: i32) -> bool {
+            self.named
+                .contains(&(pair.to_vec(), tick))
         }
         fn implementation_at(&self, _ordinal: u64) -> Vec<u8> {
             self.implementation.clone()
@@ -361,6 +366,27 @@ mod tests {
             index,
             ..Default::default()
         })
+    }
+
+    /// A transaction of a pair that writes `writes` and whose logs name `logged`, none of them by a
+    /// naming event.
+    fn pair_tx(index: u64, pair: &[u8], writes: &[(Word, Word)], logged: &[i32]) -> PairTx {
+        PairTx {
+            tx: tx(index),
+            pair: pair.to_vec(),
+            writes: writes
+                .iter()
+                .map(|(slot, value)| SlotWrite {
+                    slot: slot.to_vec(),
+                    value: value.to_vec(),
+                    ordinal: 10 * index + 1,
+                })
+                .collect(),
+            logged_ticks: logged.to_vec(),
+            begin_ordinal: 10 * index,
+            end_ordinal: 10 * index + 9,
+            ..Default::default()
+        }
     }
 
     fn attributes(
@@ -383,44 +409,30 @@ mod tests {
         out
     }
 
-    /// A tick an earlier block named, written now by a transaction whose logs name nothing (a
-    /// fill of orders resting at a tick already in the bitmap): its attributes still change,
-    /// through the index.
-    #[test]
-    fn test_rereads_an_indexed_tick_a_transaction_writes_without_naming_it() {
-        let pair = vec![0x11; 20];
-        let p = hex::encode(&pair);
+    /// Side 1's tick -49, its dead leg tagged with the pot (tick -49 is odd: its dead leg is bits
+    /// 192-255 of its versions word), and the pot's word of its bucket at version 0.
+    fn tagged_dead_leg() -> (Word, Word, Word) {
         let versions = mapping_slot(&int_key(-25), &token_slot(1, TOKEN_EXEC_VERSIONS));
         let mut tagged = [0u8; 32];
-        tagged[7] = 13; // tick -49 is odd: its dead leg is bits 192-255
+        tagged[7] = 13;
         let pot = add(
             &mapping_slot(&tick_id(-49, &uint_key(0)), &token_slot(1, TOKEN_EXEC_TICK_DEAD)),
             7,
         );
-        let mock = Mock {
-            slots: HashMap::from([((pair.clone(), versions), tagged)]),
-            index: HashMap::from([
-                (format!("{p}:r"), vec!["-1".to_string()]),
-                (format!("{p}:r-1"), vec!["-1".to_string()]),
-                (format!("{p}:s-1"), vec!["-49".to_string()]),
-            ]),
-            ..Default::default()
-        };
-        let pair_txs = PairTxs {
-            txs: vec![PairTx {
-                tx: tx(3),
-                pair: pair.clone(),
-                writes: vec![SlotWrite {
-                    slot: pot.to_vec(),
-                    value: [5u8; 32].to_vec(),
-                    ordinal: 4,
-                }],
-                begin_ordinal: 2,
-                end_ordinal: 6,
-                ..Default::default()
-            }],
-            block_number: 10,
-        };
+        (versions, tagged, pot)
+    }
+
+    /// A tick an earlier block named, its bucket written now by a fill (no naming event): the
+    /// fill's `OrderFilled` names the tick, so its attributes change.
+    #[test]
+    fn test_rereads_a_named_tick_a_fill_logs_without_naming_it() {
+        let pair = vec![0x11; 20];
+        let (versions, tagged, pot) = tagged_dead_leg();
+        let mut mock = Mock::named(&pair, &[-49]);
+        mock.slots
+            .insert((pair.clone(), versions), tagged);
+        let pair_txs =
+            PairTxs { txs: vec![pair_tx(3, &pair, &[(pot, [5; 32])], &[-49])], block_number: 10 };
         let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
         assert_eq!(
             attributes(builders, 3),
@@ -430,6 +442,78 @@ mod tests {
                 ChangeType::Update as i32
             )]
         );
+    }
+
+    /// A sweep that finds a sub-bucket worth nothing clears the tick's `execBitmap` bit and logs
+    /// nothing about it (`UniPoolPairSweep.sol:995-998`, `:1024-1033`): the bitmap word's owner and
+    /// the changed bit bring the tick in.
+    #[test]
+    fn test_rereads_a_named_tick_whose_bit_an_unlogged_write_clears() {
+        let pair = vec![0x11; 20];
+        let (versions, tagged, _) = tagged_dead_leg();
+        let index = bitmap_index(-49);
+        let map_word =
+            mapping_slot(&uint_key(u64::from(index >> 8)), &token_slot(1, TOKEN_EXEC_BITMAP));
+        let mut set = [0u8; 32];
+        set[31 - (index & 0xff) as usize / 8] = 1 << (index % 8);
+        let mut mock = Mock::named(&pair, &[-49]);
+        mock.slots
+            .insert((pair.clone(), versions), tagged);
+        mock.slots
+            .insert((pair.clone(), map_word), set);
+        let pair_txs =
+            PairTxs { txs: vec![pair_tx(3, &pair, &[(map_word, [0; 32])], &[])], block_number: 10 };
+        let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
+        assert_eq!(
+            attributes(builders, 3),
+            vec![(
+                component_id(&pair),
+                "exec1/-49/populated".to_string(),
+                ChangeType::Update as i32
+            )]
+        );
+    }
+
+    /// A cell written by a transaction that names nothing, earlier in the block than the deposit
+    /// that names its tick: the markers and owners are read as of the end of the block, so the
+    /// cell is found, as a scan of every tick named by the end of the block finds it.
+    #[test]
+    fn test_reads_a_tick_named_later_in_its_block() {
+        let pair = vec![0x11; 20];
+        let cell = static_owners(451)[0].0;
+        let mock = Mock::named(&pair, &[451]);
+        let mut deposit = pair_tx(4, &pair, &[], &[451]);
+        deposit.ticks = vec![451];
+        let pair_txs = PairTxs {
+            txs: vec![pair_tx(3, &pair, &[(cell, [7; 32])], &[]), deposit],
+            block_number: 10,
+        };
+        let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
+        let id = component_id(&pair);
+        let created = ChangeType::Creation as i32;
+        assert_eq!(
+            attributes(builders, 3),
+            vec![
+                (id.clone(), "cells/451/idle0".to_string(), created),
+                (id, "cells/451/idle1".to_string(), created)
+            ]
+        );
+    }
+
+    /// A tick that only a bucket event names, which no naming event ever named, is not read: no
+    /// tick holds storage before a naming event names it, and the scan of every named tick did
+    /// not read it either.
+    #[test]
+    fn test_leaves_out_a_logged_tick_no_naming_event_named() {
+        let pair = vec![0x11; 20];
+        let (versions, tagged, pot) = tagged_dead_leg();
+        let mut mock = Mock::named(&pair, &[451]);
+        mock.slots
+            .insert((pair.clone(), versions), tagged);
+        let pair_txs =
+            PairTxs { txs: vec![pair_tx(3, &pair, &[(pot, [5; 32])], &[-49])], block_number: 10 };
+        let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
+        assert_eq!(attributes(builders, 3), vec![]);
     }
 
     /// An upgrade reaches every pair created before it, not one created later in the block; that
