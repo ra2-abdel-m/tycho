@@ -1091,40 +1091,65 @@ mod tests {
         assert!(matches!(result, Err(Error::Ignore { .. })), "{result:?}");
     }
 
-    /// The router model draws every swap's executor from `VARIANTS`, and the executor expects the
-    /// funds at the router. The factory's `isPair` is false for a pair the sender controls: the
-    /// transfer data reverts before the router approves or calls it. A pair the factory created is
-    /// not modeled.
+    /// The params of one UniPool V3 swap on `pair`.
+    fn unipool_v3_params(pair: Address) -> Params {
+        let mut params = ParamsInner::default();
+        params.insert(ParamKey::ProtocolData { swap_index: 0, start: 0, end: 20 }, pair.into());
+        Params::from(params)
+    }
+
+    fn unipool_v3_swap(params: &Params, state: &mut State) -> Result<(), Error> {
+        Executor::UniPoolV3.swap(
+            params,
+            state,
+            &mut Vault::default(),
+            &mut NopLog,
+            1000,
+            Address::Router,
+            0,
+        )
+    }
+
+    /// The router model draws every swap's executor from `VARIANTS`.
     #[test]
-    fn test_unipool_v3_pairs() {
+    fn test_unipool_v3_is_a_variant() {
         assert!(Executor::VARIANTS.contains(&Executor::UniPoolV3));
-        let created = Address::Named("unipool-v3-factory-pair");
-        for pair in [created, Address::SenderControlled] {
-            let mut params = ParamsInner::default();
-            params.insert(ParamKey::ProtocolData { swap_index: 0, start: 0, end: 20 }, pair.into());
-            let params = Params::from(params);
-            let mut state = State::default();
-            let receiver = Executor::UniPoolV3.funds_expected_address(&params, &mut state, 0);
-            assert_eq!(receiver.ok(), Some(Address::Router));
+    }
 
-            let transfer = Executor::UniPoolV3.get_transfer_data(&params, &mut state, 0);
-            let swap = Executor::UniPoolV3.swap(
-                &params,
-                &mut state,
-                &mut Vault::default(),
-                &mut NopLog,
-                1000,
-                Address::Router,
-                0,
-            );
+    #[test]
+    fn test_unipool_v3_funds_expected_at_router() {
+        let params = unipool_v3_params(Address::SenderControlled);
 
-            if pair == created {
-                assert!(matches!(transfer, Err(Error::Ignore { .. })), "{:?}", transfer.err());
-                assert!(matches!(swap, Err(Error::Ignore { .. })), "{swap:?}");
-            } else {
-                assert!(matches!(transfer, Err(Error::Revert { .. })), "{:?}", transfer.err());
-                assert!(swap.is_ok() && state.eth_balances().is_empty());
-            }
-        }
+        let receiver =
+            Executor::UniPoolV3.funds_expected_address(&params, &mut State::default(), 0);
+
+        assert_eq!(receiver.ok(), Some(Address::Router));
+    }
+
+    /// The factory's `isPair` is false for a pair the sender controls: the transfer data reverts
+    /// before the router approves or calls it, and the swap itself moves nothing.
+    #[test]
+    fn test_unipool_v3_sender_controlled_pair_reverts() {
+        let params = unipool_v3_params(Address::SenderControlled);
+        let mut state = State::default();
+
+        let transfer = Executor::UniPoolV3.get_transfer_data(&params, &mut state, 0);
+        let swap = unipool_v3_swap(&params, &mut state);
+
+        assert!(matches!(transfer, Err(Error::Revert { .. })), "{:?}", transfer.err());
+        assert!(swap.is_ok(), "{swap:?}");
+        assert!(state.eth_balances().is_empty());
+    }
+
+    #[test]
+    fn test_unipool_v3_factory_pair_is_not_modeled() {
+        let params = unipool_v3_params(Address::Named("unipool-v3-factory-pair"));
+        let mut state = State::default();
+
+        let transfer = Executor::UniPoolV3.get_transfer_data(&params, &mut state, 0);
+        let swap = unipool_v3_swap(&params, &mut state);
+
+        assert!(matches!(transfer, Err(Error::Ignore { .. })), "{:?}", transfer.err());
+        assert!(matches!(swap, Err(Error::Ignore { .. })), "{swap:?}");
     }
 }
