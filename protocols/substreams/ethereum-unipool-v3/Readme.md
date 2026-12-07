@@ -63,18 +63,29 @@ every pair slot ever written, so `map_protocol_changes` reads the storage before
 first ordinal and after it with the transaction's writes on top. The slot table is the compiler's
 storage layout (`src/layout.rs`), as code constants.
 
-A mapping slot is a hash: a write cannot be read back to its tick. The package keeps an index of
-every tick the pair's logs ever named (`store_tick_index`, three levels of at most 256 entries:
-regions `tick >> 16`, shards `tick >> 8`, ticks) and, after each transaction of the pair,
-recomputes the slots of every indexed tick: a tick one of whose slots the transaction wrote is read
-before and after, and its attribute changes emitted. A tick's storage becomes nonzero only at an
-action that logs one of the four events of `ticks.rs`.
+A mapping slot is a hash: a write cannot be read back to its tick. When a log of the pair names a
+tick (the four naming events of `ticks.rs`), `store_pair_slots` records it, with the slots that are
+the tick's own at every version (`owners.rs`): its cell's idle tokens and, for each token side, its
+`tickVersion` and `execVersions` slots and its two bitmap words. The slots of an order bucket and of
+a loan's tick data sit at a version, and every write of one logs an event naming its tick:
+`OrderPlaced`, `OrderFilled`, `ExecBucketUpdated`, `ExecBucketPotUpdated`, `OutputOwedUpdated`,
+`ClosedSlotSettled` or `TickDataUpdated`. After each transaction of a pair, `map_protocol_changes`
+looks up the slots the transaction wrote, outside the `Storage` struct's own. A cell or
+`tickVersion` slot brings in its tick, an `execVersions` slot those of its two ticks that were
+named, a bitmap word the named ticks whose bit changed (a sweep clears the bit of a sub-bucket worth
+nothing without a log). The ticks the transaction's logs name are brought in when a naming event
+ever named them. Each tick brought in is read before and after, and its attribute changes are
+emitted. A tick's storage becomes nonzero only at an action that logs one of the four naming events:
+every write of the implementation to a tick mapping either names its tick or needs state of that
+tick that such an action created. The pairs' histories to 4 December 2026 hold no tick write before
+its tick was named.
 
-That scan costs each transaction of a pair 4 store reads and 15 hashed slots per tick of its index,
-and the index only grows. Over the three pairs' histories to 4 December 2026, USDC/USDT's index
-holds 17 ticks and the Arbitrum pairs' none: a USDC/USDT transaction that writes no tick reads 71
-keys, 68 of them for the scan, and a transaction that writes many ticks reads up to 1676, for the
-ticks it wrote.
+A transaction reads, besides the scalar slots it wrote, one key per other slot it wrote and the
+slots of the ticks brought in, each once. It also checks whether a tick was named, once per tick
+that its logs, a versions slot or a changed bitmap bit bring in, unless the transaction names it
+itself. Over the pairs' histories to 4 December 2026, a USDC/USDT swap that writes no tick reads 15
+keys (Ethereum block 26541583), where a scan of every tick ever named would read 89; its swap of
+block 26553108, which fills orders at two ticks, reads 171, where the scan would read 1681.
 
 ## Balances
 
@@ -120,7 +131,7 @@ pause is a storage write the package reads.
 
 | Dependency | How it is followed | What breaks |
 | --- | --- | --- |
-| The pairs' implementation (behind the beacon `0xFB48…8560`, whose source is not published) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
+| The pairs' implementation (behind the beacon `0xFB48…8560`, whose source is not published) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events (`ticks.rs`: the four naming events and the six of the buckets and tick data) are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
 | The factory (`0x4bD8…5b85`, ERC1967 proxy of the UUPS implementation `0x8bfd…05c7`, whose source is not published) | not followed | `PairCreated`'s signature, the CREATE2 deployment of pairs through the beacon |
 | The tokens | not followed | see Balances |
 
@@ -137,4 +148,6 @@ substreams run arbitrum-unipool-v3.yaml map_protocol_changes -e arb-one.streamin
 ```
 
 `cargo test` replays the three pairs' histories through every module and checks the attributes and
-balances they end with against the pairs' states read on chain (`src/replay.rs`).
+balances they end with against the pairs' states read on chain (`src/replay.rs`). It checks every
+transaction against a scan of every named tick, on those histories and on synthetic blocks of
+several transactions with version bumps, loans and liquidations.

@@ -6,8 +6,8 @@
 //! token, from the tokens' `Transfer` logs (and WETH's `Deposit` and `Withdrawal`).
 //!
 //! The ticks whose mapping entries hold state cannot be read back from a storage write (a slot is
-//! a hash): the package keeps an index of every tick the pair's logs named (`ticks.rs`), and
-//! recomputes the slots of each after every transaction of the pair (`state::pair_tx_changes`).
+//! a hash): once a log names a tick (`ticks.rs`), the package records the slots that are the tick's
+//! own, and each transaction reads the ticks its written slots and its logs bring in (`owners.rs`).
 //!
 //! A `File.sol:line` is a line of the implementation's source as verified on Sourcify (the Arbitrum
 //! implementation, at the same address, has the same code hash):
