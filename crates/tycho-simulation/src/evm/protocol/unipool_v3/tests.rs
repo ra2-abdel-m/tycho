@@ -929,10 +929,10 @@ async fn test_a_broken_snapshot_is_refused(
     assert!(error.contains(expected), "{error}");
 }
 
-/// An attribute of a known family naming no field this version reads changes nothing, set to any
-/// value or deleted: it sets no field and creates or removes no tick or cell, whether the tick
-/// holds orders, a loan and a cell or nothing. A snapshot carrying such attributes decodes as it
-/// does without them.
+/// An attribute of a known family naming no field this version reads is not read and changes
+/// nothing, set to any value or deleted: it sets no field and creates or removes no tick or cell,
+/// whether the tick holds orders, a loan and a cell or nothing. A snapshot carrying such attributes
+/// decodes as it does without them.
 #[tokio::test]
 async fn test_an_attribute_this_version_does_not_read_changes_nothing() {
     let mut state = streamed(USDC_USDT, 26553131).await;
@@ -955,11 +955,13 @@ async fn test_an_attribute_this_version_does_not_read_changes_nothing() {
         "loans1/8/a_later_field",
         "cells/7/a_later_field",
         "cells/8/a_later_field",
+        "a_later_scalar",
         "token0/a_later_field",
         "tick_grid/a_later_field",
         "a_later_family/7/populated",
     ];
     for name in later {
+        assert!(!is_read(name), "{name}");
         for value in [vec![1], vec![0xff; 40]] {
             let updated = ProtocolStateDelta {
                 updated_attributes: HashMap::from([(name.into(), Bytes::from(value))]),
