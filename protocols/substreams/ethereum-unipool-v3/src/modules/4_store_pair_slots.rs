@@ -101,7 +101,6 @@ mod tests {
                 tx(10, vec![-49], vec![write(10, 11)]),
                 tx(20, vec![451], vec![write(20, 21)]),
             ],
-            block_number: 7,
         };
         let ops = pair_slot_writes(&pair_txs);
         let mut expected = markers(&pair, -49, 3);
@@ -135,7 +134,6 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            block_number: 7,
         };
         let mut expected = markers(&b, 5, 10);
         expected.push((12, slot_key(&a, &[1; 32]), vec![1; 32]));

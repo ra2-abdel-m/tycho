@@ -398,7 +398,6 @@ mod tests {
                 .collect(),
             logged_ticks: logged.to_vec(),
             begin_ordinal: 10 * index,
-            end_ordinal: 10 * index + 9,
             ..Default::default()
         }
     }
@@ -445,8 +444,7 @@ mod tests {
         let mut mock = Mock::named(&pair, &[-49]);
         mock.slots
             .insert((pair.clone(), versions), tagged);
-        let pair_txs =
-            PairTxs { txs: vec![pair_tx(3, &pair, &[(pot, [5; 32])], &[-49])], block_number: 10 };
+        let pair_txs = PairTxs { txs: vec![pair_tx(3, &pair, &[(pot, [5; 32])], &[-49])] };
         let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
         assert_eq!(
             attributes(builders, 3),
@@ -475,8 +473,7 @@ mod tests {
             .insert((pair.clone(), versions), tagged);
         mock.slots
             .insert((pair.clone(), map_word), set);
-        let pair_txs =
-            PairTxs { txs: vec![pair_tx(3, &pair, &[(map_word, [0; 32])], &[])], block_number: 10 };
+        let pair_txs = PairTxs { txs: vec![pair_tx(3, &pair, &[(map_word, [0; 32])], &[])] };
         let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
         assert_eq!(
             attributes(builders, 3),
@@ -498,10 +495,7 @@ mod tests {
         let mock = Mock::named(&pair, &[451]);
         let mut deposit = pair_tx(4, &pair, &[], &[451]);
         deposit.ticks = vec![451];
-        let pair_txs = PairTxs {
-            txs: vec![pair_tx(3, &pair, &[(cell, [7; 32])], &[]), deposit],
-            block_number: 10,
-        };
+        let pair_txs = PairTxs { txs: vec![pair_tx(3, &pair, &[(cell, [7; 32])], &[]), deposit] };
         let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
         let id = component_id(&pair);
         let created = ChangeType::Creation as i32;
@@ -524,8 +518,7 @@ mod tests {
         let mut mock = Mock::named(&pair, &[451]);
         mock.slots
             .insert((pair.clone(), versions), tagged);
-        let pair_txs =
-            PairTxs { txs: vec![pair_tx(3, &pair, &[(pot, [5; 32])], &[-49])], block_number: 10 };
+        let pair_txs = PairTxs { txs: vec![pair_tx(3, &pair, &[(pot, [5; 32])], &[-49])] };
         let builders = state_changes(&Pairs::default(), &Upgrades::default(), &pair_txs, &mock);
         assert_eq!(attributes(builders, 3), vec![]);
     }
@@ -563,10 +556,8 @@ mod tests {
                 tx: tx(7),
                 pair: new.address.clone(),
                 begin_ordinal: 55,
-                end_ordinal: 70,
                 ..Default::default()
             }],
-            block_number: 10,
         };
         let pairs = Pairs { pairs: vec![new.clone()] };
 

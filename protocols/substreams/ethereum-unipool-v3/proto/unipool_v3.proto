@@ -45,15 +45,13 @@ message PairTx {
   // moved.
   repeated sint32 ticks = 4;
   uint64 begin_ordinal = 5;
-  uint64 end_ordinal = 6;
   // Every tick the pair's logs name: the naming events and the six events every write of an order
   // bucket or of a loan's tick data logs (`ticks.rs`).
-  repeated sint32 logged_ticks = 7;
+  repeated sint32 logged_ticks = 6;
 }
 
 message PairTxs {
   repeated PairTx txs = 1;
-  uint64 block_number = 2;
 }
 
 // A new implementation behind the pairs' beacon, from its `Upgraded` log.

@@ -80,12 +80,11 @@ pub fn pair_txs(block: &eth::Block, mut is_pair: impl FnMut(&[u8]) -> bool) -> P
                 writes,
                 ticks,
                 begin_ordinal: tx.begin_ordinal,
-                end_ordinal: tx.end_ordinal,
                 logged_ticks,
             });
         }
     }
-    PairTxs { txs, block_number: block.number }
+    PairTxs { txs }
 }
 
 #[cfg(test)]
@@ -164,7 +163,6 @@ mod tests {
             ..Default::default()
         };
         let out = pair_txs(&block, |address| address == PAIR);
-        assert_eq!(out.block_number, 10);
         assert_eq!(out.txs.len(), 1);
         let tx = &out.txs[0];
         assert_eq!(tx.pair, PAIR.to_vec());
@@ -174,6 +172,6 @@ mod tests {
         );
         assert_eq!(tx.ticks, vec![-49]);
         assert_eq!(tx.logged_ticks, vec![-49, 451]);
-        assert_eq!((tx.begin_ordinal, tx.end_ordinal), (1, 20));
+        assert_eq!(tx.begin_ordinal, 1);
     }
 }

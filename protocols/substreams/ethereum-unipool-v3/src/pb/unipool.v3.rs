@@ -68,11 +68,9 @@ pub struct PairTx {
     pub ticks: ::prost::alloc::vec::Vec<i32>,
     #[prost(uint64, tag="5")]
     pub begin_ordinal: u64,
-    #[prost(uint64, tag="6")]
-    pub end_ordinal: u64,
     /// Every tick the pair's logs name: the naming events and the six events every write of an order
     /// bucket or of a loan's tick data logs (`ticks.rs`).
-    #[prost(sint32, repeated, tag="7")]
+    #[prost(sint32, repeated, tag="6")]
     pub logged_ticks: ::prost::alloc::vec::Vec<i32>,
 }
 #[allow(clippy::derive_partial_eq_without_eq)]
@@ -80,8 +78,6 @@ pub struct PairTx {
 pub struct PairTxs {
     #[prost(message, repeated, tag="1")]
     pub txs: ::prost::alloc::vec::Vec<PairTx>,
-    #[prost(uint64, tag="2")]
-    pub block_number: u64,
 }
 /// A new implementation behind the pairs' beacon, from its `Upgraded` log.
 #[allow(clippy::derive_partial_eq_without_eq)]
