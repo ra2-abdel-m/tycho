@@ -82,9 +82,16 @@ contract UniPoolV3ExecutorTest is Constants, TestUtils {
         assertEq(kStar, 0x0103);
     }
 
-    function testDecodeDataInvalidLength() public {
+    function testDecodeDataTooShort() public {
         vm.expectRevert(UniPoolV3Executor__InvalidDataLength.selector);
         executor.decodeData(abi.encodePacked(USDC_USDT_PAIR, true));
+    }
+
+    function testDecodeDataTooLong() public {
+        vm.expectRevert(UniPoolV3Executor__InvalidDataLength.selector);
+        executor.decodeData(
+            abi.encodePacked(USDC_USDT_PAIR, true, uint16(0), uint8(0))
+        );
     }
 
     function testGetTransferDataTakesTheTokensFromThePair() public view {
@@ -248,6 +255,9 @@ contract TychoRouterForUniPoolV3Test is TychoRouterForUniPoolV3TestBase {
     /// @dev What the pair pays for `AMOUNT_IN` of USDT at the fork block, the output of an
     /// eth_call of `swapWithHint` there.
     uint256 internal constant FILLED = 2_497_613_149;
+    /// @dev What Uniswap V3's pool pays for the USDT `AMOUNT_IN` leaves after the split's half, at
+    /// the fork block: the output of its QuoterV2's `quoteExactInputSingle` there.
+    uint256 internal constant USV3_FILLED = 1_248_642_367;
 
     function getChain() public pure override returns (string memory) {
         return "ethereum";
@@ -337,7 +347,7 @@ contract TychoRouterForUniPoolV3Test is TychoRouterForUniPoolV3TestBase {
             pairUsdc - IERC20(USDC_ADDR).balanceOf(USDC_USDT_PAIR), pairOut
         );
         uint256 poolOut = poolUsdc - IERC20(USDC_ADDR).balanceOf(USDC_USDT_USV3);
-        assertGt(poolOut, 0);
+        assertEq(poolOut, USV3_FILLED);
         assertEq(received, pairOut + poolOut);
         assertEq(IERC20(USDC_ADDR).balanceOf(BOB), received);
         assertEq(IERC20(USDC_ADDR).balanceOf(tychoRouterAddr), 0);

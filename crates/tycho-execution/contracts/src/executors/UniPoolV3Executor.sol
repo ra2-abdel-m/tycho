@@ -36,9 +36,10 @@ error UniPoolV3Executor__ZeroFactory();
 /// `transferFrom`: the router (which delegatecalls this executor) declares no
 /// `IUniPoolSwapCallback`, so the pair never calls back, and a balance pushed before the call is
 /// not counted (the pair measures its balance around its own pull). Hence `ProtocolWillDebit`.
-/// Swap data: `[pair: 20][isToken0Out: 1][kStar: 2]`. `kStar` is the pair's hint (the number of
-/// its on-chain orders the swap fills); it changes the gas, never the output nor the state, and 0
-/// asks the pair to search.
+/// Swap data: `[pair: 20][isToken0Out: 1][kStar: 2]`. `kStar` is the pair's hint: how many of the
+/// ticks holding orders on the swap's path the swap fills, leaving out those whose price the pair's
+/// price has already reached or passed, which it fills first (the pair's `quoteSwapPlan` returns
+/// it). It changes the gas, never the output nor the state, and 0 asks the pair to search.
 contract UniPoolV3Executor is IExecutor {
     uint256 private constant _DATA_LENGTH = 23;
 
