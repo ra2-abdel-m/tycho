@@ -5,10 +5,12 @@
 //!   last two blocks are simulated on top of the chain's (`eth_simulateV1`): orders, loans and
 //!   liquidity, then only a transfer of USDT to the pair.
 //! - `assets/swaps.json`: transactions of one or more swaps and the pair's answer to each, its
-//!   output or its revert, on states of the pairs and states reached by real calls on a fork.
-//!   `after` is what the transaction left changed, `parked` and `solve` what it left in its
-//!   transient storage, `parked_before` what an earlier call of it left parked. Some transactions
-//!   come without `after`: their source recorded only the answers.
+//!   output or its revert, on states of the pairs and states reached by real calls on a fork. A
+//!   swap the pair refused at the caller's output floor carries that floor, a swap the caller
+//!   capped at a number of ticks to fill (`swap(p, cap)`) that cap. `after` is what the transaction
+//!   left changed, `parked` and `solve` what it left in its transient storage, `parked_before` what
+//!   an earlier call of it left parked. Some transactions come without `after`: their source
+//!   recorded only the answers.
 //! - `assets/curve.json`: the deployed code's answers of the curve's and the pair's pure math, for
 //!   `pair/curve/tests.rs`.
 //! - `assets/gas.json`: swaps on states real calls built, the gas of the pair's call traced (and of
@@ -21,6 +23,7 @@ use std::{
     str::FromStr,
 };
 
+use alloy::primitives::keccak256;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
 use rstest::rstest;
@@ -36,8 +39,8 @@ use tycho_common::{
     simulation::{
         errors::{SimulationError, TransitionError},
         protocol_sim::{
-            Balances, BlockContext, PoolSwap, Price, ProtocolSim, QueryPoolSwapParams,
-            SwapConstraint,
+            Balances, BlockContext, GetAmountOutResult, PoolSwap, Price, ProtocolSim,
+            QueryPoolSwapParams, SwapConstraint,
         },
     },
     Bytes,
@@ -217,18 +220,60 @@ struct Case {
 #[derive(Deserialize)]
 struct Transaction {
     timestamp: u64,
-    /// The side that comes out, the input, and the pair's answer.
-    swaps: Vec<(usize, String, String)>,
+    /// The side that comes out, the input, the pair's answer, for a swap it refused at the
+    /// caller's output floor that floor, and for a capped swap its cap.
+    swaps: Vec<Swap>,
     after: Option<HashMap<String, Bytes>>,
     /// The sides the transaction left parked, in its transient storage, where recorded.
     parked: Option<[bool; 2]>,
     /// The sides the transaction had parked before these swaps (an earlier call of the same
     /// transaction), where it had.
     parked_before: Option<[bool; 2]>,
-    /// The solve of the curve its transient storage held after it, where recorded: its status, D
-    /// and spot, or none.
+    /// The solve of the curve its transient storage held after it, where recorded: its key (the
+    /// keccak256 the pair keeps), status, D and spot, or none.
     solve: Option<Vec<String>>,
 }
+
+#[derive(Deserialize)]
+struct Swap(usize, String, String, #[serde(default)] Option<String>, #[serde(default)] Option<u16>);
+
+/// The quote of `swap(p)`, or of `swap(p, cap)` with `cap` already clamped to the pair's
+/// `[minFillTicks, maxFillTicks]`: the sweep fills at most that many ticks, and the state it leaves
+/// keeps the pair's own `maxFillTicks`.
+fn quote_swap(
+    state: &dyn ProtocolSim,
+    cap: Option<u16>,
+    amount_in: BigUint,
+    token_in: &Token,
+    token_out: &Token,
+) -> Result<GetAmountOutResult, SimulationError> {
+    let Some(cap) = cap else { return state.get_amount_out(amount_in, token_in, token_out) };
+    let mut capped = state
+        .as_any()
+        .downcast_ref::<UniPoolV3State>()
+        .unwrap()
+        .clone();
+    let own = std::mem::replace(&mut capped.state.pair.max_fill_ticks, cap);
+    let mut quote = capped.get_amount_out(amount_in, token_in, token_out)?;
+    let mut left = quote
+        .new_state
+        .as_any()
+        .downcast_ref::<UniPoolV3State>()
+        .unwrap()
+        .clone();
+    left.state.pair.max_fill_ticks = own;
+    quote.new_state = Box::new(left);
+    Ok(quote)
+}
+
+/// The refusals of the swap's entry and preamble, which the pair raises before its sweep: a swap it
+/// refused at the caller's output floor, checked right after the sweep, got past them.
+const BEFORE_THE_FLOOR: [&str; 4] = [
+    "UniPoolPairPaused(1)",
+    "UniPoolPairInvalidAmount()",
+    "UniPoolPairLiquidationParked()",
+    "UniPoolPairLiquidationUnpriceable()",
+];
 
 /// Sets the attributes of `values`, an empty one to zero.
 fn set(state: &mut State, values: &HashMap<String, Bytes>) {
@@ -273,9 +318,27 @@ fn test_swaps_match_the_chain() {
             }
             let mut state: Box<dyn ProtocolSim> = Box::new(start);
             state.apply_block(&BlockContext::new(0, transaction.timestamp));
-            for (side, amount_in, answer) in &transaction.swaps {
+            for Swap(side, amount_in, answer, floor, cap) in &transaction.swaps {
                 let amount_in = BigUint::from_str(amount_in).unwrap();
-                match state.get_amount_out(amount_in, &tokens[1 - side], &tokens[*side]) {
+                let quote =
+                    quote_swap(state.as_ref(), *cap, amount_in, &tokens[1 - side], &tokens[*side]);
+                if let Some(floor) = floor {
+                    // a refusal at the floor undoes the call: the swap leaves nothing
+                    assert_eq!(answer, "UniPoolPairInsufficientOutput()");
+                    match quote {
+                        Ok(quote) => {
+                            let floor = BigUint::from_str(floor).unwrap();
+                            assert!(quote.amount < floor, "{name}, transaction {i}");
+                        }
+                        refused => {
+                            let refusal = refusal(refused);
+                            let early = BEFORE_THE_FLOOR.contains(&refusal.as_str());
+                            assert!(!early, "{name}, transaction {i}: {refusal}");
+                        }
+                    }
+                    continue;
+                }
+                match quote {
                     Ok(quote) => {
                         assert_eq!(quote.amount.to_string(), *answer, "{name}, transaction {i}");
                         state = quote.new_state;
@@ -302,7 +365,11 @@ fn test_swaps_match_the_chain() {
                     .tx
                     .spot_cache
                     .map(|c| {
+                        let key = [c.key.value0, c.key.value1, c.key.ann, c.key.gamma]
+                            .map(|word| word.to_be_bytes::<32>())
+                            .concat();
                         vec![
+                            keccak256(key).to_string(),
                             format!("{:?}", c.status),
                             c.d.to_string(),
                             c.live_spot_wad.to_string(),
@@ -473,6 +540,79 @@ fn test_a_loan_tick_at_its_last_version() {
             refused => assert_eq!(refusal(refused), answer),
         }
     }
+}
+
+/// The pair's own `getCurveParams()` mid-ramp, its ramp fields overridden by an `eth_call` state
+/// override at 26541583, its refusal of a ramp past `MAX_A`, and its checkpoint served while the
+/// stamp matches although the reserves re-solve otherwise: `currentAGammaAndD` on the state
+/// streamed at that block, with the same fields, gives the same `(ann, gamma, D)`, `D` re-solved
+/// from the reserves, and the same revert.
+#[rstest]
+#[case::down_mid_ramp(
+    Some([400000000, 100000000000000000, 1796203267, 200000000, 50000000000000000, 1796205267]),
+    None,
+    "300000000 75000000000000000 10459315435676828769502"
+)]
+#[case::up_a_quarter_in(
+    Some([100000000, 200000000000000000, 1796203767, 400000000, 100000000000000000, 1796205767]),
+    None,
+    "175000000 175000000000000000 10459315376101509959811"
+)]
+#[case::past_max_a_mid_ramp(
+    Some([400000000, 100000000000000000, 1796203267, 800000000, 50000000000000000, 1796205267]),
+    None,
+    "CryptoSwapInvalidInput()"
+)]
+#[case::checkpoint_stamp_matching(
+    None,
+    Some("10459315456813758315913"),
+    "400000000 100000000000000000 10459315456813758315913"
+)]
+#[tokio::test]
+async fn test_curve_mid_ramp_matches_the_pair(
+    #[case] ramp: Option<[u64; 6]>,
+    #[case] invariant_d: Option<&str>,
+    #[case] expected: &str,
+) {
+    let mut state = streamed(USDC_USDT, 26541583)
+        .await
+        .state;
+    let pair = &mut state.pair;
+    if let Some([initial_ann, initial_gamma, initial_time, future_ann, future_gamma, future_time]) =
+        ramp
+    {
+        (pair.initial_ann, pair.initial_gamma, pair.initial_a_gamma_time) =
+            (initial_ann, initial_gamma, initial_time);
+        (pair.future_ann, pair.future_gamma, pair.future_a_gamma_time) =
+            (future_ann, future_gamma, future_time);
+    }
+    if let Some(d) = invariant_d {
+        pair.invariant_d = U256::from_str(d).unwrap();
+    }
+    let got = match state.call(1796204267, |call| call.current_a_gamma_and_d()) {
+        Ok(((ann, gamma, d), _)) => format!("{ann} {gamma} {d}"),
+        Err(revert) => revert.to_string(),
+    };
+    assert_eq!(got, expected);
+}
+
+/// `UniPoolPairRamp._currentAGamma` as the deployed library answers it one second into a ramp of
+/// ten, `ann` going up and `gamma` down. `ann`'s step divides exactly, 28931070 / 10, so one unit
+/// less in its product moves `ann`; `gamma`'s step drops a remainder of 9, 28422972455859 / 10, so
+/// `gamma` stays above the exact line (26021424492889, not 26021424492888.1) and one unit more in
+/// its product moves it.
+#[test]
+fn test_a_ramp_truncates_gammas_step_and_keeps_anns_exact() {
+    let mut state = State::default();
+    let pair = &mut state.pair;
+    (pair.initial_ann, pair.initial_gamma, pair.initial_a_gamma_time) =
+        (960117, 28863721738474, 1796103618);
+    (pair.future_ann, pair.future_gamma, pair.future_a_gamma_time) =
+        (29891187, 440749282615, 1796103628);
+    let ((ann, gamma), _) = state
+        .call(1796103619, |call| call.current_a_gamma())
+        .unwrap();
+    assert_eq!((ann.to_string(), gamma.to_string()), ("3853224".into(), "26021424492889".into()));
 }
 
 /// A pair can hold less of a token than it accounts for, once the token's issuer destroyed some of
