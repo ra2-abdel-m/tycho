@@ -93,11 +93,12 @@ average (51 tokens and 282 holders; median 323, at most 1536); on Arbitrum, bloc
 529168822, 4.2 on average (at most 160).
 
 What would move a balance without such a log, not handled: a token that rebases or charges a fee
-on transfer (USDC, USDT, WETH, USD₮0 and EV do neither today); Ethereum USDT's `destroyBlackFunds`,
-which empties a blacklisted address without a `Transfer` (USDT then refuses the pair's transfers
-too); a transfer to the pair's address before its creation (the pair is created with CREATE2 at a
-predictable address). The three pairs indexed so far match their `balanceOf` at every block of their
-histories.
+on transfer (USDC, USDT, WETH, USD₮0 and EV did neither in the pairs' histories to 4 December
+2026); Ethereum USDT's `destroyBlackFunds`, which empties a blacklisted address without a `Transfer`
+(USDT then refuses the pair's transfers too); a transfer to the pair's address before its creation
+(the pair is created with CREATE2 at a predictable address). Over those histories, to Ethereum
+block 26553131 and Arbitrum block 529873165, the three pairs' balances match their `balanceOf` at
+every block.
 
 A transfer earlier in the creation block is counted, as the modules read the pair store as of the
 end of the block; one in an earlier block is not, and the pair would then start with a balance under

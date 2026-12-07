@@ -192,10 +192,10 @@ pub fn state_changes(
             .entry(pair_tx.pair.clone())
             .or_insert_with(|| known_ticks(reads, &pair_tx.pair));
         // Deployment assumption: the factory deploys and initializes a pair in one transaction
-        // (`createPairWithConfig`; 40 pair slots written in each of the three creations so far),
-        // so the transaction of its `PairCreated` is the one that creates its scalars. A pair
-        // initialized in a later transaction would carry no scalar attribute until then, and the
-        // simulation's decoder refuses a snapshot without them.
+        // (`createPairWithConfig`; 40 pair slots written at each creation, Ethereum block 26527061
+        // and Arbitrum blocks 529160823 and 529163638), so the transaction of its `PairCreated`
+        // creates its scalars. A pair initialized in a later transaction would carry no scalar
+        // attribute until then, and the simulation's decoder refuses a snapshot without them.
         let is_creation = created
             .get(&pair_tx.pair)
             .is_some_and(|(hash, _)| {

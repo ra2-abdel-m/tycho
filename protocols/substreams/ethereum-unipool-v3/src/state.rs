@@ -356,8 +356,8 @@ mod tests {
     }
 
     /// A loan tick enters its grid with the three `TickData` words at its version, its bitmap bit
-    /// and its version: a `uint232` alone in its slot, whose top 24 bits are not version (no
-    /// history so far holds a loan).
+    /// and its version: a `uint232` alone in its slot, whose top 24 bits are not version (the
+    /// pairs' histories to 4 December 2026 hold no loan).
     #[test]
     fn test_a_loan_tick_holds_its_data_at_its_version() {
         let (side, tick) = (0, 7);
@@ -560,10 +560,11 @@ mod tests {
         assert_eq!(changes.paused, Some(true));
     }
 
-    /// Six fields of side 0's `TokenStorage` no history so far has held, where the compiler lays
-    /// them out: `surplusAdvanced` (slot 1, byte 31), `unrealizedInterestCut` (slot 2, from byte
-    /// 16), `interestCutFraction` (slot 3, from byte 23, 9 bytes), `reserveDust` (slot 8, from byte
-    /// 16), `collateralBalance` (slot 10, from byte 16), `fillClaimsOwed` (slot 12).
+    /// Six fields of side 0's `TokenStorage`, zero throughout the pairs' histories to 4 December
+    /// 2026, where the compiler lays them out: `surplusAdvanced` (slot 1, byte 31),
+    /// `unrealizedInterestCut` (slot 2, from byte 16), `interestCutFraction` (slot 3, from byte 23,
+    /// 9 bytes), `reserveDust` (slot 8, from byte 16), `collateralBalance` (slot 10, from byte 16),
+    /// `fillClaimsOwed` (slot 12).
     #[test]
     fn test_token_fields_no_history_holds_at_their_offsets() {
         let slot = |k: u8| {
@@ -607,8 +608,8 @@ mod tests {
 
     /// An order tick reads each sub-bucket at its own version: the versions word holds a leg per
     /// sub-bucket, its version in bits 4-63 and its tag in bits 0-3, and a version moves on once a
-    /// bucket is consumed whole (no history so far holds one past 0). Here tick 6's lent leg is at
-    /// version 258 with tag 1, its dead leg at version 3 with tag 13.
+    /// bucket is consumed whole (the pairs' histories to 4 December 2026 hold none past 0). Here
+    /// tick 6's lent leg is at version 258 with tag 1, its dead leg at version 3 with tag 13.
     #[test]
     fn test_an_order_tick_reads_its_buckets_at_their_versions() {
         let (side, tick) = (0, 6);
