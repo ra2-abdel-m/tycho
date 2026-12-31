@@ -21,6 +21,6 @@ pub(super) use cryptoswap::{
 pub(super) use cryptoswap_verified::try_get_d_verified;
 pub(super) use effective_state::{
     bracket_floor, bracket_hi, bracket_lo, canonical_point, solve_positioning, try_fast_canonical,
-    try_fast_reconstruct,
+    try_fast_reconstruct, FAST_TOL_DIV,
 };
 pub(in crate::evm::protocol::unipool_v3) use types::*;

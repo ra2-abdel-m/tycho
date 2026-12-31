@@ -91,7 +91,7 @@ pub(in crate::evm::protocol::unipool_v3) struct Ctx {
     /// The taker IN token's Curve coin index, 0 or 1.
     pub(super) in_coin: usize,
     /// The taker OUT token's Curve coin index, 0 or 1.
-    out_coin: usize,
+    pub(super) out_coin: usize,
     /// The raw WAD spot captured once pre-pass: the stale classifier.
     pub(super) spot0: U256,
     /// The reconstruction bracket's `x0` floor.

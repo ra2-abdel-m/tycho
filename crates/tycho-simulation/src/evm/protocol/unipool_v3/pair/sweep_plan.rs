@@ -5,7 +5,7 @@
 use ruint::uint;
 
 use super::{
-    curve::{self, Bracket},
+    curve::{self, Bracket, FAST_TOL_DIV},
     fixedpoint::{self as fp, WAD},
     revert::PANIC_ARRAY_INDEX,
     sweep::{
@@ -788,10 +788,10 @@ fn positioned_at(plan: &SplitPlan, k: u64) -> Result<u64> {
     }
 }
 
-/// The net raw IN input that moves the planning curve's spot to `b` (zero when already past it),
-/// and whether `b` is inside the reconstruction bracket: the fast closed-probe solve warm-started
-/// from the memo, else the bracketed Illinois solve seeded from it; on the canonical point in
-/// `POS_SNAP` mode. `(netIn, ok)`.
+/// The net raw IN input that moves the planning curve's spot to `b` (zero when already past it, or
+/// as [`routed_input`] drops it), and whether `b` is inside the reconstruction bracket: the fast
+/// closed-probe solve warm-started from the memo, else the bracketed Illinois solve seeded from it;
+/// on the canonical point in `POS_SNAP` mode. `(netIn, ok)`.
 ///
 /// port of UniPoolPairSweepPlan._curveInputToPrice (UniPoolPairSweepPlan.sol:818).
 fn curve_input_to_price(
@@ -862,7 +862,20 @@ fn curve_input_to_price(
             U256::ZERO
         }
     };
-    Ok((net_in, true))
+    Ok((routed_input(ctx, c, net_in)?, true))
+}
+
+/// A positioning input: `net_in`, or zero when it is under the fast solve's width
+/// (`reserveIn / FAST_TOL_DIV`) and the curve cannot price it.
+///
+/// port of UniPoolPairSweepPlan._routedInput (UniPoolPairSweepPlan.sol:884).
+fn routed_input(ctx: &Ctx, c: &curve::State, net_in: U256) -> Result<U256> {
+    let reserve_in = if ctx.in_coin == 0 { c.reserve0 } else { c.reserve1 };
+    if net_in.is_zero() || net_in >= fp::div(reserve_in, FAST_TOL_DIV)? {
+        return Ok(net_in);
+    }
+    let (_, priced) = curve::try_get_dy(c, ctx.in_coin, ctx.out_coin, net_in)?;
+    Ok(if priced { net_in } else { U256::ZERO })
 }
 
 /// Arms the memo with the canonical lattice point of a solve's landing; false when the lattice
@@ -1094,4 +1107,52 @@ fn live_cert(ctx: &mut Ctx, p: &Pass) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    const ONE: u64 = 1_000_000_000_000_000_000;
+
+    /// 18-decimal reserves at a price scale of 1, at `A` 100 and `gamma` 0.1.
+    fn curve_at(reserve0: u64, reserve1: u64) -> curve::State {
+        curve::State {
+            ann: U256::from(4_000_000),
+            gamma: U256::from(100_000_000_000_000_000u64),
+            price_scale: WAD,
+            precision0: U256::ONE,
+            precision1: U256::ONE,
+            reserve0: U256::from(reserve0),
+            reserve1: U256::from(reserve1),
+            ..Default::default()
+        }
+    }
+
+    /// Reserves of 1e18 make inputs under 1e18 / 1e14 = 10,000 units narrow. A narrow one is routed
+    /// only when the curve prices it: it does on equal reserves; it does not against a reserve of a
+    /// single unit, outside the curve's domain, nor where one unit is less than the curve's solve
+    /// can tell apart. An input of 10,000 is routed without asking.
+    #[rstest]
+    #[case::nothing_to_route([ONE, 1], 0, 0, 0)]
+    #[case::narrow_and_priced([ONE, ONE], 0, 9_999, 9_999)]
+    #[case::narrow_and_out_of_domain([ONE, 1], 0, 9_999, 0)]
+    #[case::wide_and_out_of_domain([ONE, 1], 0, 10_000, 10_000)]
+    #[case::narrow_token1_in([1, ONE], 1, 9_999, 0)]
+    #[case::wide_token1_in([1, ONE], 1, 10_000, 10_000)]
+    #[case::under_the_solve_s_noise([ONE + 18_518_518_365, ONE], 0, 1, 0)]
+    fn test_a_narrow_positioning_input_is_routed_only_when_priced(
+        #[case] reserves: [u64; 2],
+        #[case] in_coin: usize,
+        #[case] net_in: u64,
+        #[case] routed: u64,
+    ) {
+        let mut ctx = Ctx::default();
+        (ctx.in_coin, ctx.out_coin) = (in_coin, 1 - in_coin);
+        let c = curve_at(reserves[0], reserves[1]);
+        let got = routed_input(&ctx, &c, U256::from(net_in)).unwrap();
+        assert_eq!(got, U256::from(routed));
+    }
 }

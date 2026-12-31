@@ -40,7 +40,8 @@ const FAST_BACKOFF_CAP: usize = 64;
 /// `FAST_FALSI_CAP` (UniPoolPairEffectiveState.sol:38).
 const FAST_FALSI_CAP: usize = 64;
 /// `FAST_TOL_DIV`, 1e14 (UniPoolPairEffectiveState.sol:40).
-const FAST_TOL_DIV: U256 = uint!(100000000000000_U256);
+pub(in crate::evm::protocol::unipool_v3::pair) const FAST_TOL_DIV: U256 =
+    uint!(100000000000000_U256);
 /// `CANON_GUESS_TOL_DIV`, 1e10 (UniPoolPairEffectiveState.sol:42).
 const CANON_GUESS_TOL_DIV: U256 = uint!(10000000000_U256);
 /// `FAST_NUDGE_CAP` (UniPoolPairEffectiveState.sol:44).
