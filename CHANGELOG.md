@@ -1,3 +1,352 @@
+## [0.583.0](https://github.com/propeller-heads/tycho/compare/0.582.1...0.583.0) (2026-12-30)
+
+
+### Features
+
+* **price-level-stream:** serve venue 0xb405eff4 as Blazar ([3f596dd](https://github.com/propeller-heads/tycho/commit/3f596dd574d4bbc6540bb3fd1b07330f2f9963b4))
+
+
+### Bug Fixes
+
+* **price-level-stream:** set Blazar gas to the swap alone ([1173ccf](https://github.com/propeller-heads/tycho/commit/1173ccfbf1a1c7725731f51a3918835b4fac7008))
+
+## [0.582.1](https://github.com/propeller-heads/tycho/compare/0.582.0...0.582.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **execution:** use the fixed Uniswap V4 executor on Elysium ([45edf57](https://github.com/propeller-heads/tycho/commit/45edf5735ec2001092ecfe6a716d3cac9c52192d))
+
+## [0.582.0](https://github.com/propeller-heads/tycho/compare/0.581.1...0.582.0) (2026-12-29)
+
+
+### Features
+
+* **execution:** register the deployed LiquidFi executors ([189a431](https://github.com/propeller-heads/tycho/commit/189a4311f0eff54dd7cddb6dc250feabc6f0efee))
+
+## [0.581.1](https://github.com/propeller-heads/tycho/compare/0.581.0...0.581.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **indexer:** revert giving new DCI params to every component ([18df2e5](https://github.com/propeller-heads/tycho/commit/18df2e558f6c6a8ba1ea7b4f0a787da67a8e34a7))
+
+## [0.581.0](https://github.com/propeller-heads/tycho/compare/0.580.0...0.581.0) (2026-12-28)
+
+
+### Features
+
+* **execution:** route lista_v3 through the deployed UniswapV3Executor ([dbd5fd0](https://github.com/propeller-heads/tycho/commit/dbd5fd0806b1290d138b01ab77d421a9bee08fec))
+* **simulation:** decode lista_v3 pools as UniswapV3State ([33c307c](https://github.com/propeller-heads/tycho/commit/33c307c015846f091968e875f3b219ec557b2e04))
+* **substreams:** index Lista V3 on BSC and Ethereum ([96af222](https://github.com/propeller-heads/tycho/commit/96af222d9cf53c518d2824113b5714cd62c90b68))
+
+## [0.580.0](https://github.com/propeller-heads/tycho/compare/0.579.0...0.580.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **common:** BlockTiming's fields, and expected_interval's return,
+are BlockInterval, not Duration; build one with BlockInterval::new or
+Duration::try_into, read it with get().
+ChainConfigError::InvalidBlockInterval is a tuple variant holding the
+interval. A block interval must be from 1 µs to 1 h (was whole
+milliseconds from 1 ms to 1 day). Chain config files reject unknown
+keys under native, wrapped_native, default_tvl_thresholds and at the
+top level.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* **common:** a chain config file's chain entries replace
+`block_time_secs` with `block_timing`, and an entry with an unknown
+field fails to load. Every deployed file with a custom chain needs
+this edit before the upgrade:
+
+    # before
+    block_time_secs: 1
+    # after
+    block_timing:
+      type: minimum         # or exact, slotted; or variable, with average_ms
+      interval_ms: 1000
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Features
+
+* **client:** name the header a round advanced to ([dd5f918](https://github.com/propeller-heads/tycho/commit/dd5f9189fc0eb9d7e0c83e15d77fbc3ba6f99a49))
+* **common:** describe each chain's block timing ([a3f5378](https://github.com/propeller-heads/tycho/commit/a3f53789561e1bfd8d443b2686b3cf6427be7bbd))
+* **common:** make every BlockTiming interval valid by construction ([f346bb6](https://github.com/propeller-heads/tycho/commit/f346bb6686daba1fcd9f9aaa3950b22a24c13c83))
+* **simulation:** project the execution block by the chain's timing ([6a5b9b4](https://github.com/propeller-heads/tycho/commit/6a5b9b40a77730a78561ea297069d019678c066b))
+* **simulation:** report the execution block and test next-block swaps in it ([d8eb48c](https://github.com/propeller-heads/tycho/commit/d8eb48cef15ac0569f75c8d43d0264ca792844f6))
+* **simulation:** warn once about a stale block interval ([5bc9f5c](https://github.com/propeller-heads/tycho/commit/5bc9f5c313b046bf664d902f27da11a0230449e5))
+* **test:** name only the timestamp of the next block ([7dc68ef](https://github.com/propeller-heads/tycho/commit/7dc68ef67cd03aef571ec3a36cded72b71a6ee14))
+
+
+### Bug Fixes
+
+* **client:** rank a sealed block above its partials in a round ([dd0e012](https://github.com/propeller-heads/tycho/commit/dd0e0127a18ce03bcca535ee193d3a38b62a4901))
+* **common:** name rejected block intervals, source every chain timing ([ffd6658](https://github.com/propeller-heads/tycho/commit/ffd6658e2472fbff169e0ee311988f4d76ef45f8))
+* **simulation:** address the fourth review of the execution block ([1c5c9e9](https://github.com/propeller-heads/tycho/commit/1c5c9e9f1c3790f781f79f8268019c09268bedb0))
+* **simulation:** address the second review of the execution block ([78c3526](https://github.com/propeller-heads/tycho/commit/78c3526cb845f349543c4d444deed722e8121275))
+* **simulation:** address the third review of the execution block ([1274353](https://github.com/propeller-heads/tycho/commit/1274353e4cc5b8878b1d13e234c24f38ce3f5532))
+* **simulation:** end a measured run at a header no rate explains ([a44f089](https://github.com/propeller-heads/tycho/commit/a44f089615a1d68890781cccc47ecbd8090f1762))
+* **simulation:** find skipped slots in constant time ([30fd72e](https://github.com/propeller-heads/tycho/commit/30fd72e3cfec4b91f8dddf0c4c2e3b5c0dce45ba))
+* **simulation:** keep the execution block in a round nothing advanced ([ab03834](https://github.com/propeller-heads/tycho/commit/ab0383442ac276a0696b7b0a616080d49a9b4563))
+* **simulation:** measure the execution block's timestamp from the stream ([6001535](https://github.com/propeller-heads/tycho/commit/6001535816b4f69cc3c75c2f4f3cf6b725ab2637))
+* **simulation:** pin the no-Ready round, carry the execution timestamp ([36911af](https://github.com/propeller-heads/tycho/commit/36911af7484375113f622a775ff07e37e45a2e04))
+* **simulation:** require synchronizer states in decoded feed messages ([16f26b9](https://github.com/propeller-heads/tycho/commit/16f26b91cfaac9c98c0cc6950fc06ab7b26bf617))
+* **simulation:** restore the phase when a header does not extend the window ([3c34b85](https://github.com/propeller-heads/tycho/commit/3c34b856dfbf8e327a1fde890559272dd6159fbd))
+* **simulation:** skip updates no block matches, state the speed-up case ([23955ab](https://github.com/propeller-heads/tycho/commit/23955ab84e6cd5794194c726bc547c197f257ca5))
+
+## [0.579.0](https://github.com/propeller-heads/tycho/compare/0.578.0...0.579.0) (2026-12-24)
+
+
+### Features
+
+* **erc4626:** index stUSDS with per-vault getter entrypoints ([eb0175d](https://github.com/propeller-heads/tycho/commit/eb0175ddeeee675058c62b2f73ca6313a2d85ed1))
+* **erc4626:** trace the Spark and sUSDS rate getters ([4e70a7e](https://github.com/propeller-heads/tycho/commit/4e70a7eadcca33cd87edabe34e02737a68522b00))
+* **testing:** run the indexer with the package's DCI blacklist ([5ebaba4](https://github.com/propeller-heads/tycho/commit/5ebaba41bc745d58531b08b50bbc5f27ad6f8b69))
+
+
+### Bug Fixes
+
+* **erc4626:** give stUSDS its own swap gas ([ee21037](https://github.com/propeller-heads/tycho/commit/ee2103792175dee3f019f9e68ed5ca1d33ccdacd))
+* **erc4626:** read the redeem limit from maxRedeem ([721094e](https://github.com/propeller-heads/tycho/commit/721094e3f510367263a3fa24599fd5c30b7594ec))
+* **erc4626:** read vaults at the block a quote executes in ([d0a9e6e](https://github.com/propeller-heads/tycho/commit/d0a9e6e7000c12889bc61fbd39299f5c7a871023))
+* **erc4626:** recover from a failed vault read in delta_transition too ([871914d](https://github.com/propeller-heads/tycho/commit/871914d72dd6185f28b8da350623a3e081ceaa36))
+* **erc4626:** refuse quotes above maxDeposit and maxRedeem ([2352c42](https://github.com/propeller-heads/tycho/commit/2352c4230d94e41e84e02704642616dc1a878b6f))
+* **erc4626:** refuse zero-amount swaps ([573e574](https://github.com/propeller-heads/tycho/commit/573e574b00cc8e92c5601e861c46f996980ddaec))
+* **erc4626:** reject unknown keys in the vault params ([c148431](https://github.com/propeller-heads/tycho/commit/c148431c4f3ef8a10fa28aedddf1fa525491bace))
+* **testing:** decode and execute erc4626 in protocol testing ([9b88a7b](https://github.com/propeller-heads/tycho/commit/9b88a7b0291add513529a425649d7f04bfbc9184))
+
+## [0.578.0](https://github.com/propeller-heads/tycho/compare/0.577.0...0.578.0) (2026-12-23)
+
+
+### Features
+
+* remove the BopAMM integration ([77e108a](https://github.com/propeller-heads/tycho/commit/77e108a18dcb9b96a529cf55888e021043c5c0f1))
+* remove the CoW AMM integration ([4bbf0da](https://github.com/propeller-heads/tycho/commit/4bbf0da025537b0d818effe768a7053a96cec218))
+
+
+### Bug Fixes
+
+* **simulation:** fill a dollarstore PoolTargetPrice target below par ([e9b94a7](https://github.com/propeller-heads/tycho/commit/e9b94a7ae452bc6d2a19c89367c76543978c190a))
+* **simulation:** fill a sky PoolTargetPrice target below the flat price ([204b63d](https://github.com/propeller-heads/tycho/commit/204b63d3d5bf93f0f40a61da0d3b75df86350110))
+
+## [0.577.0](https://github.com/propeller-heads/tycho/compare/0.576.0...0.577.0) (2026-12-23)
+
+
+### Features
+
+* **execution:** switch to new executor on Polygon ([3d02b6e](https://github.com/propeller-heads/tycho/commit/3d02b6e302b43220bfeb78ef15d228e2595db0b1))
+* **execution:** switch to new executors ([7160383](https://github.com/propeller-heads/tycho/commit/7160383686cf633db7b8059f7228d2bc7c1077bb))
+
+## [0.576.0](https://github.com/propeller-heads/tycho/compare/0.575.2...0.576.0) (2026-12-23)
+
+
+### Features
+
+* **execution:** charge gas only for transfers the router makes ([6c0c6da](https://github.com/propeller-heads/tycho/commit/6c0c6da85683f9fb768ca73bcdcbfb41f648976f))
+
+
+### Bug Fixes
+
+* **simulation:** measure the native wrapper's gas on each chain ([bb16695](https://github.com/propeller-heads/tycho/commit/bb166951bce535a4e76fa7503422e221ce59717a))
+* **simulation:** name the chains without a measured wrap ([1b82292](https://github.com/propeller-heads/tycho/commit/1b8229266b7b6c03964318e5d1f44ed225bd5e93))
+* **simulation:** price the native wrapper's gas from measured swaps ([e3ab6e1](https://github.com/propeller-heads/tycho/commit/e3ab6e1b626024caa385e934c033995f561232ba))
+
+## [0.575.2](https://github.com/propeller-heads/tycho/compare/0.575.1...0.575.2) (2026-12-23)
+
+
+### Performance Improvements
+
+* **indexer:** stop copying tracked slots on every DCI block ([354a1c7](https://github.com/propeller-heads/tycho/commit/354a1c7418199b27990d4c30a843fd81426ca6ae))
+
+## [0.575.1](https://github.com/propeller-heads/tycho/compare/0.575.0...0.575.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ramses-v3:** follow pool balances through token transfers ([81e49b1](https://github.com/propeller-heads/tycho/commit/81e49b199643967add7034c1c7d62bac2175de07))
+
+## [0.575.0](https://github.com/propeller-heads/tycho/compare/0.574.3...0.575.0) (2026-12-23)
+
+
+### Features
+
+* **simulation:** remove Balancer V3 ([d18f8ff](https://github.com/propeller-heads/tycho/commit/d18f8ffa0d2dc89b6f20663a72f00449e406bb35))
+
+## [0.574.3](https://github.com/propeller-heads/tycho/compare/0.574.2...0.574.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **indexer:** check finalized slots before refetching a DCI token account ([cf154e2](https://github.com/propeller-heads/tycho/commit/cf154e2066ec1c45c8e0694bd43905da9410f211))
+* **indexer:** count tracked slots across all DCI cache layers ([141bab4](https://github.com/propeller-heads/tycho/commit/141bab4bd222b829a5ab72eef12efe71876ac72a))
+* **indexer:** give new DCI params to every component of an entrypoint ([e161457](https://github.com/propeller-heads/tycho/commit/e161457e22561d00ab11627dfcf49718c0a55414))
+
+## [0.574.2](https://github.com/propeller-heads/tycho/compare/0.574.1...0.574.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **indexer:** stop measuring DCI cache size on the block path ([e210ee9](https://github.com/propeller-heads/tycho/commit/e210ee961d2111b9a53deab29108b490b364c4c9)), closes [#1813](https://github.com/propeller-heads/tycho/issues/1813)
+
+
+### Performance Improvements
+
+* **indexer:** count DCI cache keys without hashing the finalized ones ([8928c54](https://github.com/propeller-heads/tycho/commit/8928c541d29e6b848de031a09b0347b2f103a6bd))
+
+## [0.574.1](https://github.com/propeller-heads/tycho/compare/0.574.0...0.574.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **tycho-simulation:** unblock the Fluid ETH/USDC pool ([73c4b5c](https://github.com/propeller-heads/tycho/commit/73c4b5c1b14efc6c6a56390e017611ece6aadfe6))
+
+## [0.574.0](https://github.com/propeller-heads/tycho/compare/0.573.0...0.574.0) (2026-12-22)
+
+
+### Features
+
+* **execution:** attach LiquidFi discount vouchers to swaps ([36e4077](https://github.com/propeller-heads/tycho/commit/36e4077ee306b3b776a81d366603405cece67ed5))
+* **execution:** execute LiquidFi swaps ([0843fb3](https://github.com/propeller-heads/tycho/commit/0843fb3874e0251a0b538a12a750267e83181900))
+* **integration-test:** quote LiquidFi with vouchers when a key is set ([8c9b03f](https://github.com/propeller-heads/tycho/commit/8c9b03fddf09eceff68ac30b5c3885aefe8c5c34))
+* **liquidfi:** record refused vouchers in an event ([b8abd1d](https://github.com/propeller-heads/tycho/commit/b8abd1d90dcc14136be48b6d51bb71fda1ff23c3))
+* **simulation:** quote LiquidFi with discount vouchers ([9f6493d](https://github.com/propeller-heads/tycho/commit/9f6493d527bee05a255e61c6b964b3314e7dd22c))
+* **simulation:** stream LiquidFi pAMM states ([8023057](https://github.com/propeller-heads/tycho/commit/802305744ea383bea5ce2b92c4b213c3ccf8c7de))
+
+
+### Bug Fixes
+
+* **execution:** clear forge lint findings in the LiquidFi executor ([559ad99](https://github.com/propeller-heads/tycho/commit/559ad99dd2679ebaf01c0e905bf56a8f2c46526e))
+* **execution:** fall back to the standard price when LiquidFi refuses a voucher ([1680d46](https://github.com/propeller-heads/tycho/commit/1680d465f80beb465b44a7077a872db6d1005106))
+* **liquidfi:** back off voucher renewals and fail on unknown answers ([3663e5e](https://github.com/propeller-heads/tycho/commit/3663e5e08de22e6d30658b12c56ccf3a9f350010))
+* **liquidfi:** end the feed on a node without block overrides ([c44472e](https://github.com/propeller-heads/tycho/commit/c44472eb50b0d2f8c3e6ef2489f1d0dbbc5b944d))
+* **liquidfi:** keep renewed vouchers and fail closed on a bad clock ([709c846](https://github.com/propeller-heads/tycho/commit/709c8463fc0910373b45cdce1f3367e9d605192d))
+* **liquidfi:** measure read lag when the node answers ([09dd35d](https://github.com/propeller-heads/tycho/commit/09dd35de7b8001080a527dcc60ba83f9ae872642))
+* **liquidfi:** take a new venue before rejecting its pairs ([e5dadff](https://github.com/propeller-heads/tycho/commit/e5dadffebac0c7440539e703377bc4af1d9591c8))
+* **simulation:** harden the LiquidFi feed after review ([6c39e25](https://github.com/propeller-heads/tycho/commit/6c39e257dedf9bf331dcbbe76c40ff77bfd930e6))
+
+## [0.573.0](https://github.com/propeller-heads/tycho/compare/0.572.1...0.573.0) (2026-12-22)
+
+
+### Features
+
+* **ethereum-uniswap-v4:** correct state written from foreign events ([cf95d9e](https://github.com/propeller-heads/tycho/commit/cf95d9e0163b03cf6667071f248ea7347c563570))
+
+
+### Bug Fixes
+
+* **ethereum-uniswap-v4:** check the chain and block of a foreign-event correction ([51363fe](https://github.com/propeller-heads/tycho/commit/51363fe8fce3edb59154a67ebaba4d5553d82ff3))
+* **ethereum-uniswap-v4:** read merged set_sum values in map_corrections ([1d28bb7](https://github.com/propeller-heads/tycho/commit/1d28bb77841302c70a2f184b55159beed6d67140))
+* **ethereum-uniswap-v4:** report a missing extraction state in the correction script ([94690e5](https://github.com/propeller-heads/tycho/commit/94690e5fb4a7ca3bf3263d56b91eef07ad8b5f28))
+* **ethereum-uniswap-v4:** skip foreign logs whose ticks do not fit i32 ([250d55e](https://github.com/propeller-heads/tycho/commit/250d55ecd422e6efcf2d69900eb76a88a50b3c84))
+
+## [0.572.1](https://github.com/propeller-heads/tycho/compare/0.572.0...0.572.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **tycho-simulation:** ignore the indexer's tracing-error pause on Fluid pools ([42ab7aa](https://github.com/propeller-heads/tycho/commit/42ab7aa47756db41cb7d72a3a69766ad4e708ed4))
+
+## [0.572.0](https://github.com/propeller-heads/tycho/compare/0.571.5...0.572.0) (2026-12-21)
+
+
+### Features
+
+* **tycho-simulation:** carry the post-swap pool without afterSwap ([1aab70c](https://github.com/propeller-heads/tycho/commit/1aab70cd58df1875eb502d6647502f779261aa5c))
+* **tycho-simulation:** keep afterSwap pool writes in the returned state ([6d592dc](https://github.com/propeller-heads/tycho/commit/6d592dc7b3171ea0764711ac7c59351f19c547b2))
+* **tycho-simulation:** price V4 swaps on the pool beforeSwap leaves ([c49c666](https://github.com/propeller-heads/tycho/commit/c49c666110c366e9352cfc75021bf333456acf52)), closes [#1830](https://github.com/propeller-heads/tycho/issues/1830)
+
+
+### Bug Fixes
+
+* **tycho-simulation:** carry hook and PoolManager storage after a swap ([4139630](https://github.com/propeller-heads/tycho/commit/4139630e1ca99855bce07110022ef229f6c7bf36))
+
+
+### Performance Improvements
+
+* **tycho-simulation:** look up the tick slots a V4 hook writes ([1cca71b](https://github.com/propeller-heads/tycho/commit/1cca71b35f8f7867b11d9c3e58ab0fc3250c31d2))
+* **tycho-simulation:** look up the tickBitmap words a V4 hook writes ([1d73c4e](https://github.com/propeller-heads/tycho/commit/1d73c4e1bb1fa16b586e40b2b66c6314c14456b9))
+
+## [0.571.5](https://github.com/propeller-heads/tycho/compare/0.571.4...0.571.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **simulation:** accrue Fluid utilization to the execution block ([11f2ae5](https://github.com/propeller-heads/tycho/commit/11f2ae518816c655295bd3dd3e4a2b32b87b0e5b))
+* **simulation:** check Fluid debt ratio at the dex's stored center price ([3b1321a](https://github.com/propeller-heads/tycho/commit/3b1321acd8a5fff3a1f85eeb2fe4c33e49cc48d8))
+* **simulation:** check token0 debt on Fluid token0 -> token1 swaps ([6712e8b](https://github.com/propeller-heads/tycho/commit/6712e8b4ab80d3902c6585c11b4116c8a53ee8fd))
+* **simulation:** expand Fluid dex limits to the execution block ([3dde1a3](https://github.com/propeller-heads/tycho/commit/3dde1a338772c4367be649b4412433ec4463f366))
+* **simulation:** keep Fluid withdraws and borrows one unit inside limits ([9bad2d5](https://github.com/propeller-heads/tycho/commit/9bad2d56a79ac790d4dda74ce916b68441310a34))
+* **simulation:** load Fluid states serialized without dex debts ([cb28c79](https://github.com/propeller-heads/tycho/commit/cb28c793823fd323cc32328efe323db6e090ff98))
+* **simulation:** model Fluid Liquidity's debt-ratio protocol check ([f9ed0ac](https://github.com/propeller-heads/tycho/commit/f9ed0accb6d873c948f691440a70ce4f63eea583))
+* **simulation:** model Fluid Liquidity's max-utilization check ([e41f2a9](https://github.com/propeller-heads/tycho/commit/e41f2a9497a10e351b2d09304aaf48e971691b70))
+* **simulation:** model Fluid Liquidity's minimum operate amount ([63d9110](https://github.com/propeller-heads/tycho/commit/63d9110608fc8b53fd0e3bfd46acf5a1d4b72e4c))
+* **simulation:** model Fluid Liquidity's operate amount ratio check ([a6899e5](https://github.com/propeller-heads/tycho/commit/a6899e5c6dc7e221898986d75a501ad0edc42071))
+* **simulation:** port the Fluid dex oracle check to the stored price ([ddc9fd4](https://github.com/propeller-heads/tycho/commit/ddc9fd4a0af4d592409842a4a6366fd6d3ab3af3))
+* **simulation:** read before assigning in Fluid delta_transition ([c092399](https://github.com/propeller-heads/tycho/commit/c092399db35f0083d5f6e346caeb448113b160bb))
+* **simulation:** refuse Fluid tokens with stale decimals as invalid input ([a227987](https://github.com/propeller-heads/tycho/commit/a22798741b978632402c19e69161dea5434430f5))
+* **simulation:** report Fluid's 11026 as a recoverable error ([09ec647](https://github.com/propeller-heads/tycho/commit/09ec647a37c278ad61586fb833c6b2386e8e796d))
+* **simulation:** require Liquidity storage on every Fluid state ([16eb596](https://github.com/propeller-heads/tycho/commit/16eb596047bb3e0a76ac5b59a4b8064a84595709))
+
+## [0.571.4](https://github.com/propeller-heads/tycho/compare/0.571.3...0.571.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* **tycho-simulation:** price the V4 spot price fallback as a buy ([cdd9c67](https://github.com/propeller-heads/tycho/commit/cdd9c67152ed31058d80b2cfb5c8e81064b193df))
+* **tycho-simulation:** size the V4 fallback probes from a sale ([222c3bd](https://github.com/propeller-heads/tycho/commit/222c3bddb4aa5f4c58e8103c01dfb368ea48e67c))
+
+## [0.571.3](https://github.com/propeller-heads/tycho/compare/0.571.2...0.571.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **ci:** send X-Artifact-By when publishing the protocol dashboard ([f31f6dd](https://github.com/propeller-heads/tycho/commit/f31f6dd3e97f9cfd06212ee7c44527bcab9be963))
+* **ci:** stop publishing the protocol dashboard from pull requests ([e8a7755](https://github.com/propeller-heads/tycho/commit/e8a7755da0e8fd28559624dda85097fb5a7f7f9d))
+
+## [0.571.2](https://github.com/propeller-heads/tycho/compare/0.571.1...0.571.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **tycho-simulation:** give afterSwap what beforeSwap stored in TSTORE ([8973345](https://github.com/propeller-heads/tycho/commit/89733453a4d875a2287e0ad787e02ea5a14a6f2a))
+* **tycho-simulation:** put the input the pool took in the swap delta ([3e7ac85](https://github.com/propeller-heads/tycho/commit/3e7ac856320ee2f91c9f21ca567cb5c6d31299e3))
+* **tycho-simulation:** return the transient storage that a call leaves ([18751cb](https://github.com/propeller-heads/tycho/commit/18751cb3ca8d509f4cf01b36d2a0a107bf689913))
+
+## [0.571.1](https://github.com/propeller-heads/tycho/compare/0.571.0...0.571.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **curve:** accept closed 1-wei bracket in StableSwap supply query ([1a57785](https://github.com/propeller-heads/tycho/commit/1a57785da827dbb65b46686601812bb084cc2beb))
+
+
+### Performance Improvements
+
+* **curve:** add a native CryptoSwap swap-to-price solver ([290cc6b](https://github.com/propeller-heads/tycho/commit/290cc6b0d82aadcc14b7b2cdc83e961599bb1fcb))
+* **curve:** add a per-state quote cache for Curve pools ([4edf953](https://github.com/propeller-heads/tycho/commit/4edf95380f3cd370eb8e1aedf51229e4869fe4e7))
+* **curve:** add an `f64` price estimator for StableSwap pools ([a3a3f65](https://github.com/propeller-heads/tycho/commit/a3a3f651521f530e6e628a44a14b141b60d1bc72))
+* **curve:** add warm-start `get_d_from` to StableSwap math ([06373c7](https://github.com/propeller-heads/tycho/commit/06373c712e7c2c86d42f2208e7b5bb5648192497))
+* **curve:** answer supply-to-price queries natively on `CurveState` ([1d80ca2](https://github.com/propeller-heads/tycho/commit/1d80ca25b4d44ca0d9b43438020f924947b74884))
+* **curve:** solve StableSwap price targets from an `f64` estimate ([0d057ee](https://github.com/propeller-heads/tycho/commit/0d057eed62036b8f155b30e2f3bdf6e16febb420))
+* **query_pool_swap:** stop within a 1e-12 band at zero tolerance ([93586ab](https://github.com/propeller-heads/tycho/commit/93586aba79ed06308663d1fe052f790c5383983c))
+
+## [0.571.0](https://github.com/propeller-heads/tycho/compare/0.570.0...0.571.0) (2026-12-18)
+
+
+### Features
+
+* **execution:** register the Curve executor on Base ([b4fbb51](https://github.com/propeller-heads/tycho/commit/b4fbb516b8c6ceb83174f414cd51525131710d4e))
+
+## [0.570.0](https://github.com/propeller-heads/tycho/compare/0.569.0...0.570.0) (2026-12-18)
+
+
+### Features
+
+* **execution:** configure the Hanji fallback executor for Base ([b99bb81](https://github.com/propeller-heads/tycho/commit/b99bb818b16520d649466d3ad7483c67494ef249))
+* **execution:** register the deployed Hanji executors on Base ([f8d73ae](https://github.com/propeller-heads/tycho/commit/f8d73aec2611fb828d349d8cb93e51f724661a85))
+
 ## [0.569.0](https://github.com/propeller-heads/tycho/compare/0.568.3...0.569.0) (2026-12-17)
 
 

@@ -28,7 +28,7 @@ use tycho_simulation::{
     protocol::models::{DecoderContext, ProtocolComponent as ProtocolComponentModel, Update},
     tycho_client::feed::{
         synchronizer::{Snapshot, StateSyncMessage},
-        BlockHeader, FeedMessage,
+        BlockHeader, FeedMessage, SynchronizerState,
     },
     tycho_common::{
         models::{
@@ -84,7 +84,6 @@ static CLONE_TO_BASE_PROTOCOL: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| 
         ("arc-uniswap-v2", "ethereum-uniswap-v2"),
         ("arc-uniswap-v3", "ethereum-uniswap-v3-logs-only"),
         ("arc-uniswap-v4-no-hooks", "ethereum-uniswap-v4/no-hooks"),
-        ("base-balancer-v3", "ethereum-balancer-v3"),
         ("robinhood-sushiswap-v3", "ethereum-uniswap-v3-logs-only"),
         ("robinhood-robinswap-v3", "ethereum-uniswap-v3-logs-only"),
         ("robinhood-gigadex-v3", "ethereum-pancakeswap-v3"),
@@ -92,7 +91,10 @@ static CLONE_TO_BASE_PROTOCOL: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| 
         ("elysium-kleos-v3", "ethereum-uniswap-v3-logs-only"),
         ("elysium-elyspump-v3", "ethereum-uniswap-v3-logs-only"),
         ("elysium-stockiumswap-v3", "ethereum-uniswap-v3-logs-only"),
-        ("unichain-curve", "ethereum-curve"),
+        ("bsc-lista-v3", "ethereum-uniswap-v3-logs-only"),
+        ("ethereum-lista-v3", "ethereum-uniswap-v3-logs-only"),
+        // unichain-curve is left out until its test can run on a Unichain node: see the header of
+        // ethereum-curve/integration_test_unichain_curve.tycho.yaml.
         ("base-curve", "ethereum-curve"),
         ("arbitrum-ramses-v3", "polygon-ramses-v3"),
         ("robinhood-ramses-v3", "polygon-ramses-v3"),
@@ -202,6 +204,9 @@ enum UpdateExecutions {
     Nothing,
     /// The node did not serve the update's block, with its error, so nothing was executed.
     Unserved(String),
+    /// The swaps execute in the next block and the update is not priced for it, with the reason,
+    /// so nothing was executed.
+    Unpriced(String),
     /// The swaps were executed, or the batch failed with this error.
     Ran(miette::Result<HashMap<String, TychoExecutionResult>>),
 }
@@ -211,8 +216,9 @@ enum UpdateExecutions {
 ///
 /// A pool that trades no direction at this block is passed over (`failure_of_traded`): every
 /// pool of the protocol is laddered at every update, and one with no capacity says nothing about
-/// the package. At a block the node does not serve, `exec.ladder` is not run, with the node's
-/// error, so the report says why nothing was executed.
+/// the package. At a block the node does not serve, or an update not priced for the block its swaps
+/// execute in, `exec.ladder` is not run, with the reason, so the report says why nothing was
+/// executed.
 fn judge_strict_update(
     block_number: u64,
     output: &LadderOutput,
@@ -228,7 +234,11 @@ fn judge_strict_update(
     }
     let executed = match executions {
         UpdateExecutions::Ran(executed) => Some(executed),
-        UpdateExecutions::Nothing | UpdateExecutions::Unserved(_) if ladder_failed => {
+        UpdateExecutions::Nothing |
+        UpdateExecutions::Unserved(_) |
+        UpdateExecutions::Unpriced(_)
+            if ladder_failed =>
+        {
             checks.not_run(CheckId::ExecLadder, CheckId::SimLadder);
             None
         }
@@ -240,6 +250,10 @@ fn judge_strict_update(
             );
             None
         }
+        UpdateExecutions::Unpriced(reason) => {
+            checks.not_run_for(CheckId::ExecLadder, &reason);
+            None
+        }
     };
     if let Err(e) = record_strict_executions(output, executed, tolerances, None, &mut checks) {
         error!("Recording the executions of block {block_number} failed: {e:#}");
@@ -248,7 +262,8 @@ fn judge_strict_update(
 }
 
 /// How many updates strict `full` has checked, how many of them had a failed check, and at how
-/// many the node did not serve the block, so nothing was executed.
+/// many the node did not serve the block or the update was not priced for the block its swaps
+/// execute in, so nothing was executed.
 #[derive(Default)]
 struct StrictTally {
     checked: usize,
@@ -269,7 +284,8 @@ impl StrictTally {
 struct UpdateVerdict {
     /// A check failed.
     failed: bool,
-    /// The node did not serve the block, so its swaps were not executed.
+    /// The node did not serve the block, or the update was not priced for the block its swaps
+    /// execute in, so they were not executed.
     unexecuted: bool,
 }
 
@@ -432,7 +448,7 @@ impl TestRunner {
             AdapterContractBuilder::new(evm_path.to_string_lossy().to_string());
 
         // Calculate config file path based on protocol. Clone protocols use their full name
-        // in the integration test filename (e.g. integration_test_unichain_curve.tycho.yaml).
+        // in the integration test filename (e.g. integration_test_base_curve.tycho.yaml).
         let config_file_name = if protocol != base_protocol {
             format!("integration_test_{}.tycho.yaml", protocol.replace('-', "_"))
         } else {
@@ -553,7 +569,7 @@ impl TestRunner {
 
         // Use tycho-indexer's Index command which handles both continuous syncing and RPC server
         let tycho_runner = self
-            .tycho_runner(initialized_accounts)
+            .tycho_runner(initialized_accounts, config.dci_blacklist_addresses.clone())
             .await?;
 
         let spkg_path_for_index = spkg_path.clone();
@@ -731,8 +747,9 @@ impl TestRunner {
                             }
                             if verdict.unexecuted {
                                 warn!(
-                                    "The node did not serve the block of {} of the {} updates \
-                                     checked so far, so their swaps were not executed",
+                                    "The swaps of {} of the {} updates checked so far were not \
+                                     executed: the node did not serve the block, or the update \
+                                     was not priced for the block they execute in",
                                     tally.unexecuted, tally.checked
                                 );
                             }
@@ -836,10 +853,10 @@ impl TestRunner {
     /// check failed and whether the swaps were executed; a failed update is logged, naming its
     /// checks, and appended to `report`.
     ///
-    /// At a block the node does not serve, the update is judged from the simulation alone, with
-    /// `exec.ladder` not run. Executions that cannot be simulated fail every check that needs them,
-    /// with the reason, so a package whose swaps cannot be executed fails rather than going
-    /// unnoticed.
+    /// At a block the node does not serve, or an update not priced for the block its swaps execute
+    /// in, the update is judged from the simulation alone, with `exec.ladder` not run. Executions
+    /// that cannot be simulated fail every check that needs them, with the reason, so a package
+    /// whose swaps cannot be executed fails rather than going unnoticed.
     async fn check_strict_update(
         &self,
         update: &Update,
@@ -857,22 +874,24 @@ impl TestRunner {
             Some(&declared),
         );
         let inputs = output.all_executions();
-        let executions = if inputs.is_empty() {
-            UpdateExecutions::Nothing
-        } else {
-            match self
+        let next_block = next_block_timestamp(self.chain, &package.protocol_system, update);
+        let executions = match next_block {
+            _ if inputs.is_empty() => UpdateExecutions::Nothing,
+            Err(e) => {
+                warn!(
+                    "The swaps of block {block_number} are not executed; judging the update from \
+                     the simulation alone: {e}"
+                );
+                UpdateExecutions::Unpriced(format!("{e:#}"))
+            }
+            Ok(next_block) => match self
                 .rpc_provider
                 .get_block(BlockNumberOrTag::Number(block_number))
                 .await
             {
                 Ok(block) => UpdateExecutions::Ran(
-                    self.simulate_executions(
-                        inputs,
-                        &block,
-                        &package.protocol_system,
-                        Harness::Strict,
-                    )
-                    .await,
+                    self.simulate_executions(inputs, &block, &package.protocol_system, next_block)
+                        .await,
                 ),
                 Err(e) => {
                     warn!(
@@ -881,9 +900,10 @@ impl TestRunner {
                     );
                     UpdateExecutions::Unserved(format!("{e:#}"))
                 }
-            }
+            },
         };
-        let unexecuted = matches!(executions, UpdateExecutions::Unserved(_));
+        let unexecuted =
+            matches!(executions, UpdateExecutions::Unserved(_) | UpdateExecutions::Unpriced(_));
         let checks = judge_strict_update(block_number, &output, executions, &package.tolerances());
         let Finished { outcome, results, drift } = checks.finish();
         let Err(failed) = outcome else {
@@ -964,9 +984,9 @@ impl TestRunner {
                 .flatten()
                 .map(InitializedAccount::indexer_spec)
                 .collect();
-            let tycho_runner = self
-                .runtime
-                .block_on(self.tycho_runner(initialized_accounts))?;
+            let tycho_runner = self.runtime.block_on(
+                self.tycho_runner(initialized_accounts, config.dci_blacklist_addresses.clone()),
+            )?;
             let mut checks = Checks::new(config.harness, &test.name);
             if self.reuse_last_sync {
                 info!("Skipping indexing and using existent DB")
@@ -1080,7 +1100,7 @@ impl TestRunner {
                     )
                     .wrap_err("Failed to get block header")?;
                 let fetched =
-                    self.fetch_from_tycho_rpc(&config.protocol_system, expected_ids, block)?;
+                    self.fetch_from_tycho_rpc(&config.protocol_system, &expected_ids, block)?;
                 Ok((header, fetched))
             })?
         else {
@@ -1116,7 +1136,7 @@ impl TestRunner {
                     .iter()
                     .filter_map(|token| all_tokens.get(token).cloned())
                     .collect();
-                (component.id.clone(), tokens)
+                (component.id.to_lowercase(), tokens)
             })
             .collect();
 
@@ -1315,9 +1335,9 @@ impl TestRunner {
         if declared_limits.is_some() {
             return self.check_strict_executions(
                 &output,
+                &update,
                 &header,
-                &config.protocol_system,
-                &config.tolerances(),
+                config,
                 execution_skip_reason,
                 checks,
             );
@@ -1445,7 +1465,11 @@ impl TestRunner {
             .into_diagnostic()
     }
 
-    async fn tycho_runner(&self, initialized_accounts: Vec<String>) -> miette::Result<TychoRunner> {
+    async fn tycho_runner(
+        &self,
+        initialized_accounts: Vec<String>,
+        dci_blacklist_addresses: Vec<Address>,
+    ) -> miette::Result<TychoRunner> {
         if !self.reuse_last_sync {
             self.empty_database()
                 .await
@@ -1456,6 +1480,7 @@ impl TestRunner {
             self.db_url.to_string(),
             self.tycho_server_port,
             initialized_accounts,
+            dci_blacklist_addresses,
         ))
     }
 
@@ -1542,7 +1567,7 @@ impl TestRunner {
     fn fetch_from_tycho_rpc(
         &self,
         protocol_system: &str,
-        expected_component_ids: Vec<String>,
+        expected_component_ids: &[String],
         block: u64,
     ) -> miette::Result<(Vec<ProtocolComponent>, Snapshot, HashMap<Bytes, Token>)> {
         info!("Fetching protocol data from Tycho at block {block}...");
@@ -1562,35 +1587,32 @@ impl TestRunner {
             .into_diagnostic()
             .wrap_err("Failed to get protocol components")?;
 
-        // If no expected component IDs are provided, use all components from the protocol
-        let expected_component_ids = if expected_component_ids.is_empty() {
-            protocol_components
-                .iter()
-                .map(|c| c.id.to_lowercase())
-                .collect::<Vec<String>>()
-        } else {
-            expected_component_ids
-        };
+        // Keyed by the ids as indexed: the entry points and the snapshot are requested by these
+        // keys, and the server matches them exactly. Some packages index a checksummed
+        // address.
+        let components_by_id: HashMap<String, ProtocolComponent> = protocol_components
+            .iter()
+            .filter(|c| {
+                expected_component_ids.is_empty() ||
+                    expected_component_ids.contains(&c.id.to_lowercase())
+            })
+            .map(|c| (c.id.clone(), c.clone()))
+            .collect();
 
         let traced_entry_points = self
             .runtime
-            .block_on(tycho_client.get_traced_entry_points(
-                protocol_system,
-                expected_component_ids.clone(),
-                chain,
-            ))
+            .block_on(
+                tycho_client.get_traced_entry_points(
+                    protocol_system,
+                    components_by_id
+                        .keys()
+                        .cloned()
+                        .collect(),
+                    chain,
+                ),
+            )
             .into_diagnostic()
             .wrap_err("Failed to get trace points")?;
-
-        // Create a map of component IDs to components for easy lookup
-        let mut components_by_id: HashMap<String, ProtocolComponent> = protocol_components
-            .clone()
-            .into_iter()
-            .map(|c| (c.id.to_lowercase(), c))
-            .collect();
-        if !expected_component_ids.is_empty() {
-            components_by_id.retain(|id, _| expected_component_ids.contains(id))
-        };
 
         let contract_ids: Vec<Bytes> = protocol_components
             .clone()
@@ -1665,17 +1687,18 @@ impl TestRunner {
         let decoder = protocol_stream_builder.get_decoder();
         initialize_hook_handlers().into_diagnostic()?;
 
+        let header = BlockHeader {
+            hash: (*block.hash()).into(),
+            number: block.number(),
+            parent_hash: Bytes::default(),
+            revert: false,
+            timestamp: block.header.timestamp,
+            partial_block_index: None,
+        };
         let state_msgs: HashMap<String, StateSyncMessage<BlockHeader>> = HashMap::from([(
             String::from(protocol_system),
             StateSyncMessage {
-                header: BlockHeader {
-                    hash: (*block.hash()).into(),
-                    number: block.number(),
-                    parent_hash: Bytes::default(),
-                    revert: false,
-                    timestamp: block.header.timestamp,
-                    partial_block_index: None,
-                },
+                header: header.clone(),
                 snapshots: snapshot,
                 deltas: None,
                 removed_components: HashMap::new(),
@@ -1685,7 +1708,11 @@ impl TestRunner {
         self.runtime
             .block_on(decoder.set_tokens(all_tokens));
 
-        let message: FeedMessage = FeedMessage { state_msgs, sync_states: Default::default() };
+        // The snapshot's extractor is Ready at its block, as a stream's would be: the round
+        // advances the chain to it.
+        let sync_states =
+            HashMap::from([(String::from(protocol_system), SynchronizerState::Ready(header))]);
+        let message: FeedMessage = FeedMessage { state_msgs, sync_states };
 
         let block_msg = self
             .runtime
@@ -1873,20 +1900,20 @@ impl TestRunner {
         }
 
         let results = self
-            .simulate_executions(execution_data.clone(), block, protocol_system, Harness::Legacy)
+            .simulate_executions(execution_data.clone(), block, protocol_system, None)
             .await?;
         Ok((execution_data, results))
     }
 
-    /// Simulates executing every input on `block`'s state, keyed like the inputs, in the next
-    /// block's context when [`should_execute_in_next_block`] says so and in `block`'s own
-    /// otherwise. tycho-test splits them into JSON-RPC batches.
+    /// Simulates executing every input on `block`'s state, keyed like the inputs: in the next
+    /// block's context, at the timestamp `next_block` gives, or in `block`'s own when it is
+    /// `None`. tycho-test splits them into JSON-RPC batches.
     async fn simulate_executions(
         &self,
         inputs: HashMap<String, TychoExecutionInput>,
         block: &Block,
         protocol_system: &str,
-        harness: Harness,
+        next_block: Option<u64>,
     ) -> miette::Result<HashMap<String, TychoExecutionResult>> {
         if inputs.is_empty() {
             return Ok(HashMap::new());
@@ -1897,17 +1924,20 @@ impl TestRunner {
 
         info!("Executing {} simulations ...", inputs.len());
 
-        let results = if should_execute_in_next_block(harness, self.chain, protocol_system) {
-            simulate_swap_transaction_next_block(
-                &rpc_tools,
-                inputs,
-                block,
-                router_overwrites_data,
-                self.chain.block_time_secs(),
-            )
-            .await
-        } else {
-            simulate_swap_transaction(&rpc_tools, inputs, block, router_overwrites_data).await
+        let results = match next_block {
+            Some(timestamp) => {
+                simulate_swap_transaction_next_block(
+                    &rpc_tools,
+                    inputs,
+                    block,
+                    router_overwrites_data,
+                    timestamp,
+                )
+                .await
+            }
+            None => {
+                simulate_swap_transaction(&rpc_tools, inputs, block, router_overwrites_data).await
+            }
         };
         results.map_err(|(error, _, _)| error)
     }
@@ -1915,27 +1945,37 @@ impl TestRunner {
     /// Strict mode's execution checks: the ladder, then per direction the quote at the limit,
     /// the swap one unit past it (reverting past a hard limit, executing past an under-cap one),
     /// and the max output. Every execution is simulated in one call to
-    /// [`Self::simulate_executions`], which splits them into JSON-RPC batches, and each limit check
-    /// is recorded per component and direction. With `execution_skip_reason`, the
+    /// [`Self::simulate_executions`], which splits them into JSON-RPC batches, in the block
+    /// [`next_block_timestamp`] gives for `update`, and each limit check is recorded per component
+    /// and direction. With `execution_skip_reason`, the
     /// reason every component skips execution, the ladder is recorded as skipped.
     fn check_strict_executions(
         &self,
         output: &LadderOutput,
+        update: &Update,
         block: &Block,
-        protocol_system: &str,
-        tolerances: &ExecutionTolerances,
+        config: &IntegrationTestsConfig,
         execution_skip_reason: Option<&str>,
         checks: &mut Checks,
     ) -> miette::Result<()> {
-        let executed = self
-            .runtime
-            .block_on(self.simulate_executions(
-                output.all_executions(),
-                block,
-                protocol_system,
-                Harness::Strict,
-            ));
-        record_strict_executions(output, Some(executed), tolerances, execution_skip_reason, checks)
+        let protocol_system = &config.protocol_system;
+        let executed =
+            next_block_timestamp(self.chain, protocol_system, update).and_then(|next_block| {
+                self.runtime
+                    .block_on(self.simulate_executions(
+                        output.all_executions(),
+                        block,
+                        protocol_system,
+                        next_block,
+                    ))
+            });
+        record_strict_executions(
+            output,
+            Some(executed),
+            &config.tolerances(),
+            execution_skip_reason,
+            checks,
+        )
     }
 
     /// Strict: checks an expected component's indexed balances against what the package's lens
@@ -2084,13 +2124,31 @@ impl TestRunner {
     }
 }
 
-/// Whether a swap of `protocol_system` on `chain`, from a snapshot at a block, executes in the next
-/// block's context rather than in that block's own. A strict package's swaps must pay exactly what
-/// their quotes say, so they execute in the block the quotes are priced for: the next one for a
-/// protocol whose quotes move with it ([`executes_in_next_block`]). A legacy package's swaps all
-/// execute in the snapshot's block.
-fn should_execute_in_next_block(harness: Harness, chain: Chain, protocol_system: &str) -> bool {
-    harness == Harness::Strict && executes_in_next_block(chain, protocol_system)
+/// The timestamp of the next block, when the swaps of a strict package's `update` execute there,
+/// and `None` when they execute in the update's own block. A strict package's swaps must pay
+/// exactly what their quotes say, so they execute in the block the quotes are priced for: the next
+/// one for a protocol whose quotes move with it ([`executes_in_next_block`]). A legacy package's
+/// swaps all execute in the update's block and do not come here.
+///
+/// # Errors
+/// The swaps execute in the next block and `update` is priced for another one, or for none, so no
+/// block matches their quotes.
+fn next_block_timestamp(
+    chain: Chain,
+    protocol_system: &str,
+    update: &Update,
+) -> miette::Result<Option<u64>> {
+    if !executes_in_next_block(chain, protocol_system) {
+        return Ok(None);
+    }
+    match &update.execution_block {
+        Some(block) if block.number() == update.block_number + 1 => Ok(Some(block.timestamp())),
+        execution_block => Err(miette!(
+            "{protocol_system} swaps execute in the block after {}, and the update is priced for \
+             {execution_block:?}",
+            update.block_number
+        )),
+    }
 }
 
 /// Returns the block a range test reads its snapshot at: the last block the indexer committed.
@@ -2200,7 +2258,9 @@ mod tests {
     use num_traits::Zero;
     use tycho_execution::encoding::models::Solution;
     use tycho_simulation::tycho_common::{
-        models::protocol::ProtocolComponentState, simulation::protocol_sim::ProtocolSim, Bytes,
+        models::protocol::ProtocolComponentState,
+        simulation::protocol_sim::{BlockContext, ProtocolSim},
+        Bytes,
     };
     use tycho_test::{execution::models::Transaction, expectations::DeclaredBy};
 
@@ -2499,6 +2559,20 @@ tests:
     }
 
     #[test]
+    fn strict_full_judges_an_update_priced_for_another_block_from_the_simulation() {
+        let output = strict_full_ladder(&[POOL_A], None);
+        let unpriced = UpdateExecutions::Unpriced("priced for block 9".to_string());
+        let Finished { outcome, results, .. } =
+            judge_strict_update(7, &output, unpriced, &ExecutionTolerances::exact()).finish();
+        assert!(outcome.is_ok(), "{results:?}");
+        let ladder = results
+            .iter()
+            .find(|result| result.check == CheckId::ExecLadder)
+            .map(|result| result.outcome.clone());
+        assert_eq!(ladder, Some(Outcome::NotRun { reason: "priced for block 9".to_string() }));
+    }
+
+    #[test]
     fn strict_full_passes_over_a_pool_that_trades_nothing_at_the_block() {
         let output = strict_full_ladder_with(&[POOL_A, POOL_B], None, Some(POOL_B));
         // `range` still fails it: a test lists the pools it expects to trade.
@@ -2646,46 +2720,52 @@ tests:
         assert_eq!(skips, LadderSkips::default());
     }
 
+    /// An update of block 7 with no state, priced for `execution_block`.
+    fn update_priced_for(execution_block: Option<BlockContext>) -> Update {
+        Update::new(7, HashMap::new(), HashMap::new()).set_execution_block(execution_block)
+    }
+
     #[test]
-    fn strict_runs_execute_next_block_protocols_in_the_next_block() {
+    fn next_block_protocols_execute_at_the_timestamp_their_update_is_priced_for() {
+        let update = update_priced_for(Some(BlockContext::new(8, 1_000)));
         for (chain, protocol_system) in [
             (Chain::Ethereum, "lunarbase"),
             (Chain::Arbitrum, "unipool_v3"),
             (Chain::Elysium, "uniswap_v4_hooks"),
         ] {
-            assert!(
-                should_execute_in_next_block(Harness::Strict, chain, protocol_system),
+            assert_eq!(
+                next_block_timestamp(chain, protocol_system, &update).unwrap(),
+                Some(1_000),
                 "{chain} {protocol_system}"
             );
         }
     }
 
     #[test]
-    fn strict_runs_execute_other_protocols_in_the_snapshot_block() {
-        for (chain, protocol_system) in [
-            (Chain::Ethereum, "uniswap_v2"),
-            (Chain::Ethereum, "uniswap_v4_hooks"),
-            (Chain::Arbitrum, "vm:curve"),
-        ] {
-            assert!(
-                !should_execute_in_next_block(Harness::Strict, chain, protocol_system),
-                "{chain} {protocol_system}"
-            );
+    fn other_protocols_execute_in_the_block_of_their_update() {
+        for execution_block in [Some(BlockContext::new(8, 1_000)), None] {
+            let update = update_priced_for(execution_block);
+            for (chain, protocol_system) in [
+                (Chain::Ethereum, "uniswap_v2"),
+                (Chain::Ethereum, "uniswap_v4_hooks"),
+                (Chain::Arbitrum, "vm:curve"),
+            ] {
+                assert_eq!(
+                    next_block_timestamp(chain, protocol_system, &update).unwrap(),
+                    None,
+                    "{chain} {protocol_system}"
+                );
+            }
         }
     }
 
     #[test]
-    fn legacy_runs_execute_every_protocol_in_the_snapshot_block() {
-        for (chain, protocol_system) in [
-            (Chain::Ethereum, "lunarbase"),
-            (Chain::Arbitrum, "unipool_v3"),
-            (Chain::Elysium, "uniswap_v4_hooks"),
-            (Chain::Ethereum, "uniswap_v2"),
-        ] {
-            assert!(
-                !should_execute_in_next_block(Harness::Legacy, chain, protocol_system),
-                "{chain} {protocol_system}"
-            );
+    fn next_block_protocols_do_not_execute_when_their_update_is_priced_for_another_block() {
+        for execution_block in
+            [Some(BlockContext::new(7, 1_000)), Some(BlockContext::new(9, 1_000)), None]
+        {
+            let update = update_priced_for(execution_block);
+            assert!(next_block_timestamp(Chain::Ethereum, "unipool_v3", &update).is_err());
         }
     }
 

@@ -393,8 +393,11 @@ How a strict `full` run reports:
 - When fetching the update's block fails, the update is judged from the simulation alone:
   `exec.ladder` is not run, with the node's error, and the limit checks' executions are skipped.
   Any error counts, a block the node has not reached as well as a timeout or an RPC that is down,
-  and none is retried. The log keeps a running count of such updates, so a node that serves no
-  block shows.
+  and none is retried.
+- An update whose swaps execute in the next block and that is not priced for it, as when the
+  extractor sends a block behind the tip again, is judged from the simulation alone too, with that
+  reason. The log keeps one running count of the updates whose swaps were not executed, for either
+  cause, and the warning of each update says which.
 - Executions that cannot be simulated fail the checks that need them, with the reason.
 
 ### Test report
@@ -536,5 +539,5 @@ Robinhood fork, so `forge test` catches drift if the Robinhood executor changes.
 `(Elysium, uniswap_v4_hooks)` (`CHAIN_SPECIFIC_EXECUTORS` in `src/execution.rs`). Like every
 fixture it is built with the Foundry profile's compiler settings, so its bytecode differs from a
 deployment built with other settings (the Elysium executor at
-`0x74145BbB8F3E51f7138eD3F7C96dFb3d56F784b5` was built by Hardhat with 1000 optimizer runs) while
+`0xBA0c57BAE15Fb564Cb415CEe6b7D1a5c50af4Bfa` was built by Hardhat with 1000 optimizer runs) while
 the source is the same.

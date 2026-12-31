@@ -9,6 +9,9 @@ use tycho_common::{models::Chain, Bytes};
 use crate::encoding::errors::EncodingError;
 
 pub const DEFAULT_EXECUTORS_JSON: &str = include_str!("../../../config/executor_addresses.json");
+/// Executors that replace the ones in `executor_addresses.json` from their chain's `active_from`
+/// on. `active_from` must be later than the executors' activation timestamp on the router.
+pub const NEW_EXECUTORS_JSON: &str = include_str!("../../../config/new_executors.json");
 pub const DEFAULT_ROUTERS_JSON: &str = include_str!("../../../config/router_addresses.json");
 pub const PROTOCOL_SPECIFIC_CONFIG: &str =
     include_str!("../../../config/protocol_specific_addresses.json");
@@ -139,6 +142,7 @@ pub const UNISWAP_V3_FORKS: &[&str] = &[
     "kleos_v3",
     "elyspump_v3",
     "stockiumswap_v3",
+    "lista_v3",
 ];
 
 /// Slipstream deployments and forks. They share `SlipstreamsSwapEncoder`, which packs
@@ -186,6 +190,17 @@ pub const BAIBAI_FALLBACK_PROTOCOL_SYSTEM: &str = "fallback:pamm:baibai";
 pub const ELFOMOFI_PROTOCOL_SYSTEM: &str = "pamm:elfomofi";
 /// ElFomoFi components executed through `ElfomofiFallbackRouter`.
 pub const ELFOMOFI_FALLBACK_PROTOCOL_SYSTEM: &str = "fallback:pamm:elfomofi";
+/// Protocol system of LiquidFi components.
+pub const LIQUIDFI_PROTOCOL_SYSTEM: &str = "pamm:liquidfi";
+/// Prefix of the static attribute of a LiquidFi component holding a discount voucher's
+/// `pricingData` for one direction; the sold token's address follows, as `0x`-prefixed lowercase
+/// hex. The feed renews the voucher about once a minute under the same component id, so encode with
+/// the component from the snapshot that priced the route.
+pub const LIQUIDFI_VOUCHER_ATTRIBUTE_PREFIX: &str = "voucher:";
+/// The seconds a LiquidFi voucher must have left for a swap to carry it: the transaction has to
+/// land before the deadline for the discount to apply. Below the margin the feed keeps before it
+/// stops quoting with a voucher, so a route priced from a fresh snapshot still carries one.
+pub const LIQUIDFI_VOUCHER_MIN_REMAINING_SECS: u64 = 15;
 /// Protocol system of Hanji components.
 pub const HANJI_PROTOCOL_SYSTEM: &str = "pamm:hanji";
 /// Static attribute of a Hanji component holding the market's proxy orderbook.
