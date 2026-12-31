@@ -1141,15 +1141,16 @@ fn maker_fee(ctx: &Ctx, maker_output: U256, is_lent: bool) -> Result<U256> {
     )
 }
 
-/// The lent sub-bucket's delivery cap: the lent deliverable plus the front, clamped by the capacity
-/// headroom (unless the budget is lifted) and by the growth funding.
+/// The lent sub-bucket's delivery cap: its cash, clamped by the capacity headroom (unless the
+/// budget is lifted) and by the growth funding.
 ///
 /// port of UniPoolPairSweep._lentDeliveryCap (UniPoolPairSweep.sol:1040).
 fn lent_delivery_cap(bucket: &ExecBucket, o: &OrderFill, p: &Pass, factor: U256) -> Result<U256> {
     let resting_principal = execmath::bucket_resting(bucket.order_yield_principal_norm, factor)?;
     // the SAME principal basis _consumeFillBudgets splits the fill on
     let resting_growth = fp::zero_floor_sub(o.yield_value, resting_principal);
-    let mut cap = fp::add(p.lent_budget, p.front_budget)?;
+    // never plus `front_budget`: a front is paid from this same cash
+    let mut cap = p.lent_budget;
     let budget = p.capacity_budget;
     if budget != U256::MAX {
         // a growing wall's value tops its principal: its whole consume charges the custody past the
@@ -1223,8 +1224,9 @@ fn booked_growth(p: &mut Pass, growth: U256, headroom: U256) -> Result<(U256, U2
 }
 
 /// One fill's pass-budget consumption: the yield leg's principal and growth, the surplus and the
-/// front funding the growth, the fill's own delivery sub-budget, and on a bound lent pass the
-/// capacity charge and the front booking it leaves room for. It reads the bucket's norms only.
+/// front funding the growth, the fill's own delivery sub-budget less the whole delivery, and on a
+/// bound lent pass the capacity charge and the front booking it leaves room for. It reads the
+/// bucket's norms only.
 /// `(custodyDebit, yieldPrincipalFilled, growthBooked, growthPaid)`.
 ///
 /// port of UniPoolPairSweep._consumeFillBudgets (UniPoolPairSweep.sol:1117).
@@ -1257,12 +1259,12 @@ pub(super) fn consume_fill_budgets(
     p.surplus_budget = fp::zero_floor_sub(p.surplus_budget, growth_paid);
     let fronted = fp::min(unfunded, p.front_budget); // collective advance, budget-bounded
     p.front_budget = fp::sub(p.front_budget, fronted)?;
-    // the physical (non-fronted) delivery from the fill's OWN sub-budget
-    let physical_draw = fp::zero_floor_sub(o.filled_input, fronted);
+    // the whole delivery draws the fill's OWN sub-budget: the fronted growth is paid from the same
+    // cash
     if is_lent {
-        p.lent_budget = fp::zero_floor_sub(p.lent_budget, physical_draw);
+        p.lent_budget = fp::zero_floor_sub(p.lent_budget, o.filled_input);
     } else {
-        p.dead_budget = fp::zero_floor_sub(p.dead_budget, physical_draw);
+        p.dead_budget = fp::zero_floor_sub(p.dead_budget, o.filled_input);
     }
     // a LENT sub-bucket consumed whole sheds its whole custody mirror
     yield_principal_filled = fp::max(yield_principal_filled, o.custody_debit);
@@ -1535,4 +1537,73 @@ fn headroom_growth_cap(
         uncounted_fill,
         fp::full_mul_div(fp::sub(cover, U256::ONE)?, o.yield_value, resting_growth)?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    /// A lent sub-bucket of 100 principal grown to `yield_value`, whole.
+    fn lent_wall(yield_value: u64) -> (ExecBucket, OrderFill) {
+        let bucket = ExecBucket {
+            order_yield_principal_norm: U256::from(100),
+            remaining_factor: RAY,
+            ..Default::default()
+        };
+        let value = U256::from(yield_value);
+        (bucket, OrderFill { yield_value: value, combined: value, ..Default::default() })
+    }
+
+    /// A pass whose side cap is lifted.
+    fn pass(lent: u64, dead: u64, surplus: u64, front: u64) -> Pass {
+        Pass {
+            lent_budget: U256::from(lent),
+            dead_budget: U256::from(dead),
+            surplus_budget: U256::from(surplus),
+            front_budget: U256::from(front),
+            capacity_budget: U256::MAX,
+            ..Default::default()
+        }
+    }
+
+    /// A lent wall of 100 principal and 10 growth delivers no more than the side's lent cash,
+    /// whatever front it may draw; a growth neither the surplus nor the front funds whole scales
+    /// it down: 5 of 10 funded is 55 of 110.
+    #[rstest]
+    #[case::cash_binds(60, 0, 50, 60)]
+    #[case::a_front_adds_no_cash(109, 0, 10, 109)]
+    #[case::funding_binds(200, 2, 3, 55)]
+    #[case::cash_binds_under_the_funding(54, 2, 3, 54)]
+    fn test_a_lent_wall_delivers_at_most_the_lent_cash(
+        #[case] lent: u64,
+        #[case] surplus: u64,
+        #[case] front: u64,
+        #[case] cap: u64,
+    ) {
+        let (bucket, o) = lent_wall(110);
+        let p = pass(lent, 0, surplus, front);
+        assert_eq!(lent_delivery_cap(&bucket, &o, &p, RAY).unwrap(), U256::from(cap));
+    }
+
+    /// The whole wall delivered draws its 110 from the lent cash: of its growth of 10, the surplus
+    /// funds 4 and the front advances 6, both paid from that cash. A non-lent fill draws the
+    /// non-lent cash alone.
+    #[test]
+    fn test_a_fill_draws_its_whole_delivery_from_its_cash() {
+        let (bucket, mut o) = lent_wall(110);
+        o.filled_input = U256::from(110);
+        o.yield_filled = U256::from(110);
+        let mut p = pass(200, 70, 4, 50);
+        let (_, principal, booked, paid) = consume_fill_budgets(&bucket, &o, &mut p, true).unwrap();
+        assert_eq!([principal, booked, paid], [100u64, 10, 10].map(U256::from));
+        let left = [p.lent_budget, p.dead_budget, p.surplus_budget, p.front_budget];
+        assert_eq!(left, [90u64, 70, 0, 44].map(U256::from));
+
+        let dead = OrderFill { filled_input: U256::from(30), ..Default::default() };
+        consume_fill_budgets(&ExecBucket::default(), &dead, &mut p, false).unwrap();
+        let left = [p.lent_budget, p.dead_budget, p.surplus_budget, p.front_budget];
+        assert_eq!(left, [90u64, 40, 0, 44].map(U256::from));
+    }
 }
