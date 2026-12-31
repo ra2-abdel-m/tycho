@@ -2,12 +2,14 @@
 //! The curve's, the ticks' and the pair's pure math against the deployed code's answers, on steps
 //! that recorded swaps rarely take.
 
+use rstest::rstest;
+
 use super::{
     super::{
         fixedpoint::{
             cbrt_wad, div_up, exp_wad, full_mul_div_up, ln_wad, log2, mul_div_unchecked,
             mul_div_up, raw_sub128, saturating_add, saturating_mul, sqrt_wad, to_int128, to_int256,
-            to_uint128, to_uint16, to_uint24, to_uint256, to_uint40, to_uint64,
+            to_uint128, to_uint16, to_uint24, to_uint256, to_uint40, to_uint64, WAD,
         },
         tickmath::{tick_at_price, tick_at_price_adjusted},
         Pair, Result, TickGrid, Token, U256,
@@ -282,4 +284,51 @@ fn test_answers_as_the_deployed_code() {
         };
         assert_eq!(got, expected, "{function}({input})");
     }
+}
+
+/// 18-decimal reserves at a price scale of 1 on `d`, at `A` 1 and the narrowest `gamma`.
+fn curve_at(reserve0: u64, reserve1: u64, d: u64) -> State {
+    State {
+        ann: U256::from(40_000),
+        gamma: U256::from(10_000_000_000u64),
+        price_scale: WAD,
+        d: U256::from(d),
+        precision0: U256::ONE,
+        precision1: U256::ONE,
+        reserve0: U256::from(reserve0),
+        reserve1: U256::from(reserve1),
+    }
+}
+
+/// A walk that stops on equal values stops at a price of exactly 1, on a D of twice either value as
+/// on a cached one below it, the last low enough for `get_p` alone to revert.
+#[rstest]
+#[case::d_on_the_bound(2_000_000_000_000_000_000, true)]
+#[case::d_one_unit_below(1_999_999_999_999_999_999, true)]
+#[case::d_too_low_for_get_p(1_999_999_995_000_000_000, false)]
+fn test_a_walk_ending_on_equal_values_prices_at_one(
+    #[case] d: u64,
+    #[case] get_p_answers: bool,
+    #[values(false, true)] is_token0_out: bool,
+) {
+    let c = curve_at(1_000_000_000_000_000_000, 1_000_000_000_000_000_000, d);
+    assert_eq!(get_p_on_cached_d(&c).is_ok(), get_p_answers);
+    assert_eq!(walk_end_spot(&c, is_token0_out).unwrap(), WAD);
+}
+
+/// Values of 4 and 1 hold no D below `2·√(4·1)` = 4: a cached D of exactly 4 is read as it is, one
+/// unit less as `2·√(x0·x1) + 2`, two units above 4.
+#[rstest]
+#[case::d_on_the_bound(4_000_000_000_000_000_000, 4_000_000_000_000_000_000)]
+#[case::d_one_unit_below(3_999_999_999_999_999_999, 4_000_000_000_000_000_002)]
+#[case::d_far_below(1_000_000_000_000_000_000, 4_000_000_000_000_000_002)]
+#[case::d_above(5_000_000_000_000_000_000, 5_000_000_000_000_000_000)]
+fn test_a_walk_end_is_read_on_no_d_below_the_bound(
+    #[case] cached: u64,
+    #[case] read: u64,
+    #[values(false, true)] is_token0_out: bool,
+) {
+    let at = |d| curve_at(4_000_000_000_000_000_000, 1_000_000_000_000_000_000, d);
+    let expected = get_p_on_cached_d(&at(read)).unwrap();
+    assert_eq!(walk_end_spot(&at(cached), is_token0_out).unwrap(), expected);
 }

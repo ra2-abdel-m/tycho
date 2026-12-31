@@ -7,7 +7,7 @@ use super::{
         fixedpoint::{self as fp, MAX_UINT128, WAD},
         Result, U256,
     },
-    cryptoswap::{get_p, try_get_d, ZERO},
+    cryptoswap::{get_p, try_get_d, FOUR, TWO, ZERO},
     cryptoswap_verified::try_get_d_verified,
     effective_state::{try_fast_reconstruct, try_reconstruct_for_credit, try_reconstruct_for_debt},
     types::{Priceability, State, MAX_D, MAX_X, MIN_D, MIN_X},
@@ -28,15 +28,23 @@ pub(in crate::evm::protocol::unipool_v3) fn spot_from_get_p(
     }
 }
 
-/// The marginal spot where an anchored leg on `curve` stopped, on its cached `d`, rounded outward
-/// in the walk's direction (up for a token1-out leg).
+/// The marginal spot where an anchored leg on `curve` stopped, rounded outward in the walk's
+/// direction (up for a token1-out leg). It is read on the cached `d` the basis was rebuilt on, or,
+/// where the leg's rounding left `d` below `2·√(x0·x1)`, on that bound rounded up: `K0 =
+/// 4·x0·x1/D²` is at most 1 on the invariant.
 ///
 /// port of UniPoolPairPriceEma._walkEndSpot (UniPoolPairPriceEma.sol:237).
 pub(in crate::evm::protocol::unipool_v3) fn walk_end_spot(
     curve: &State,
     is_token0_out: bool,
 ) -> Result<U256> {
-    spot_from_get_p(get_p_on_cached_d(curve)?, curve.price_scale, !is_token0_out)
+    let (value0, value1) = value_balances(curve)?;
+    let mut d = curve.d;
+    if fp::mul(fp::mul(FOUR, value0)?, value1)? > fp::mul(d, d)? {
+        d = fp::add(fp::mul(TWO, fp::sqrt(fp::mul(value0, value1)?))?, TWO)?;
+    }
+    let get_p = get_p(curve.ann, curve.gamma, value0, value1, d)?;
+    spot_from_get_p(get_p, curve.price_scale, !is_token0_out)
 }
 
 /// `walk_end` when it lies outside both the anchor and the committed spot, else the anchor
