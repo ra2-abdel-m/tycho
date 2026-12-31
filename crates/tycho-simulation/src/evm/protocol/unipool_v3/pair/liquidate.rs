@@ -619,7 +619,8 @@ impl Call<'_> {
         }
     }
 
-    /// One walk's domain-gate context at `result`'s reserves; zero but `is_token0` while disarmed.
+    /// One walk's domain-gate context at `result`'s reserves; its curve terms zero while disarmed,
+    /// where the gate needs no price.
     ///
     /// port of UniPoolPairLiquidate._buildGateContext (UniPoolPairLiquidate.sol:909).
     fn build_gate_context(
@@ -629,22 +630,27 @@ impl Call<'_> {
         result: &LiquidationResult,
         basis: GateBasis,
     ) -> GateContext {
-        let mut gate = GateContext { is_token0, ..GateContext::default() };
-        if !armed {
-            return gate;
-        }
-        gate.armed = true;
-        gate.basis = basis;
+        // everything but the curve terms is set unconditionally: the absorption stage binds a
+        // disarmed walk too
+        let mut gate = GateContext {
+            is_token0,
+            basis,
+            senior_book: basis.senior_book,
+            ..GateContext::default()
+        };
         (gate.base_borrowed, gate.base_collateral) = if is_token0 {
             (result.reserve0, result.reserve1)
         } else {
             (result.reserve1, result.reserve0)
         };
+        if !armed {
+            return gate;
+        }
+        gate.armed = true;
         let p = &self.s.pair;
         gate.precision0 = word(p.precision0);
         gate.precision1 = word(p.precision1);
         gate.price_scale = p.price_scale;
-        gate.senior_book = basis.senior_book;
         gate
     }
 
@@ -1085,7 +1091,7 @@ impl Call<'_> {
         // ONE storage->memory copy of the closing tick
         let td = loan.data;
         // check-then-process: the refused tick's storage is untouched
-        if gate.armed && !gate_admits_tick(gate, effects, &td)? {
+        if !gate_admits_tick(gate, effects, &td)? {
             return Ok(false);
         }
         // the next version, whose data no one wrote yet: token.tickVersion[tick] = tickVersion + 1,
@@ -1337,8 +1343,8 @@ fn projected_gate_basis(pass: &PreviewPass, is_token0: bool) -> GateBasis {
 }
 
 /// Whether the domain gate admits settling one more tick: the projected write-down fits the
-/// reserve, and the projected balances clear the solve's cheap acceptance (`MIN_X`, `MAX_X`,
-/// `MIN_X_RATIO`).
+/// reserve, and, on an armed walk, the projected balances clear the solve's cheap acceptance
+/// (`MIN_X`, `MAX_X`, `MIN_X_RATIO`).
 ///
 /// port of UniPoolPairLiquidate._gateAdmitsTick (UniPoolPairLiquidate.sol:937).
 fn gate_admits_tick(
@@ -1349,6 +1355,10 @@ fn gate_admits_tick(
     let (decrease, absorbs) = absorbs_tick(gate, effects, td)?;
     if !absorbs {
         return Ok(false);
+    }
+    // disarmed: an already-unpriceable state has no domain left to protect
+    if !gate.armed {
+        return Ok(true);
     }
     let borrowed_after = fp::sub(gate.base_borrowed, decrease)?;
     // uint256(gate.baseCollateral) + effects.increaseCollateralReserve + td.collateral, left to
@@ -1714,7 +1724,7 @@ fn compute_tick_liquidation(
     gate: &mut GateContext,
     effects: &mut LiquidationEffects,
 ) -> Result<bool> {
-    if gate.armed && !gate_admits_tick(gate, effects, tick_data)? {
+    if !gate_admits_tick(gate, effects, tick_data)? {
         return Ok(false);
     }
     effects.total_loans = fp::add(effects.total_loans, word(tick_data.loans))?;
@@ -1768,7 +1778,10 @@ fn settle_tick_ledger(tick_scaled_debt: U256, effects: &mut LiquidationEffects) 
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
+    use crate::evm::protocol::unipool_v3::pair::State;
 
     /// The explicit conversions at the ends of their types, which no recorded swap reaches.
     #[test]
@@ -1784,5 +1797,102 @@ mod tests {
         assert_eq!(int128_of(two(128) + U256::ONE), U256::ONE);
         assert_eq!(wrap_int24(INT24_MAX), INT24_MAX);
         assert_eq!(wrap_int24(INT24_MAX + 1), INT24_MIN);
+    }
+
+    /// A walk no price arms, over a tick of 60 principal and a second one, on a reserve of 100: the
+    /// second is settled when 40 or less is left to write off, its principal and, on a side with
+    /// suppliers, the interest it owes past it, and parks the side otherwise. The previewed walk
+    /// and the executed one stop at the same tick.
+    #[rstest]
+    #[case::principal_fits(40, 40, true, true)]
+    #[case::principal_past_the_reserve(41, 41, false, false)]
+    #[case::interest_no_supplier_is_owed(40, 41, false, true)]
+    #[case::interest_past_the_reserve(40, 41, true, false)]
+    #[case::interest_fits(39, 40, true, true)]
+    fn test_a_disarmed_walk_stops_where_the_reserve_runs_out(
+        #[case] amount: u64,
+        #[case] owed: u64,
+        #[case] senior_book: bool,
+        #[case] settled: bool,
+        #[values(Side::Token0, Side::Token1)] side: Side,
+    ) {
+        let is_token0 = side == Side::Token0;
+        let mut state = State::default();
+        for (tick, amount, owed) in [(10, 60, 60), (20, amount, owed)] {
+            let loan = state.loans_mut(side).tick_mut(tick);
+            loan.populated = true;
+            loan.data = TickData {
+                loans: 1,
+                scaled_debt: U256::from(owed),
+                amount: U256::from(amount),
+                ..Default::default()
+            };
+        }
+        // the borrowed side's reserve, then the collateral side's
+        let reserves = |borrowed: u64| {
+            let (borrowed, collateral) = (U256::from(borrowed), U256::ZERO);
+            if is_token0 {
+                (borrowed, collateral)
+            } else {
+                (collateral, borrowed)
+            }
+        };
+        let basis = GateBasis { multiplier: RAY, senior_book, ..Default::default() };
+        let walk = |preview: bool| {
+            let (reserve0, reserve1) = reserves(100);
+            let mut result = LiquidationResult { reserve0, reserve1, ..Default::default() };
+            let mut effects = LiquidationEffects::default();
+            let (last, post) = state
+                .call(0, |call| {
+                    let mut gate = call.build_gate_context(is_token0, false, &result, basis);
+                    let (max, due) = (U256::from(9), 30);
+                    let (e, r) = (&mut effects, &mut result);
+                    if preview {
+                        call.compute_ticks_loop(side, &mut gate, max, due, 10, e, r)
+                    } else {
+                        call.liquidate_ticks_loop(side, &mut gate, max, due, 10, e, r)
+                    }
+                })
+                .unwrap();
+            let parked = if is_token0 { result.parked0 } else { result.parked1 };
+            ((last, parked, (result.reserve0, result.reserve1)), post)
+        };
+        let expected =
+            if settled { (20, false, reserves(40 - amount)) } else { (10, true, reserves(40)) };
+        assert_eq!(walk(true).0, expected);
+        let (executed, mut post) = walk(false);
+        assert_eq!(executed, expected);
+        assert!(
+            !post
+                .loans_mut(side)
+                .tick_mut(10)
+                .populated
+        );
+        assert_eq!(
+            post.loans_mut(side)
+                .tick_mut(20)
+                .populated,
+            !settled
+        );
+    }
+
+    /// The same balances on an armed walk also answer to the curve's domain: a reserve left at zero
+    /// is outside it.
+    #[rstest]
+    #[case::disarmed(false, true)]
+    #[case::armed(true, false)]
+    fn test_only_an_armed_walk_answers_to_the_domain(#[case] armed: bool, #[case] admits: bool) {
+        let mut state = State::default();
+        (state.pair.precision0, state.pair.precision1, state.pair.price_scale) = (1, 1, WAD);
+        let amount = U256::from(1_000_000_000_000u64);
+        let result = LiquidationResult { reserve0: amount, reserve1: amount, ..Default::default() };
+        let td = TickData { amount, ..Default::default() };
+        let (admitted, _) = state
+            .call(0, |call| {
+                let mut gate = call.build_gate_context(true, armed, &result, GateBasis::default());
+                gate_admits_tick(&mut gate, &LiquidationEffects::default(), &td)
+            })
+            .unwrap();
+        assert_eq!(admitted, admits);
     }
 }
