@@ -20,11 +20,11 @@
 //!
 //! On 5,562 first swaps of 88 other states, the median error is -0.4%, half of the estimates are
 //! within 0.8% and 9 in 10 within 2.3%; none is more than 7% under or 6% over. By pair and kind of
-//! state, the median goes from -1.7% to +0.3%.
+//! state, the median goes from -1.7% to +0.2%.
 //!
 //! A later swap saves what the first one warmed: more when it walks the order book, reads its
 //! budgets or checks loans, as the first one most often did too, and less the more it prices the
-//! curve. Of 1,364 later swaps, the median error is -1.0% and half are within 2.1%; those back the
+//! curve. Of 1,364 later swaps, the median error is -1.0% and half are within 2.2%; those back the
 //! other way read 2.5% low at the median, one reaching a book the first swap left cold up to 21%
 //! low.
 
@@ -268,38 +268,40 @@ pub(super) fn counted<T>(swap: impl FnOnce() -> T) -> (T, Work) {
 }
 
 /// The accrual, the commit and both token transfers.
-const SWAP: u64 = 32_550;
+const SWAP: u64 = 21_450;
 /// What a later swap of the same transaction on the pair saves: the storage the first one warmed.
-const WARM: u64 = 82_420;
+const WARM: u64 = 79_460;
 /// What a later swap that walks the order book saves on top: the first one walked it too.
-const WARM_WALK: u64 = 5_650;
+const WARM_WALK: u64 = 3_730;
 /// What a later swap that reads the order book's budgets saves on top: the first one read them
 /// too, most often.
-const WARM_BOOK: u64 = 43_290;
+const WARM_BOOK: u64 = 44_270;
 /// What a later swap on a pair holding loans saves on top: the first one checked them too.
-const WARM_LOANS: u64 = 14_010;
+const WARM_LOANS: u64 = 13_980;
 /// What it saves for each side holding loans: the first one priced its lending tick too.
-const WARM_LOAN_SIDE: u64 = 17_150;
+const WARM_LOAN_SIDE: u64 = 17_890;
 /// What each lookup of the spot cache costs a later swap on top: the more it prices the curve,
 /// the more of its path the first one left cold, as on a swap back the other way.
-const LATER_LOOKUP: u64 = 6_270;
-const SPOT_LOOKUP: u64 = 17_300;
+const LATER_LOOKUP: u64 = 5_280;
+const SPOT_LOOKUP: u64 = 19_530;
 /// A first swap misses twice, three times when it liquidates loans, a later one once: the price
 /// of a miss is mostly what a liquidation costs on top of its ticks.
-const SPOT_MISS: u64 = 73_520;
-const SOLVE: u64 = 3_720;
-const D_STEP: u64 = 3_200;
-const Y_STEP: u64 = 1_680;
-const CUBIC_SEED: u64 = 11_350;
-const TARGET_POINT: u64 = 4_010;
-const DYNAMIC_FEE: u64 = 8_380;
+const SPOT_MISS: u64 = 69_520;
+const SOLVE: u64 = 3_370;
+const D_STEP: u64 = 3_150;
+const Y_STEP: u64 = 1_740;
+const CUBIC_SEED: u64 = 11_260;
+const TARGET_POINT: u64 = 3_960;
+/// A dynamic fee calls the fee library on top of its solve; a static rate is read without it. A
+/// static LP fee with a utilization surcharge calls it too, uncounted: its estimate reads low.
+const DYNAMIC_FEE: u64 = 16_430;
 const BUDGETS: u64 = 25_100;
-const BOOK: u64 = 19_470;
-const BOUNDARY: u64 = 15_360;
-const ORDER_TICK: u64 = 11_910;
-const CLOSE: u64 = 33_400;
-const DRAIN: u64 = 20_910;
-const PARTIAL: u64 = 24_580;
+const BOOK: u64 = 19_770;
+const BOUNDARY: u64 = 16_760;
+const ORDER_TICK: u64 = 12_010;
+const CLOSE: u64 = 33_310;
+const DRAIN: u64 = 20_790;
+const PARTIAL: u64 = 24_940;
 const FILL_WORD: u64 = 20_300;
 /// The first booking of a swap: the flip's library is cold.
 const FLIP: u64 = 12_800;
@@ -307,11 +309,11 @@ const BOOKING: u64 = 19_100;
 const JOIN: u64 = 6_800;
 const FRESH_WORD: u64 = 15_700;
 const BITMAP_WORD: u64 = 26_400;
-const LOAN_TICK: u64 = 39_200;
-const WALK: u64 = 3_900;
+const LOAN_TICK: u64 = 39_140;
+const WALK: u64 = 4_030;
 const COLLECTED: u64 = 1_160;
-const LENT_LEG: u64 = 5_090;
-const LOAN_SIDE: u64 = 19_290;
+const LENT_LEG: u64 = 4_940;
+const LOAN_SIDE: u64 = 20_530;
 
 /// The part of a swap's gas its bookings of liquidity cells' shares cost, the call frames of the
 /// flip's library: measured on those frames.
@@ -682,7 +684,7 @@ mod tests {
             lent_legs: 1,
             loan_sides: 2,
         };
-        assert_eq!(swap_gas(every, false), 797_300);
-        assert_eq!(swap_gas(every, true), 636_440);
+        assert_eq!(swap_gas(every, false), 795_100);
+        assert_eq!(swap_gas(every, true), 633_720);
     }
 }

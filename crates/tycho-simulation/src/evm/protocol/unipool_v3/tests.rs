@@ -733,13 +733,13 @@ async fn test_an_output_the_pair_does_not_hold_is_refused() {
 /// It holds no EV: a route buying EV costs 8,375 more than the call alone.
 const ROUTER_SAVES: u64 = 24_500;
 
-/// The gas of swaps on states the pairs had, against the pair's `swapWithHint` traced on the node
-/// at that block and time (net of the transaction's intrinsic and calldata gas, and on Arbitrum of
-/// its L1 data), less what the router saves: the curve alone, the pair's own orders, after a trade.
+/// The gas of swaps on states the pairs had, against the pair's `swapWithHint` traced on the state
+/// of that block at that time (net of the transaction's intrinsic and calldata gas), less what the
+/// router saves: the curve alone, the pair's own orders, after a trade.
 #[rstest]
-#[case::curve(USDC_USDT, 26547000, 1796269452, 1, "38013533", "37977746", 327_343)]
-#[case::orders(USDC_USDT, 26547000, 1796273051, 0, "32227665079", "32253536176", 1_762_748)]
-#[case::after_a_trade(USDC_USDT, 26541583, 1796204279, 0, "125690999", "125804958", 343_588)]
+#[case::curve(USDC_USDT, 26547000, 1796269452, 1, "38013533", "37977746", 312_967)]
+#[case::orders(USDC_USDT, 26547000, 1796273051, 0, "32227665079", "32253536176", 1_747_329)]
+#[case::after_a_trade(USDC_USDT, 26541583, 1796204279, 0, "125690999", "125804958", 329_190)]
 #[case::orders_after_a_trade(
     USDC_USDT,
     26541583,
@@ -747,7 +747,7 @@ const ROUTER_SAVES: u64 = 24_500;
     0,
     "25805155147",
     "25826468556",
-    1_557_113
+    1_541_901
 )]
 #[case::ev_weth(
     EV_WETH,
@@ -756,7 +756,7 @@ const ROUTER_SAVES: u64 = 24_500;
     1,
     "1351936801702148",
     "14950529607794678302163",
-    321_077
+    314_979
 )]
 #[tokio::test]
 async fn test_gas_is_close_to_the_traced_calls(
@@ -789,14 +789,14 @@ async fn test_gas_of_a_second_swap_is_close_to_the_traced_call() {
         .new_state
         .get_amount_out(BigUint::from(36_451_984u32), &tokens[1], &tokens[0])
         .unwrap();
-    expect_gas(second.gas.to_u64().unwrap(), 134_618);
+    expect_gas(second.gas.to_u64().unwrap(), 127_742);
 }
 
 /// Swaps that liquidate loans and that fill lent orders, against the pair's call on the fork that
 /// reached the state, less what the router saves.
 #[rstest]
-#[case::loans("loans due by price", 1796081868, "99999877", 2_207_025)]
-#[case::lent_orders("flipped liquidity cells", 1796082048, "3476560104", 1_205_662)]
+#[case::loans("loans due by price", 1796081868, "99999877", 2_194_553)]
+#[case::lent_orders("flipped liquidity cells", 1796082048, "3476560104", 1_190_593)]
 fn test_gas_is_close_to_the_calls(
     #[case] name: &str,
     #[case] timestamp: u64,
@@ -807,9 +807,9 @@ fn test_gas_is_close_to_the_calls(
     expect_gas(gas, measured - ROUTER_SAVES);
 }
 
-/// Swaps on a state real calls of the pair built and their calls traced on the node: each the first
-/// of its transaction, the pair called alone (net of the transaction's intrinsic, calldata and L1
-/// data gas), or a later one inside the route that made both.
+/// Swaps on a state real calls of the pair built and their calls traced: each the first of its
+/// transaction, the pair called alone (net of the transaction's intrinsic and calldata gas), or a
+/// later one inside the route that made both.
 #[derive(Deserialize)]
 struct Traced {
     name: String,
