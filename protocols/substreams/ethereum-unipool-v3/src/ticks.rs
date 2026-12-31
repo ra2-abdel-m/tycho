@@ -5,43 +5,43 @@
 //!
 //! Six more events name the tick of the order bucket or loan tick data written in their call
 //! (`logged_tick`). A word of either sits at a version, so its slot cannot be traced back to its
-//! tick; instead, in the implementation's verified source (`lib.rs`), every write of one sits in
-//! the same call as an event naming its `TickId`, with no return between them: `OrderPlaced` for a
+//! tick; instead, in the implementation's source (`lib.rs`), every write of one sits in the same
+//! call as an event naming its `TickId`, with no return between them: `OrderPlaced` for a
 //! placement, one of the six otherwise. The event follows the write, except that a fill's rescale
-//! writes right after the fill's `OrderFilled` (`UniPoolPairSweep.sol:1096-1104`). The writers and
+//! writes right after the fill's `OrderFilled` (`UniPoolPairSweep.sol:1018-1026`). The writers and
 //! their events:
 //!
-//! - an order placed, `_commit` (`UniPoolPairLimitOrder.sol:350-442`): `OrderPlaced` (`:441`,
-//!   `:515`);
+//! - an order placed, `_commit` (`UniPoolPairLimitOrder.sol:341-433`): `OrderPlaced` (`:432`,
+//!   `:506`);
 //! - a sub-bucket filled by a swap or `fillTick`, `_fillSubBucket`
-//!   (`UniPoolPairSweep.sol:1012-1110`): `OrderFilled` (`:1096-1098`), its two returns (`:1030`,
-//!   `:1033`) before any write and the rescale that may follow it (`:1102-1104`) in the same call;
-//! - a cell's pot booked by a deposit or a fill's flip, `_book` (`UniPoolPairFlip.sol:690-727`,
-//!   from `:168-169` and `:342`): `ExecBucketPotUpdated` or `ExecBucketUpdated` (`:725-726`), its
-//!   returns (`:698`, `:704`) before any bucket write;
-//! - a cell's pot redeemed, `_redeemPotLeg` and `_resetBucket` (`UniPoolPairFlip.sol:813-883`): the
-//!   same two (`:851-852`), its returns (`:823`, `:826`) before any write;
+//!   (`UniPoolPairSweep.sol:934-1032`): `OrderFilled` (`:1018-1020`), its two returns (`:952`,
+//!   `:955`) before any write and the rescale that may follow it (`:1024-1026`) in the same call;
+//! - a cell's pot booked by a deposit or a fill's flip, `_book` (`UniPoolPairFlip.sol:686-723`,
+//!   from `:166-167` and `:340`): `ExecBucketPotUpdated` or `ExecBucketUpdated` (`:721-722`), its
+//!   returns (`:694`, `:700`) before any bucket write;
+//! - a cell's pot redeemed, `_redeemPotLeg` and `_resetBucket` (`UniPoolPairFlip.sol:809-879`): the
+//!   same two (`:847-848`), its returns (`:819`, `:822`) before any write;
 //! - a resting order cancelled, `_removeResting` and `_resetIfEmpty`
-//!   (`UniPoolPairLimitOrderExit.sol:582-685`): `ExecBucketUpdated` (`:684`, `:479-483`);
+//!   (`UniPoolPairLimitOrderExit.sol:549-648`): `ExecBucketUpdated` (`:647`, `:455-459`);
 //! - a filled order's output drawn from its slot's pot, `_drawFilledSlices`
-//!   (`UniPoolPairLimitOrderExit.sol:960-966`, from `_settleFilledOutput`, `:912-942`):
-//!   `OutputOwedUpdated` on a collect (`:865`, `:932`), and the event of the exit that follows
-//!   otherwise, a cancel's (`:311`, `:328`, `:330`) or a closed slot's settle (`:432-433`);
+//!   (`UniPoolPairLimitOrderExit.sol:870-876`, from `_settleFilledOutput`, `:833-863`):
+//!   `OutputOwedUpdated` on a collect (`:813`, `:853`), and the event of the exit that follows
+//!   otherwise, a cancel's (`:294`, `:311`, `:313`) or a closed slot's settle (`:410-411`);
 //! - a closed slot's claimant settled, `_noteClosedSlotSettled`
-//!   (`UniPoolPairLimitOrderExit.sol:1066-1079`): `ClosedSlotSettled` (`:1078`);
-//! - a borrow, `_createLoan` (`UniPoolPairBorrow.sol:259-331`): `TickDataUpdated` (`:330`);
+//!   (`UniPoolPairLimitOrderExit.sol:971-984`): `ClosedSlotSettled` (`:983`);
+//! - a borrow, `_createLoan` (`UniPoolPairBorrow.sol:253-325`): `TickDataUpdated` (`:324`);
 //! - a lend and an unlend of a loan's collateral, `_lend` and `_unlend`
-//!   (`UniPoolPairLend.sol:137-200`, `:208-302`): `TickDataUpdated` (`:198`, `:300`);
-//! - a repay, `_repayOne` (`UniPoolPairRepay.sol:144-362`): `TickDataUpdated` (`:361`), its return
-//!   (`:164`) before any write;
-//! - a loan moved, `_leaveTick` and `_joinTick` (`UniPoolPairMoveLoan.sol:158-171`, `:299-331`):
-//!   `TickDataUpdated` for both ticks (`:104-105`).
+//!   (`UniPoolPairLend.sol:133-196`, `:204-298`): `TickDataUpdated` (`:194`, `:296`);
+//! - a repay, `_repayOne` (`UniPoolPairRepay.sol:138-356`): `TickDataUpdated` (`:355`), its return
+//!   (`:158`) before any write;
+//! - a loan moved, `_leaveTick` and `_joinTick` (`UniPoolPairMoveLoan.sol:155-168`, `:295-327`):
+//!   `TickDataUpdated` for both ticks (`:102-103`).
 //!
 //! Two tick writes are followed by none of the ten events, and both write only slots a tick owns at
 //! every version (`owners.rs`): a liquidation bumps the tick's version and clears its bitmap bit,
-//! leaving its data behind (`UniPoolPairLiquidate.sol:1824-1832`), and a sweep clears the bit of a
-//! sub-bucket worth nothing (`UniPoolPairSweep.sol:995-998`, `:1024-1030`). The pair's fallback
-//! delegates its view selectors to a satellite outside that source, which `UniPoolPair.sol:61-62`
+//! leaving its data behind (`UniPoolPairLiquidate.sol:1722-1730`), and a sweep clears the bit of a
+//! sub-bucket worth nothing (`UniPoolPairSweep.sol:919-922`, `:946-952`). The pair's fallback
+//! delegates its view selectors to a satellite outside that source, which `UniPoolPair.sol:59-60`
 //! states implements only view and pure functions and so cannot write the pair's state.
 //!
 //! Decoded by position rather than through Abigen bindings: some carry a struct of more than 12

@@ -7,9 +7,7 @@ Two manifests share one wasm binary: the factory and the beacon have the same ad
 chains. The manifests differ in their package name (`ethereum_unipool_v3`, `arbitrum_unipool_v3`),
 their network (`mainnet`, `arbitrum-one`) and their start block.
 
-A `File.sol:line` below is a line of the pair implementation's source as verified on Sourcify
-(the Arbitrum implementation, at the same address, has the same code hash):
-https://repo.sourcify.dev/1/0xe9a6bec51b484f5eb55b0528616e4378fa3080d7.
+A `File.sol:line` below is a line of the pair implementation's source.
 
 At Ethereum block 26577325 and Arbitrum block 531056934, the factory
 `0x4bD8A625EcF080Ba815bAeC7107CCc0021A25b85` is an ERC1967 proxy of the UUPS implementation
@@ -19,10 +17,10 @@ verified on Etherscan (https://etherscan.io/address/0x8bfd631b32d66e1251d32670ce
 and Arbiscan (https://arbiscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code), and the
 beacon `0xFB483815CE5c3eE47D5c0159c4949cB730db8560` has code hash
 `0x6c086ffaf31221df592a0ff0b09e5f37677e500a1cf9d941f790d8ed11b67073` on both. What the package takes
-from the factory is its interface as the pair implementation's verified source holds it,
-`src/interfaces/IUniPoolFactory.sol`: `PairCreated` (`IUniPoolFactory.sol:57-68`),
-`PAIR_CREATOR_ROLE` (`:546-549`), `pause` (`:511-517`) and `getPairBeacon`, the beacon of every pair
-(`:566-569`). From the beacon it reads `Upgraded`, as `abi/UpgradeableBeacon.json` declares it.
+from the factory is its interface as the pair implementation's source holds it,
+`src/interfaces/IUniPoolFactory.sol`: `PairCreated` (`IUniPoolFactory.sol:42-51`),
+`PAIR_CREATOR_ROLE` (`:401-403`), `pause` (`:375-379`) and `getPairBeacon`, the beacon of every pair
+(`:415-417`). From the beacon it reads `Upgraded`, as `abi/UpgradeableBeacon.json` declares it.
 
 | Manifest | Chain | initialBlock | What it is |
 | --- | --- | --- | --- |
@@ -34,7 +32,7 @@ from the factory is its interface as the pair implementation's verified source h
 The factory's `PairCreated(token0, token1, pair, tier, salt, totalPairs)` creates a component with
 the tokens in the pair's own order, which is the creator's, not sorted by address (USD₮0 is token0
 in front of WETH). No static attribute: nothing the simulation reads is immutable outside storage.
-Pair creation is gated by the factory's `PAIR_CREATOR_ROLE` (`IUniPoolFactory.sol:546-549`).
+Pair creation is gated by the factory's `PAIR_CREATOR_ROLE` (`IUniPoolFactory.sol:401-403`).
 
 ## State attributes
 
@@ -73,12 +71,12 @@ a loan's tick data sit at a version, and every write of one logs an event naming
 `ClosedSlotSettled` or `TickDataUpdated`. `ticks.rs` lists each function of the implementation that
 writes one, with the line of the event that follows the write in the same call. The pair's fallback
 delegates its view selectors to a satellite outside the implementation's source, which
-`UniPoolPair.sol:61-62` states implements only view and pure functions, so it writes none. After
+`UniPoolPair.sol:59-60` states implements only view and pure functions, so it writes none. After
 each transaction of a pair, `map_protocol_changes` looks up the slots the transaction wrote, outside
 the `Storage` struct's own. A cell or `tickVersion` slot brings in its tick, an `execVersions` slot
 those of its two ticks that were named, a bitmap word the named ticks whose bit changed (a sweep
-clears the bit of a sub-bucket worth nothing without a log, `UniPoolPairSweep.sol:995-998`, and a
-liquidation bumps a loan tick's version and clears its bit, `UniPoolPairLiquidate.sol:1831-1832`).
+clears the bit of a sub-bucket worth nothing without a log, `UniPoolPairSweep.sol:919-922`, and a
+liquidation bumps a loan tick's version and clears its bit, `UniPoolPairLiquidate.sol:1729-1730`).
 The ticks the transaction's logs name are brought in when a naming event ever named them. Each tick
 brought in is read before and after, and its attribute changes are emitted. A tick's storage becomes
 nonzero only at an action that logs one of the four naming events: every write of the implementation
@@ -97,7 +95,7 @@ tick ever named would read 89; its swap of block 26553108, which fills orders at
 ## Balances
 
 The component balance of each token is the pair's `balanceOf`: the pair reads it in a swap (the
-orders' delivery budgets, `UniPoolPairClaim.sol:32-33`). It follows every `Transfer` of the token
+orders' delivery budgets, `UniPoolPairClaim.sol:28-29`). It follows every `Transfer` of the token
 from or to the pair, and WETH's `Deposit` and `Withdrawal`, through
 `tycho_substreams::balances::extract_balance_deltas_from_tx`. Every transaction of a block is read,
 since a plain transfer to the pair moves its `balanceOf` without calling it. A log's token is
@@ -131,8 +129,8 @@ holder can check that the predicted address holds nothing.
 
 `paused` follows the `PAUSE_SWAP` bit of `pausedMask`, the only bit that stops a swap; the whole
 mask is also a state attribute. The factory pauses a pair with `pause(flags, pairs)`
-(`IUniPoolFactory.sol:511-517`), which calls the pair's `setPaused`, open to the factory alone and
-a write of `pausedMask` (`UniPoolPair.sol:550`, `UniPoolPairMarketSetters.sol:116-124`), so every
+(`IUniPoolFactory.sol:375-379`), which calls the pair's `setPaused`, open to the factory alone and
+a write of `pausedMask` (`UniPoolPair.sol:548`, `UniPoolPairMarketSetters.sol:114-122`), so every
 pause is a storage write the package reads.
 
 ## Upgrade boundary
@@ -140,7 +138,7 @@ pause is a storage write the package reads.
 | Dependency | How it is followed | What breaks |
 | --- | --- | --- |
 | The pairs' implementation (behind the beacon `0xFB483815CE5c3eE47D5c0159c4949cB730db8560`, code hash `0x6c086ffaf31221df592a0ff0b09e5f37677e500a1cf9d941f790d8ed11b67073`) | `map_upgrades` reads the beacon's `Upgraded` and sets `implementation` on every pair created before it | the slot table and the tick events (`ticks.rs`: the four naming events and the six of the buckets and tick data) are those of implementation `0xe9a6…80d7`; the simulation refuses a pair that runs another |
-| The pairs' views satellite `0xc025299ccd0de9f7f5258137bc7a771187046abc`, to which the pair's fallback delegates | with the implementation, which holds its address as the immutable `VIEWS` (`UniPoolPair.sol:43`) | the package takes it to write no pair state (How the state is read); its dispatcher exposes only the view and pure selectors of `IUniPoolPairViews` and `supportsInterface` |
+| The pairs' views satellite `0xc025299ccd0de9f7f5258137bc7a771187046abc`, to which the pair's fallback delegates | with the implementation, which holds its address as the immutable `VIEWS` (`UniPoolPair.sol:42`) | the package takes it to write no pair state (How the state is read); its dispatcher exposes only the view and pure selectors of `IUniPoolPairViews` and `supportsInterface` |
 | The factory (`0x4bD8…5b85`, ERC1967 proxy of the UUPS implementation `0x8bfd631b32d66e1251d32670ceae5e0d66c805c7`, code hash `0xee4ebb691e53be3b05430da5b57eca5f443edb6a0489ea18b50b8445e4779ac9`, source verified on [Etherscan](https://etherscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code) and [Arbiscan](https://arbiscan.io/address/0x8bfd631b32d66e1251d32670ceae5e0d66c805c7#code)) | not followed | `PairCreated`'s signature, the CREATE2 deployment of pairs through the beacon |
 | The tokens | not followed | see Balances |
 

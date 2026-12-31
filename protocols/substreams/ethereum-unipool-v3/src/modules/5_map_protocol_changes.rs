@@ -457,7 +457,7 @@ mod tests {
     }
 
     /// A sweep that finds a sub-bucket worth nothing clears the tick's `execBitmap` bit and logs
-    /// nothing about it (`UniPoolPairSweep.sol:995-998`, `:1024-1033`): the bitmap word's owner and
+    /// nothing about it (`UniPoolPairSweep.sol:919-922`, `:946-955`): the bitmap word's owner and
     /// the changed bit bring the tick in.
     #[test]
     fn test_rereads_a_named_tick_whose_bit_an_unlogged_write_clears() {

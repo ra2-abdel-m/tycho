@@ -11,9 +11,7 @@
 //! own, and each transaction reads the named ticks its written slots and its logs bring in
 //! (`owners.rs`).
 //!
-//! A `File.sol:line` is a line of the implementation's source as verified on Sourcify (the Arbitrum
-//! implementation, at the same address, has the same code hash):
-//! <https://repo.sourcify.dev/1/0xe9a6bec51b484f5eb55b0528616e4378fa3080d7>.
+//! A `File.sol:line` is a line of the pair implementation's source.
 
 pub mod abi;
 pub mod layout;
