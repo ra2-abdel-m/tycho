@@ -1393,3 +1393,209 @@ async fn test_pool_target_price_is_refused() {
     let supply = state.query_supply_to_price(&usdc, &usdt, [999, 0, 0, 0], [1000, 0, 0, 0]);
     assert!(matches!(supply, Ok(None)), "{supply:?}");
 }
+
+/// The pairs' history through `TychoStreamDecoder`, as a consumer of the stream receives it.
+mod stream {
+    use tycho_client::feed::{
+        synchronizer::{Snapshot, StateSyncMessage},
+        FeedMessage, SynchronizerState,
+    };
+    use tycho_common::models::{
+        blockchain::BlockAggregatedChanges,
+        protocol::{ComponentBalance, ProtocolComponentStateDelta},
+    };
+
+    use super::*;
+    use crate::{evm::decoder::TychoStreamDecoder, protocol::models::Update};
+
+    const PROTOCOL_SYSTEM: &str = "unipool_v3";
+
+    fn header(block: &StreamedBlock) -> BlockHeader {
+        BlockHeader { number: block.block, timestamp: block.timestamp, ..Default::default() }
+    }
+
+    /// The changes of `block` as the extractor sends them: a block that changes no attribute of the
+    /// pair has no delta of it, only balances.
+    fn changes(block: &StreamedBlock) -> BlockAggregatedChanges {
+        let mut changes = BlockAggregatedChanges::default();
+        if !(block.updated.is_empty() && block.deleted.is_empty()) {
+            let delta = ProtocolComponentStateDelta {
+                component_id: PAIR.to_string(),
+                updated_attributes: block.updated.clone(),
+                deleted_attributes: block.deleted.iter().cloned().collect(),
+                ..Default::default()
+            };
+            changes
+                .state_deltas
+                .insert(PAIR.to_string(), delta);
+        }
+        if !block.balances.is_empty() {
+            let balance = |(token, amount): (&Bytes, &Bytes)| {
+                let balance = ComponentBalance::new(
+                    token.clone(),
+                    amount.clone(),
+                    0.0,
+                    Bytes::default(),
+                    PAIR,
+                );
+                (token.clone(), balance)
+            };
+            let balances = block
+                .balances
+                .iter()
+                .map(balance)
+                .collect();
+            changes
+                .component_balances
+                .insert(PAIR.to_string(), balances);
+        }
+        changes
+    }
+
+    fn message(
+        block: &StreamedBlock,
+        snapshots: Snapshot,
+        deltas: Option<BlockAggregatedChanges>,
+    ) -> FeedMessage<BlockHeader> {
+        let header = header(block);
+        let state = StateSyncMessage {
+            header: header.clone(),
+            snapshots,
+            deltas,
+            removed_components: HashMap::new(),
+        };
+        FeedMessage {
+            state_msgs: HashMap::from([(PROTOCOL_SYSTEM.to_string(), state)]),
+            sync_states: HashMap::from([(
+                PROTOCOL_SYSTEM.to_string(),
+                SynchronizerState::Ready(header),
+            )]),
+        }
+    }
+
+    /// A decoder that has decoded the pair's snapshot at its creation.
+    async fn decoder_at(creation: &StreamedBlock) -> TychoStreamDecoder<BlockHeader> {
+        let mut decoder = TychoStreamDecoder::new(Chain::Ethereum);
+        decoder.register_decoder::<UniPoolV3State>(PROTOCOL_SYSTEM);
+        let addresses: Vec<Bytes> = creation
+            .balances
+            .keys()
+            .cloned()
+            .collect();
+        let tokens = addresses
+            .iter()
+            .map(|address| {
+                let token = Token::new(address, "T", 18, 0, &[Some(0)], Chain::Ethereum, 100);
+                (address.clone(), token)
+            })
+            .collect();
+        decoder.set_tokens(tokens).await;
+        let snapshot = ComponentWithState {
+            state: ProtocolComponentState::new(
+                PAIR,
+                creation.updated.clone(),
+                creation.balances.clone(),
+            ),
+            component: ProtocolComponent {
+                id: PAIR.to_string(),
+                protocol_system: PROTOCOL_SYSTEM.to_string(),
+                tokens: addresses,
+                ..Default::default()
+            },
+            component_tvl: None,
+            entrypoints: vec![],
+        };
+        let snapshots = Snapshot {
+            states: HashMap::from([(PAIR.to_string(), snapshot)]),
+            vm_storage: HashMap::new(),
+        };
+        let update = decoder
+            .decode(&message(creation, snapshots, None))
+            .await
+            .unwrap();
+        assert!(update.new_pairs.contains_key(PAIR));
+        decoder
+    }
+
+    fn state_in(update: &Update) -> &UniPoolV3State {
+        update.states[PAIR]
+            .as_any()
+            .downcast_ref()
+            .expect("a UniPoolV3State")
+    }
+
+    /// Every block of the three pairs' history, whether it changes attributes, balances or both,
+    /// leaves the pair the decoder holds as the block left it, priced for the next block.
+    #[tokio::test]
+    async fn test_confirmed_blocks_move_the_pair() {
+        let mut shapes = HashSet::new();
+        for pair in [USDC_USDT, USDT0_WETH, EV_WETH] {
+            let blocks = history(pair);
+            let decoder = decoder_at(&blocks[0]).await;
+            let mut before = streamed(pair, blocks[0].block).await;
+            for block in &blocks[1..] {
+                let changes = changes(block);
+                let shape =
+                    (!changes.state_deltas.is_empty(), !changes.component_balances.is_empty());
+                if shape == (false, false) {
+                    continue;
+                }
+
+                let update = decoder
+                    .decode(&message(block, Snapshot::default(), Some(changes)))
+                    .await
+                    .unwrap();
+
+                let after = streamed(pair, block.block).await;
+                assert_ne!(after.state, before.state, "{pair} at {}", block.block);
+                let state = state_in(&update);
+                assert_eq!(state.state, after.state, "{pair} at {}", block.block);
+                let priced_for = update.execution_block.unwrap();
+                assert_eq!(priced_for.number(), block.block + 1);
+                assert_eq!(state.timestamp, priced_for.timestamp());
+                before = after;
+                shapes.insert(shape);
+            }
+        }
+        assert_eq!(shapes, HashSet::from([(true, false), (false, true), (true, true)]));
+    }
+
+    /// The USDC/USDT pair confirmed up to its first swap, and the swap's block.
+    async fn before_the_first_swap() -> (TychoStreamDecoder<BlockHeader>, StreamedBlock) {
+        let mut blocks = history(USDC_USDT).into_iter();
+        let decoder = decoder_at(&blocks.next().unwrap()).await;
+        for block in blocks {
+            if block.swap.is_some() {
+                return (decoder, block);
+            }
+            decoder
+                .decode(&message(&block, Snapshot::default(), Some(changes(&block))))
+                .await
+                .unwrap();
+        }
+        panic!("the pair's history holds swaps");
+    }
+
+    /// A pending block moves the pair as the confirmed one does, and is priced for itself.
+    #[tokio::test]
+    async fn test_a_pending_block_moves_the_pair() {
+        let (decoder, swap) = before_the_first_swap().await;
+        let changes = changes(&swap);
+        assert!(!changes.state_deltas.is_empty() && !changes.component_balances.is_empty());
+        let pending = HashMap::from([(PROTOCOL_SYSTEM.to_string(), changes)]);
+
+        let update = decoder
+            .apply_deltas_ephemeral(&pending, header(&swap))
+            .await
+            .unwrap();
+
+        let state = state_in(&update);
+        assert_eq!(
+            state.state,
+            streamed(USDC_USDT, swap.block)
+                .await
+                .state
+        );
+        assert_eq!(state.timestamp, swap.timestamp);
+    }
+}
