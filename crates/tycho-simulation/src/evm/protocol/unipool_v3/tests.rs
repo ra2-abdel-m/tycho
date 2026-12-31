@@ -1,9 +1,11 @@
-//! The pairs' history and swaps, against what the deployed pairs did.
+//! The pairs' history and swaps, against what the pair's code answers.
 //!
 //! - `assets/history.json`: per pair, what the indexer streams for it block by block, from its
 //!   creation to 4 December 2026, and the block's swap with the output the pair paid. USDC/USDT's
 //!   last two blocks are simulated on top of the chain's (`eth_simulateV1`): orders, loans and
-//!   liquidity, then only a transfer of USDT to the pair.
+//!   liquidity, then only a transfer of USDT to the pair. The implementation these pairs name is
+//!   not the one the module simulates, which answers each of these swaps the same: `history` names
+//!   the module's in its place.
 //! - `assets/swaps.json`: transactions of one or more swaps and the pair's answer to each, its
 //!   output or its revert, on states of the pairs and states reached by real calls on a fork. A
 //!   swap the pair refused at the caller's output floor carries that floor, a swap the caller
@@ -49,7 +51,7 @@ use tycho_common::{
 use super::{
     attributes::{apply, is_read},
     gas::{counted, flip_gas, Work},
-    pair::{Call, Revert, State, TxScratch, IMPLEMENTATION, U256},
+    pair::{Call, Revert, State, TxScratch, ARBITRUM_IMPLEMENTATION, IMPLEMENTATION, U256},
     state::{UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
 };
 use crate::{
@@ -93,10 +95,25 @@ impl StreamedBlock {
 /// The component id the tests give every pair.
 const PAIR: &str = "0x01";
 
-fn history(pair: &str) -> Vec<StreamedBlock> {
+/// The blocks of `pair` as the chain streamed them.
+fn streamed_history(pair: &str) -> Vec<StreamedBlock> {
     let mut pairs: HashMap<String, Vec<StreamedBlock>> =
         serde_json::from_str(include_str!("assets/history.json")).unwrap();
     pairs.remove(pair).unwrap()
+}
+
+/// The blocks of `pair`, its implementation the one the module simulates.
+fn history(pair: &str) -> Vec<StreamedBlock> {
+    let mut blocks = streamed_history(pair);
+    for block in &mut blocks {
+        if let Some(implementation) = block
+            .updated
+            .get_mut(IMPLEMENTATION_ATTRIBUTE)
+        {
+            *implementation = IMPLEMENTATION.to_vec().into();
+        }
+    }
+    blocks
 }
 
 async fn decode(
@@ -1100,6 +1117,60 @@ async fn test_a_new_implementation_stops_the_quotes() {
         match result {
             Err(SimulationError::FatalError(message)) => assert!(message.contains("0x11")),
             other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The implementation is simulated at its address on each chain, and nowhere else: each of the
+/// three pairs, as the chain streamed it, is refused by the decoder, and a pair that comes to run
+/// what they run is no longer quoted, limited, searched or priced.
+#[tokio::test]
+async fn test_only_the_implementation_ported_is_simulated() {
+    let trade = |state: &UniPoolV3State| {
+        let [usdc, usdt] = tokens(state);
+        let (limit, _) = trade_limit(0.9, &usdc, &usdt);
+        [
+            state
+                .get_amount_out(BigUint::from(1_000_000u32), &usdc, &usdt)
+                .map(drop),
+            query_trade_limit(state, (&usdc, &usdt), &limit, 0.0, (None, None)).map(drop),
+            state
+                .get_limits(usdc.address.clone(), usdt.address.clone())
+                .map(drop),
+            state.spot_price(&usdc, &usdt).map(drop),
+        ]
+    };
+    let named = |state: &UniPoolV3State, implementation: &Bytes| {
+        let mut state = state.clone();
+        let mut delta = ProtocolStateDelta::default();
+        delta
+            .updated_attributes
+            .insert(IMPLEMENTATION_ATTRIBUTE.into(), implementation.clone());
+        state
+            .delta_transition(delta, &HashMap::new(), &Balances::default())
+            .unwrap();
+        state
+    };
+    let simulated = streamed(USDC_USDT, 26553131).await;
+    for implementation in [IMPLEMENTATION, ARBITRUM_IMPLEMENTATION] {
+        let state = named(&simulated, &implementation.to_vec().into());
+        assert!(trade(&state).iter().all(Result::is_ok), "0x{}", hex::encode(implementation));
+    }
+    for pair in [USDC_USDT, USDT0_WETH, EV_WETH] {
+        let creation = streamed_history(pair).remove(0);
+        let other = creation.updated[IMPLEMENTATION_ATTRIBUTE].clone();
+        let refused = format!("pair runs implementation {other}");
+        let error = decode(creation.updated, creation.balances, creation.timestamp)
+            .await
+            .unwrap_err();
+        assert!(error.contains(&refused), "{pair}: {error}");
+        for result in trade(&named(&simulated, &other)) {
+            match result {
+                Err(SimulationError::FatalError(message)) => {
+                    assert!(message.contains(&refused), "{message}")
+                }
+                other => panic!("{pair}: {other:?}"),
+            }
         }
     }
 }

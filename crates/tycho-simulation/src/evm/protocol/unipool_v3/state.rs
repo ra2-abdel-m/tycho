@@ -19,7 +19,7 @@ use super::{
     attributes::{apply, apply_balances, delete},
     gas::{counted, swap_gas},
     limits::{edge_below, max_input},
-    pair::{Revert, State, SwapResult, TxScratch, IMPLEMENTATION},
+    pair::{Revert, State, SwapResult, TxScratch, ARBITRUM_IMPLEMENTATION, IMPLEMENTATION},
     price::marginal_price,
 };
 use crate::evm::{
@@ -53,12 +53,16 @@ fn refusal(revert: Revert) -> SimulationError {
 
 /// Refuses an implementation `pair` does not simulate.
 pub(super) fn check_implementation(implementation: &Bytes) -> Result<(), String> {
-    if implementation.as_ref() == IMPLEMENTATION.as_slice() {
+    if [IMPLEMENTATION, ARBITRUM_IMPLEMENTATION]
+        .iter()
+        .any(|simulated| implementation.as_ref() == simulated.as_slice())
+    {
         return Ok(());
     }
     Err(format!(
-        "pair runs implementation {implementation}, the simulator only 0x{}",
-        hex::encode(IMPLEMENTATION)
+        "pair runs implementation {implementation}, the simulator only 0x{} and 0x{}",
+        hex::encode(IMPLEMENTATION),
+        hex::encode(ARBITRUM_IMPLEMENTATION)
     ))
 }
 
