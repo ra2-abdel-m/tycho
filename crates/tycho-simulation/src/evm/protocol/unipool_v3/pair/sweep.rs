@@ -17,7 +17,7 @@ use super::{
     slot, supplyindex, tickmath, Call, ExecBucket, Result, Revert, Side, TickGrid, U256,
 };
 
-/// `UniPoolPairSweep.SweepResult` (UniPoolPairSweep.sol:55): one forward-pass sweep's result, which
+/// `UniPoolPairSweep.SweepResult` (UniPoolPairSweep.sol:45): one forward-pass sweep's result, which
 /// the swap commits.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct SweepResult {
@@ -41,7 +41,7 @@ pub(super) struct SweepResult {
     pub(super) growth_booked: U256,
 }
 
-/// `UniPoolPairSweep.Pass` (UniPoolPairSweep.sol:87): the single mutable pass state.
+/// `UniPoolPairSweep.Pass` (UniPoolPairSweep.sol:76): the single mutable pass state.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::evm::protocol::unipool_v3) struct Pass {
     /// The taker's remaining NET IN budget.
@@ -83,7 +83,7 @@ pub(in crate::evm::protocol::unipool_v3) struct Pass {
     pub(super) under_filled: bool,
 }
 
-/// `UniPoolPairSweep.Ctx` (UniPoolPairSweep.sol:138): the per-sweep context.
+/// `UniPoolPairSweep.Ctx` (UniPoolPairSweep.sol:118): the per-sweep context.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::evm::protocol::unipool_v3) struct Ctx {
     /// Whether token0 is the taker OUT token.
@@ -124,7 +124,7 @@ pub(in crate::evm::protocol::unipool_v3) struct Ctx {
     pub(super) anchored: bool,
 }
 
-/// `UniPoolTypes.OrderFill` (UniPoolTypes.sol:429): one sub-bucket fill's order-leg working
+/// `UniPoolTypes.OrderFill` (UniPoolTypes.sol:303): one sub-bucket fill's order-leg working
 /// amounts.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::evm::protocol::unipool_v3) struct OrderFill {
@@ -156,7 +156,7 @@ pub(in crate::evm::protocol::unipool_v3) struct OrderFill {
     pub(in crate::evm::protocol::unipool_v3) kept_proceeds: U256,
 }
 
-/// `UniPoolPairSweep.WallFill` (UniPoolPairSweep.sol:787): one wall fill's amount split.
+/// `UniPoolPairSweep.WallFill` (UniPoolPairSweep.sol:727): one wall fill's amount split.
 #[derive(Clone, Copy, Debug, Default)]
 struct WallFill {
     /// Total maker input consumed (the taker's OUT at the wall).
@@ -167,7 +167,7 @@ struct WallFill {
     flow_used: U256,
 }
 
-/// `UniPoolPairSweep.SubBucketFill` (UniPoolPairSweep.sol:804): one sub-bucket fill's decisions.
+/// `UniPoolPairSweep.SubBucketFill` (UniPoolPairSweep.sol:743): one sub-bucket fill's decisions.
 #[expect(clippy::struct_excessive_bools, reason = "the source's memory struct")]
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::evm::protocol::unipool_v3) struct SubBucketFill {
@@ -187,26 +187,26 @@ pub(in crate::evm::protocol::unipool_v3) struct SubBucketFill {
     pub(super) flow_used: U256,
 }
 
-/// `UniPoolPairSweep.UNBOUNDED_FLOW` (UniPoolPairSweep.sol:530), `1 << 200`: the projection's flow
+/// `UniPoolPairSweep.UNBOUNDED_FLOW` (UniPoolPairSweep.sol:477), `1 << 200`: the projection's flow
 /// sentinel.
 pub(super) const UNBOUNDED_FLOW: U256 = U256::from_limbs([0, 0, 0, 1 << 8]);
 
-/// `UniPoolPairSweep.STOP_SHORT_MARGIN_DIV` (UniPoolPairSweep.sol:534), 1e6.
+/// `UniPoolPairSweep.STOP_SHORT_MARGIN_DIV` (UniPoolPairSweep.sol:480), 1e6.
 pub(super) const STOP_SHORT_MARGIN_DIV: U256 = uint!(1000000_U256);
 
-/// `UniPoolPairSweep.CERT_MARGIN_DIV` (UniPoolPairSweep.sol:537), 1e6.
+/// `UniPoolPairSweep.CERT_MARGIN_DIV` (UniPoolPairSweep.sol:483), 1e6.
 pub(super) const CERT_MARGIN_DIV: U256 = uint!(1000000_U256);
 
-/// `UniPoolPairEffectiveState.BRACKET_LO_DIV` (UniPoolPairEffectiveState.sol:20).
+/// `UniPoolPairEffectiveState.BRACKET_LO_DIV` (UniPoolPairEffectiveState.sol:16).
 pub(super) const BRACKET_LO_DIV: U256 = uint!(64_U256);
 
-/// `UniPoolPairEffectiveState.BRACKET_HI_MUL` (UniPoolPairEffectiveState.sol:22).
+/// `UniPoolPairEffectiveState.BRACKET_HI_MUL` (UniPoolPairEffectiveState.sol:18).
 pub(super) const BRACKET_HI_MUL: U256 = uint!(4_U256);
 
-/// `type(uint16).max`: `_lentValueCharge`'s per-fill ceil allowance (UniPoolPairSweep.sol:1688).
+/// `type(uint16).max`: `_lentValueCharge`'s per-fill ceil allowance (UniPoolPairSweep.sol:1558).
 const UINT16_MAX: U256 = uint!(65535_U256);
 
-/// `2 * BPS`: `_headroomGrowthCap`'s two-unit margin (UniPoolPairSweep.sol:1762).
+/// `2 * BPS`: `_headroomGrowthCap`'s two-unit margin (UniPoolPairSweep.sol:1631).
 const TWO_BPS: U256 = uint!(20000_U256);
 
 /// The memory array read `a[i]`: `Panic(0x32)` past its length.
@@ -236,7 +236,7 @@ impl Call<'_> {
     /// then the in-path walls the split plan picks) on the taker's net budget, and prices the rest
     /// on the curve; writes the fills into the state and returns the result the swap commits.
     ///
-    /// port of UniPoolPairSweep.sweep (UniPoolPairSweep.sol:175).
+    /// port of UniPoolPairSweep.sweep (UniPoolPairSweep.sol:150).
     pub(super) fn sweep(
         &mut self,
         is_token0_out: bool,
@@ -276,7 +276,7 @@ impl Call<'_> {
     /// The context's direction, precisions and fee rate and the pass's budget; false when no order
     /// escrow rests on the side.
     ///
-    /// port of UniPoolPairSweep._prepareFillContext (UniPoolPairSweep.sol:293).
+    /// port of UniPoolPairSweep._prepareFillContext (UniPoolPairSweep.sol:261).
     fn prepare_fill_context(
         &self,
         input_side: Side,
@@ -302,7 +302,7 @@ impl Call<'_> {
     /// Reads the side's delivery budgets (`sweepBudgets`), resolves the lent capacity budget and
     /// the wall-pricing fields; `false` when both delivery budgets are zero.
     ///
-    /// port of UniPoolPairSweep._prepareDeliveryBudgets (UniPoolPairSweep.sol:325).
+    /// port of UniPoolPairSweep._prepareDeliveryBudgets (UniPoolPairSweep.sol:292).
     pub(in crate::evm::protocol::unipool_v3) fn prepare_delivery_budgets(
         &self,
         input_side: Side,
@@ -359,7 +359,7 @@ impl Call<'_> {
     /// and the populated ticks collected from the grid edge into `ticks` (cleared first); returns
     /// `nTicks`, 0 on a short-circuit.
     ///
-    /// port of UniPoolPairSweep._preparePass (UniPoolPairSweep.sol:384).
+    /// port of UniPoolPairSweep._preparePass (UniPoolPairSweep.sol:348).
     pub(in crate::evm::protocol::unipool_v3) fn prepare_pass(
         &self,
         input_side: Side,
@@ -388,7 +388,7 @@ impl Call<'_> {
     /// prices on, the stale classifier's spot, and whether the basis moved off the raw reserves
     /// (`anchored`).
     ///
-    /// port of UniPoolPairSweep._readBasis (UniPoolPairSweep.sol:431).
+    /// port of UniPoolPairSweep._readBasis (UniPoolPairSweep.sol:391).
     fn read_basis(&self, is_token0_out: bool, ctx: &mut Ctx, p: &mut Pass) -> Result<bool> {
         let (price_buy, price_sell) = self.preview_band()?;
         let raw = self.curve_state()?;
@@ -404,7 +404,7 @@ impl Call<'_> {
     /// positioning input back into the curve residual (priced on the plan's own `get_y` when the
     /// whole book filled).
     ///
-    /// port of UniPoolPairSweep._runFillLoop (UniPoolPairSweep.sol:463).
+    /// port of UniPoolPairSweep._runFillLoop (UniPoolPairSweep.sol:414).
     fn run_fill_loop(
         &mut self,
         ctx: &mut Ctx,
@@ -476,7 +476,7 @@ impl Call<'_> {
     /// `ctx`'s wall-pricing fields and `p`'s delivery budgets filled in place when no stale wall
     /// filled.
     ///
-    /// port of UniPoolPairSweep._planCleared (UniPoolPairSweep.sol:547).
+    /// port of UniPoolPairSweep._planCleared (UniPoolPairSweep.sol:493).
     fn plan_cleared(
         &self,
         ctx: &mut Ctx,
@@ -498,7 +498,7 @@ impl Call<'_> {
     /// read, the resting, the wall fill under the delivery caps, the consumption. `(f, hasPot)`,
     /// `o` filled in place.
     ///
-    /// port of UniPoolPairSweep._priceSubBucket (UniPoolPairSweep.sol:663).
+    /// port of UniPoolPairSweep._priceSubBucket (UniPoolPairSweep.sol:605).
     #[expect(clippy::too_many_arguments, reason = "the source's parameters")]
     pub(in crate::evm::protocol::unipool_v3) fn price_sub_bucket(
         &self,
@@ -570,7 +570,7 @@ impl Call<'_> {
     /// one, on the same flow and their own delivery budgets; the tick leaves the bitmap once
     /// neither rests.
     ///
-    /// port of UniPoolPairSweep._fillTick (UniPoolPairSweep.sol:983).
+    /// port of UniPoolPairSweep._fillTick (UniPoolPairSweep.sol:907).
     fn fill_tick(
         &mut self,
         ctx: &Ctx,
@@ -596,7 +596,7 @@ impl Call<'_> {
     /// place, or booked partially and rescaled under the floor); returns whether the sub-bucket
     /// still rests at its current version.
     ///
-    /// port of UniPoolPairSweep._fillSubBucket (UniPoolPairSweep.sol:1012). Its output side is
+    /// port of UniPoolPairSweep._fillSubBucket (UniPoolPairSweep.sol:934). Its output side is
     /// `input_side.other()`, the source's `ctx.isToken0Out ? s.token1 : s.token0` on its two
     /// callers' paths (`input_side` is `isToken0Out ? s.token0 : s.token1` on both).
     fn fill_sub_bucket(
@@ -693,7 +693,7 @@ impl Call<'_> {
     /// One fill's ledger legs: the budget consumption and custody debits (with the growth's front
     /// booking), the lent leg's share release, and the reserved output claim on the OUTPUT side.
     ///
-    /// port of UniPoolPairSweep._fillOrderLegs (UniPoolPairSweep.sol:1273).
+    /// port of UniPoolPairSweep._fillOrderLegs (UniPoolPairSweep.sol:1182).
     fn fill_order_legs(
         &mut self,
         ctx: &Ctx,
@@ -749,7 +749,7 @@ impl Call<'_> {
     /// One sub-bucket's resting on its own leg (lent: shares valued at the supply index; non-lent:
     /// dead principal) into `o`; returns its factor (zero, unread, when the leg holds no norm).
     ///
-    /// port of UniPoolPairSweep._readResting (UniPoolPairSweep.sol:1322).
+    /// port of UniPoolPairSweep._readResting (UniPoolPairSweep.sol:1228).
     fn read_resting(
         &self,
         bucket: &ExecBucket,
@@ -779,7 +779,7 @@ impl Call<'_> {
 
     /// Burns `shares` off the side's total supply shares, saturating at zero.
     ///
-    /// port of UniPoolPairState._burnSupplyShares (UniPoolPairState.sol:106).
+    /// port of UniPoolPairState._burnSupplyShares (UniPoolPairState.sol:103).
     fn burn_supply_shares(&mut self, side: Side, shares: U256) {
         let t = self.s.token_mut(side);
         // uint160(uint256(token.totalSupplyShares).zeroFloorSub(shares)): never above the uint160
@@ -790,7 +790,7 @@ impl Call<'_> {
     /// Collects the populated ticks of the side's grid, best price first (ascending from `minTick`
     /// when `rising`, descending from `maxTick` otherwise), at most `maxFillTicks`; their count.
     ///
-    /// port of UniPoolPairSweep._collectCrossedTicks (UniPoolPairSweep.sol:1583), whose bitmap
+    /// port of UniPoolPairSweep._collectCrossedTicks (UniPoolPairSweep.sol:1475), whose bitmap
     /// searches visit them in this order.
     fn collect_crossed_ticks(
         &self,
@@ -820,7 +820,7 @@ impl Call<'_> {
     /// the lent total the cap counts and the cap less the gross debt; zero room and headroom past
     /// the cap. `(capacity, uncounted, counted, headroom)`.
     ///
-    /// port of UniPoolPairSweep._lentExitRoom (UniPoolPairSweep.sol:1657).
+    /// port of UniPoolPairSweep._lentExitRoom (UniPoolPairSweep.sol:1527).
     fn lent_exit_room(
         &self,
         input_side: Side,
@@ -848,7 +848,7 @@ impl Call<'_> {
 
     /// An upper bound on what one pass's lent fills charge the principal-unit capacity budget.
     ///
-    /// port of UniPoolPairSweep._lentValueCharge (UniPoolPairSweep.sol:1678).
+    /// port of UniPoolPairSweep._lentValueCharge (UniPoolPairSweep.sol:1548).
     fn lent_value_charge(&self, input_side: Side, lend_borrow_bps: U256) -> Result<U256> {
         let t = self.token(input_side);
         let lent_shares = fp::zero_floor_sub(t.total_supply_shares, t.reserve_shares);
@@ -865,7 +865,7 @@ impl Call<'_> {
 
 /// Whether a wall at `b` sits at or past the pass spot against the sweep direction (inclusive).
 ///
-/// port of UniPoolPairSweep._isStale (UniPoolPairSweep.sol:451).
+/// port of UniPoolPairSweep._isStale (UniPoolPairSweep.sol:403).
 fn is_stale(ctx: &Ctx, b: U256) -> bool {
     if ctx.is_token0_out {
         b >= ctx.spot0
@@ -876,7 +876,7 @@ fn is_stale(ctx: &Ctx, b: U256) -> bool {
 
 /// `_applyCurveSegment` on the `get_y` the plan solved for this leg on `p.reserveD`.
 ///
-/// port of UniPoolPairSweep._applyCurveSegmentAtY (UniPoolPairSweep.sol:516).
+/// port of UniPoolPairSweep._applyCurveSegmentAtY (UniPoolPairSweep.sol:467).
 fn apply_curve_segment_at_y(ctx: &Ctx, p: &mut Pass, net: U256, y: U256) -> Result<()> {
     let (out_amt, ok) = curve::try_dy_at_y(&p.curve, ctx.in_coin, ctx.out_coin, net, y)?; // DOWN
     if !ok {
@@ -889,7 +889,7 @@ fn apply_curve_segment_at_y(ctx: &Ctx, p: &mut Pass, net: U256, y: U256) -> Resu
 /// than `b`'s margin; a priced end inside the bracket by the margin is recorded on `ctx` as a
 /// certificate.
 ///
-/// port of UniPoolPairSweep._stopsShort (UniPoolPairSweep.sol:569).
+/// port of UniPoolPairSweep._stopsShort (UniPoolPairSweep.sol:514).
 fn stops_short(ctx: &mut Ctx, p: &Pass, b: U256) -> Result<bool> {
     let (short, x0, x1, p_end) = stops_short_end(ctx, &p.curve, p.in_remaining, b)?;
     if short || p_end.is_zero() {
@@ -918,7 +918,7 @@ fn stops_short(ctx: &mut Ctx, p: &Pass, b: U256) -> Result<bool> {
 /// The stop-short verdict for a budget other than the pass's (the remainder past fully-funded
 /// candidates): whether `budget` leaves the curve short of `b`.
 ///
-/// port of UniPoolPairSweep._stopsShortAt (UniPoolPairSweep.sol:593).
+/// port of UniPoolPairSweep._stopsShortAt (UniPoolPairSweep.sol:538).
 pub(super) fn stops_short_at(ctx: &Ctx, c: &curve::State, budget: U256, b: U256) -> Result<bool> {
     Ok(stops_short_end(ctx, c, budget, b)?.0)
 }
@@ -926,7 +926,7 @@ pub(super) fn stops_short_at(ctx: &Ctx, c: &curve::State, budget: U256, b: U256)
 /// [`stops_short_at`]'s verdict with the end balances and end spot it computed. `(short, x0, x1,
 /// pEnd)`.
 ///
-/// port of UniPoolPairSweep._stopsShortEnd (UniPoolPairSweep.sol:610).
+/// port of UniPoolPairSweep._stopsShortEnd (UniPoolPairSweep.sol:555).
 fn stops_short_end(
     ctx: &Ctx,
     c: &curve::State,
@@ -974,7 +974,7 @@ fn stops_short_end(
 
 /// Prices the taker's entire remaining net budget on the curve as one `_getDy`, the final residual.
 ///
-/// port of UniPoolPairSweep._advanceFinalResidual (UniPoolPairSweep.sol:733).
+/// port of UniPoolPairSweep._advanceFinalResidual (UniPoolPairSweep.sol:674).
 fn advance_final_residual(ctx: &Ctx, p: &mut Pass) -> Result<()> {
     let net = p.in_remaining;
     apply_curve_segment(ctx, p, net)
@@ -984,7 +984,7 @@ fn advance_final_residual(ctx: &Ctx, p: &mut Pass) -> Result<()> {
 /// else a fresh one) and advances it; `UniPoolPairInsufficientSwapLiquidity` where the curve
 /// refuses.
 ///
-/// port of UniPoolPairSweep._applyCurveSegment (UniPoolPairSweep.sol:744).
+/// port of UniPoolPairSweep._applyCurveSegment (UniPoolPairSweep.sol:684).
 fn apply_curve_segment(ctx: &Ctx, p: &mut Pass, net: U256) -> Result<()> {
     if net.is_zero() {
         return Ok(());
@@ -1002,7 +1002,7 @@ fn apply_curve_segment(ctx: &Ctx, p: &mut Pass, net: U256) -> Result<()> {
 
 /// Moves the memory curve and the residual accumulators by one priced leg.
 ///
-/// port of UniPoolPairSweep._advanceCurve (UniPoolPairSweep.sol:763).
+/// port of UniPoolPairSweep._advanceCurve (UniPoolPairSweep.sol:703).
 fn advance_curve(ctx: &Ctx, p: &mut Pass, net: U256, out_amt: U256) -> Result<()> {
     if ctx.in_coin == 0 {
         p.curve.reserve0 = fp::add(p.curve.reserve0, net)?;
@@ -1032,7 +1032,7 @@ fn advance_curve(ctx: &Ctx, p: &mut Pass, net: U256, out_amt: U256) -> Result<()
 /// The pure wall-fill model: nets a taker's remaining net flow against one wall at `b` under the
 /// delivery-budget cap; all zero when nothing fills.
 ///
-/// port of UniPoolPairSweep._computeWallFill (UniPoolPairSweep.sol:828).
+/// port of UniPoolPairSweep._computeWallFill (UniPoolPairSweep.sol:763).
 fn compute_wall_fill(
     ctx: &Ctx,
     b: U256,
@@ -1094,7 +1094,7 @@ fn compute_wall_fill(
 /// One sub-bucket's priced wall: its leg's delivery cap (the dead budget, or [`lent_delivery_cap`])
 /// and its factor-domain residual floor through [`compute_wall_fill`].
 ///
-/// port of UniPoolPairSweep._wallFill (UniPoolPairSweep.sol:898).
+/// port of UniPoolPairSweep._wallFill (UniPoolPairSweep.sol:831).
 fn wall_fill(
     ctx: &Ctx,
     bucket: &ExecBucket,
@@ -1114,7 +1114,7 @@ fn wall_fill(
 /// The growth-funding cap on a lent wall's fill: the largest resting value whose delivered yield
 /// growth still fits `fundable` (`surplusBudget + frontBudget`).
 ///
-/// port of UniPoolPairSweep._growthFundedCap (UniPoolPairSweep.sol:925).
+/// port of UniPoolPairSweep._growthFundedCap (UniPoolPairSweep.sol:855).
 fn growth_funded_cap(order_resting: U256, resting_growth: U256, fundable: U256) -> Result<U256> {
     // a fill's growth never exceeds the bucket's whole resting growth: funding at or above it
     // cannot bind
@@ -1127,7 +1127,7 @@ fn growth_funded_cap(order_resting: U256, resting_growth: U256, fundable: U256) 
 
 /// One fill's maker fee: the class share of the mid-rate LP fee on `maker_output`, floored twice.
 ///
-/// port of UniPoolPairSweep._makerFee (UniPoolPairSweep.sol:950).
+/// port of UniPoolPairSweep._makerFee (UniPoolPairSweep.sol:876).
 fn maker_fee(ctx: &Ctx, maker_output: U256, is_lent: bool) -> Result<U256> {
     let share_pips = if is_lent { ctx.maker_fee_lent_pips } else { ctx.maker_fee_non_lent_pips };
     if share_pips.is_zero() || ctx.lp_swap_fee_pips_resolved.is_zero() || maker_output.is_zero() {
@@ -1144,7 +1144,7 @@ fn maker_fee(ctx: &Ctx, maker_output: U256, is_lent: bool) -> Result<U256> {
 /// The lent sub-bucket's delivery cap: the lent deliverable plus the front, clamped by the capacity
 /// headroom (unless the budget is lifted) and by the growth funding.
 ///
-/// port of UniPoolPairSweep._lentDeliveryCap (UniPoolPairSweep.sol:1123).
+/// port of UniPoolPairSweep._lentDeliveryCap (UniPoolPairSweep.sol:1040).
 fn lent_delivery_cap(bucket: &ExecBucket, o: &OrderFill, p: &Pass, factor: U256) -> Result<U256> {
     let resting_principal = execmath::bucket_resting(bucket.order_yield_principal_norm, factor)?;
     // the SAME principal basis _consumeFillBudgets splits the fill on
@@ -1181,7 +1181,7 @@ fn lent_delivery_cap(bucket: &ExecBucket, o: &OrderFill, p: &Pass, factor: U256)
 
 /// The largest counted principal whose exit the side cap admits, at the lend-borrow fraction.
 ///
-/// port of UniPoolPairSweep._exitRoom (UniPoolPairSweep.sol:1152).
+/// port of UniPoolPairSweep._exitRoom (UniPoolPairSweep.sol:1070).
 fn exit_room(counted: U256, headroom: U256, lend_borrow_bps: U256) -> Result<U256> {
     let lent_term = fp::full_mul_div(counted, lend_borrow_bps, BPS)?;
     if headroom >= lent_term {
@@ -1193,7 +1193,7 @@ fn exit_room(counted: U256, headroom: U256, lend_borrow_bps: U256) -> Result<U25
 
 /// The token headroom the side cap leaves once `counted` lent principal is out.
 ///
-/// port of UniPoolPairSweep._headroomAfter (UniPoolPairSweep.sol:1163).
+/// port of UniPoolPairSweep._headroomAfter (UniPoolPairSweep.sol:1081).
 fn headroom_after(p: &Pass, counted: U256) -> Result<U256> {
     let lent = p.counted_lent;
     let lend_borrow_bps = p.lend_borrow_bps;
@@ -1211,7 +1211,7 @@ fn headroom_after(p: &Pass, counted: U256) -> Result<U256> {
 /// growth (the front credit first, then the positive front within the receivable room and
 /// `headroom`), the pass's rooms consumed in place. `(booked, posRise)`.
 ///
-/// port of UniPoolPairSweep._bookedGrowth (UniPoolPairSweep.sol:1178).
+/// port of UniPoolPairSweep._bookedGrowth (UniPoolPairSweep.sol:1095).
 fn booked_growth(p: &mut Pass, growth: U256, headroom: U256) -> Result<(U256, U256)> {
     let absorbed = fp::min(growth, p.front_credit);
     p.front_credit = fp::sub(p.front_credit, absorbed)?;
@@ -1227,7 +1227,7 @@ fn booked_growth(p: &mut Pass, growth: U256, headroom: U256) -> Result<(U256, U2
 /// capacity charge and the front booking it leaves room for. It reads the bucket's norms only.
 /// `(custodyDebit, yieldPrincipalFilled, growthBooked, growthPaid)`.
 ///
-/// port of UniPoolPairSweep._consumeFillBudgets (UniPoolPairSweep.sol:1205).
+/// port of UniPoolPairSweep._consumeFillBudgets (UniPoolPairSweep.sol:1117).
 pub(super) fn consume_fill_budgets(
     bucket: &ExecBucket,
     o: &OrderFill,
@@ -1289,7 +1289,7 @@ pub(super) fn consume_fill_budgets(
 /// One fill's post-fill factor and, on a lent sub-bucket, the shares it consumes off the exact
 /// `restingShares` ledger. `(newFactor, fullyConsumed)`.
 ///
-/// port of UniPoolPairSweep._computeLegConsumption (UniPoolPairSweep.sol:1355).
+/// port of UniPoolPairSweep._computeLegConsumption (UniPoolPairSweep.sol:1257).
 fn compute_leg_consumption(
     bucket: &ExecBucket,
     o: &mut OrderFill,
@@ -1317,7 +1317,7 @@ fn compute_leg_consumption(
 
 /// The OUT-token the IN amount buys at `b`, rounded down once (widened raw → value first).
 ///
-/// port of UniPoolPairSweep._inToOut (UniPoolPairSweep.sol:1436).
+/// port of UniPoolPairSweep._inToOut (UniPoolPairSweep.sol:1337).
 fn in_to_out(
     is_token0_out: bool,
     in_amount: U256,
@@ -1336,7 +1336,7 @@ fn in_to_out(
 
 /// The IN-token value of `filled_input` of OUT-token at `b`, rounded down once.
 ///
-/// port of UniPoolPairSweep._outToIn (UniPoolPairSweep.sol:1457).
+/// port of UniPoolPairSweep._outToIn (UniPoolPairSweep.sol:1357).
 fn out_to_in(
     is_token0_out: bool,
     filled_input: U256,
@@ -1353,7 +1353,7 @@ fn out_to_in(
 
 /// The IN-token the taker pays for `amount_out` of OUT-token at `b`, rounded up once, saturating.
 ///
-/// port of UniPoolPairSweep._outToInCeil (UniPoolPairSweep.sol:1495).
+/// port of UniPoolPairSweep._outToInCeil (UniPoolPairSweep.sol:1392).
 fn out_to_in_ceil(
     is_token0_out: bool,
     amount_out: U256,
@@ -1376,7 +1376,7 @@ fn out_to_in_ceil(
 
 /// `floor(a·b/WAD)`, 2^256 − 1 when it does not fit.
 ///
-/// port of UniPoolPairSweep._saturatingMulWad (UniPoolPairSweep.sol:1513).
+/// port of UniPoolPairSweep._saturatingMulWad (UniPoolPairSweep.sol:1407).
 fn saturating_mul_wad(a: U256, b: U256) -> Result<U256> {
     // a.saturatingMul(b / WAD).saturatingAdd(a.fullMulDiv(b % WAD, WAD))
     Ok(fp::saturating_add(
@@ -1387,7 +1387,7 @@ fn saturating_mul_wad(a: U256, b: U256) -> Result<U256> {
 
 /// `floor(a·WAD/b)`, 2^256 − 1 when it does not fit.
 ///
-/// port of UniPoolPairSweep._saturatingDivWad (UniPoolPairSweep.sol:1524).
+/// port of UniPoolPairSweep._saturatingDivWad (UniPoolPairSweep.sol:1417).
 fn saturating_div_wad(a: U256, b: U256) -> Result<U256> {
     // (a / b).saturatingMul(WAD).saturatingAdd((a % b).fullMulDiv(WAD, b))
     Ok(fp::saturating_add(
@@ -1398,7 +1398,7 @@ fn saturating_div_wad(a: U256, b: U256) -> Result<U256> {
 
 /// `ceil(a·b/WAD)`, 2^256 − 1 when it does not fit.
 ///
-/// port of UniPoolPairSweep._saturatingMulWadUp (UniPoolPairSweep.sol:1534).
+/// port of UniPoolPairSweep._saturatingMulWadUp (UniPoolPairSweep.sol:1427).
 fn saturating_mul_wad_up(a: U256, b: U256) -> Result<U256> {
     Ok(fp::saturating_add(
         fp::saturating_mul(a, fp::div(b, WAD)?),
@@ -1408,7 +1408,7 @@ fn saturating_mul_wad_up(a: U256, b: U256) -> Result<U256> {
 
 /// `ceil(a·WAD/b)`, 2^256 − 1 when it does not fit.
 ///
-/// port of UniPoolPairSweep._saturatingDivWadUp (UniPoolPairSweep.sol:1543).
+/// port of UniPoolPairSweep._saturatingDivWadUp (UniPoolPairSweep.sol:1436).
 fn saturating_div_wad_up(a: U256, b: U256) -> Result<U256> {
     Ok(fp::saturating_add(
         fp::saturating_mul(fp::div(a, b)?, WAD),
@@ -1419,7 +1419,7 @@ fn saturating_div_wad_up(a: U256, b: U256) -> Result<U256> {
 /// `b·WAD/priceScale` (a WAD spot as a pre-scale `get_p` target), saturating instead of reverting
 /// on overflow.
 ///
-/// port of UniPoolPairSweep._targetPwad (UniPoolPairSweep.sol:1552). The unchecked block opcode for
+/// port of UniPoolPairSweep._targetPwad (UniPoolPairSweep.sol:1445). The unchecked block opcode for
 /// opcode: `mm = mulmod(b, WAD, 2^256 − 1)`, `hi = mm − b·WAD`, both wrapping.
 pub(super) fn target_pwad(b: U256, price_scale: U256) -> Result<U256> {
     let mm = fp::evm::mulmod(b, WAD, U256::MAX);
@@ -1433,7 +1433,7 @@ pub(super) fn target_pwad(b: U256, price_scale: U256) -> Result<U256> {
 /// A growth-free lent wall's fill cap under the capacity room: the room under the value, the room
 /// when it covers the custody mirror, else one unit under the value.
 ///
-/// port of UniPoolPairSweep._growthFreeCapacityCap (UniPoolPairSweep.sol:1695).
+/// port of UniPoolPairSweep._growthFreeCapacityCap (UniPoolPairSweep.sol:1565).
 fn growth_free_capacity_cap(bucket: &ExecBucket, value: U256, room: U256) -> Result<U256> {
     // under the value, every fill leaves the wall resting and charges its own input
     if room < value {
@@ -1451,7 +1451,7 @@ fn growth_free_capacity_cap(bucket: &ExecBucket, value: U256, room: U256) -> Res
 /// The largest fill of a growing lent wall the capacity admits as it admits the same hand cancel;
 /// 2^256 − 1 when the whole wall fits.
 ///
-/// port of UniPoolPairSweep._lentCapacityCap (UniPoolPairSweep.sol:1715).
+/// port of UniPoolPairSweep._lentCapacityCap (UniPoolPairSweep.sol:1584).
 fn lent_capacity_cap(o: &OrderFill, p: &Pass, resting_growth: U256, residue: U256) -> Result<U256> {
     let principal = fp::sub(o.yield_value, resting_growth)?;
     let uncounted = p.uncounted_budget;
@@ -1496,7 +1496,7 @@ fn lent_capacity_cap(o: &OrderFill, p: &Pass, resting_growth: U256, residue: U25
 
 /// The largest partial fill whose growth the headroom its principal leaves plus the surplus covers.
 ///
-/// port of UniPoolPairSweep._headroomGrowthCap (UniPoolPairSweep.sol:1752).
+/// port of UniPoolPairSweep._headroomGrowthCap (UniPoolPairSweep.sol:1621).
 fn headroom_growth_cap(
     o: &OrderFill,
     p: &Pass,

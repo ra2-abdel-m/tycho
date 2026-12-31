@@ -15,7 +15,7 @@ impl Call<'_> {
     /// the ramp debt's discharge. An unpriceable solve keeps the checkpoint's values, flags it
     /// unsolved and returns `false`.
     ///
-    /// port of UniPoolPairRepeg.refreshCheckpoint (UniPoolPairRepeg.sol:177).
+    /// port of UniPoolPairRepeg.refreshCheckpoint (UniPoolPairRepeg.sol:171).
     pub(super) fn refresh_checkpoint(&mut self, supply: U256) -> Result<bool> {
         let d_given;
         {
@@ -67,7 +67,7 @@ impl Call<'_> {
     /// stamps `block.timestamp`, once per block: a later call of the same block returns the stored
     /// oracle.
     ///
-    /// port of UniPoolPairRepeg._updateOracle (UniPoolPairRepeg.sol:402).
+    /// port of UniPoolPairRepeg._updateOracle (UniPoolPairRepeg.sol:396).
     pub(super) fn update_oracle(&mut self, price_scale: U256) -> Result<U256> {
         let last_ts = self.s.pair.price_timestamp;
         if last_ts >= self.now {
@@ -83,7 +83,7 @@ impl Call<'_> {
     /// spot fed in capped at twice `price_scale`. `last_ts` is the stored `uint40` `priceTimestamp`
     /// the source passes as its `uint256`.
     ///
-    /// port of UniPoolPairRepeg._emaOracle (UniPoolPairRepeg.sol:423).
+    /// port of UniPoolPairRepeg._emaOracle (UniPoolPairRepeg.sol:417).
     fn ema_oracle(&self, price_scale: U256, last_ts: u64) -> Result<U256> {
         let p = &self.s.pair;
         // alpha = uint256(expWad(-int256((block.timestamp - lastTs) * WAD / s.maTime))): the int256
@@ -100,5 +100,5 @@ impl Call<'_> {
     }
 }
 
-/// The literal `2` of `2 * priceScale` (UniPoolPairRepeg.sol:435).
+/// The literal `2` of `2 * priceScale` (UniPoolPairRepeg.sol:429).
 const TWO: U256 = U256::from_limbs([2, 0, 0, 0]);

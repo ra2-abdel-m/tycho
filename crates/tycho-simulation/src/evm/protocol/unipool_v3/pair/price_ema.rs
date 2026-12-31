@@ -10,7 +10,7 @@ use super::{
     Call, Result, Revert, U256,
 };
 
-/// `UniPoolPairPriceEma.CurveSolve` (UniPoolPairPriceEma.sol:50): one raw solve of a reserve pair.
+/// `UniPoolPairPriceEma.CurveSolve` (UniPoolPairPriceEma.sol:38): one raw solve of a reserve pair.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct CurveSolve {
     /// `known`: whether the solve is set.
@@ -32,7 +32,7 @@ pub(super) struct CurveSolve {
 
 /// A band anchor decayed linearly toward `pSpot` over `elapsed` of a `decay` window, rounded down.
 ///
-/// port of UniPoolPairPriceEma._calcDecayedPrice (UniPoolPairPriceEma.sol:90).
+/// port of UniPoolPairPriceEma._calcDecayedPrice (UniPoolPairPriceEma.sol:75).
 pub(super) fn calc_decayed_price(
     price: U256,
     p_spot: U256,
@@ -56,7 +56,7 @@ pub(super) fn calc_decayed_price(
 /// The band advance's arithmetic: each anchor decayed toward `spot`, then `priceBuy` raised to at
 /// least it and `priceSell` lowered to at most it; a zero spot holds both.
 ///
-/// port of UniPoolPairPriceEma._decayBand (UniPoolPairPriceEma.sol:186).
+/// port of UniPoolPairPriceEma._decayBand (UniPoolPairPriceEma.sol:162).
 fn decay_band(
     price_buy: U256,
     price_sell: U256,
@@ -75,7 +75,7 @@ fn decay_band(
 /// A solved state's band-orientation spot: zero unless `Priced`, and `OutOfBounds` for a priced
 /// state whose `get_p` is zero.
 ///
-/// port of UniPoolPairPriceEma._spotOf (UniPoolPairPriceEma.sol:920).
+/// port of UniPoolPairPriceEma._spotOf (UniPoolPairPriceEma.sol:896).
 pub(super) fn spot_of(
     status: Priceability,
     live_spot_wad: U256,
@@ -94,7 +94,7 @@ pub(super) fn spot_of(
 /// A solved state's spot, or on a one-sided drain the extreme sentinel (0 when token0 is drained,
 /// 2^256 − 1 when token1 is); `ok` false only when unpriceable and not one-sidedly drained.
 ///
-/// port of UniPoolPairPriceEma._spotOrDrainSentinel (UniPoolPairPriceEma.sol:944).
+/// port of UniPoolPairPriceEma._spotOrDrainSentinel (UniPoolPairPriceEma.sol:917).
 fn spot_or_drain_sentinel(
     c: &curve::State,
     status: Priceability,
@@ -111,7 +111,7 @@ fn spot_or_drain_sentinel(
 
 /// The spot cache's key: the solve's complete input, as its preimage.
 ///
-/// port of UniPoolPairPriceEma._spotCacheKey (UniPoolPairPriceEma.sol:1122):
+/// port of UniPoolPairPriceEma._spotCacheKey (UniPoolPairPriceEma.sol:1084):
 /// `keccak256(abi.encode(value0, value1, ann, gamma))` is kept as `(value0, value1, ann, gamma)`,
 /// equal exactly when the hash is.
 const fn spot_cache_key(ann: U256, gamma: U256, value0: U256, value1: U256) -> SpotKey {
@@ -124,7 +124,7 @@ impl Call<'_> {
     /// curve (spot 0). It writes `s.priceBuy` and `s.priceSell`, and the spot cache through its one
     /// solve. `(classified, status, spot)`.
     ///
-    /// port of UniPoolPairPriceEma._advanceBand (UniPoolPairPriceEma.sol:114).
+    /// port of UniPoolPairPriceEma._advanceBand (UniPoolPairPriceEma.sol:96).
     pub(super) fn advance_band(&mut self, elapsed: U256) -> Result<(bool, Priceability, U256)> {
         if elapsed.is_zero() || self.s.pair.invariant_d.is_zero() {
             return Ok((false, Priceability::Priced, U256::ZERO));
@@ -145,7 +145,7 @@ impl Call<'_> {
 
     /// The band as [`Call::advance_band`] would leave it at `block.timestamp`.
     ///
-    /// port of UniPoolPairPriceEma.previewBand (UniPoolPairPriceEma.sol:140).
+    /// port of UniPoolPairPriceEma.previewBand (UniPoolPairPriceEma.sol:121).
     pub(super) fn preview_band(&self) -> Result<(U256, U256)> {
         let p = &self.s.pair;
         let (price_buy, price_sell) = (p.price_buy, p.price_sell);
@@ -165,7 +165,7 @@ impl Call<'_> {
     /// when unpriceable or rebased), and the pre-swap spot or a one-sided drain's sentinel.
     /// `(basis, reserveD, spotOk, spot)`.
     ///
-    /// port of UniPoolPairPriceEma.sweepBasis (UniPoolPairPriceEma.sol:366), with `_copyRaw` (:392)
+    /// port of UniPoolPairPriceEma.sweepBasis (UniPoolPairPriceEma.sol:340), with `_copyRaw` (:411)
     /// as a value copy.
     pub(super) fn sweep_basis(
         &self,
@@ -200,7 +200,7 @@ impl Call<'_> {
     /// The live marginal spot on the committed reserves and the D the same solve produced. `(spot,
     /// d)`.
     ///
-    /// port of UniPoolPairPriceEma.spotWadAndD (UniPoolPairPriceEma.sol:573).
+    /// port of UniPoolPairPriceEma.spotWadAndD (UniPoolPairPriceEma.sol:582).
     pub(super) fn spot_wad_and_d(&self, round_up: bool) -> Result<(U256, U256)> {
         let c = self.curve_from_storage()?;
         let (solved, d, live_spot_wad) = self.try_solve_committed(&c)?;
@@ -214,8 +214,8 @@ impl Call<'_> {
     /// The raw solve of hypothetical pricing reserves, served from the spot cache when that state
     /// was already solved; its `key` is set only when it ran cold.
     ///
-    /// port of UniPoolPairPriceEma.projectedSolve (UniPoolPairPriceEma.sol:693) and _projectedSolve
-    /// (UniPoolPairPriceEma.sol:708): the public twin only names the pair's storage.
+    /// port of UniPoolPairPriceEma.projectedSolve (UniPoolPairPriceEma.sol:694) and _projectedSolve
+    /// (UniPoolPairPriceEma.sol:707): the public twin only names the pair's storage.
     pub(super) fn projected_solve(&self, reserve0: U256, reserve1: U256) -> Result<CurveSolve> {
         let c = self.projected_curve(reserve0, reserve1)?;
         let (value0, value1) = curve::value_balances(&c)?;
@@ -233,7 +233,7 @@ impl Call<'_> {
     /// The curve at a projection's reserves: ramp-aware `ann` and `gamma`, committed `priceScale`,
     /// `d` 0.
     ///
-    /// port of UniPoolPairPriceEma._projectedCurve (UniPoolPairPriceEma.sol:800).
+    /// port of UniPoolPairPriceEma._projectedCurve (UniPoolPairPriceEma.sol:778).
     fn projected_curve(&self, reserve0: U256, reserve1: U256) -> Result<curve::State> {
         let (ann, gamma) = self.current_a_gamma()?;
         let p = &self.s.pair;
@@ -252,7 +252,7 @@ impl Call<'_> {
     /// The committed reserves' spot, their solved checkpoint verified in place of a re-solve,
     /// rounded down.
     ///
-    /// port of UniPoolPairPriceEma._trySpotCommitted (UniPoolPairPriceEma.sol:903).
+    /// port of UniPoolPairPriceEma._trySpotCommitted (UniPoolPairPriceEma.sol:879).
     fn try_spot_committed(&self) -> Result<(Priceability, U256)> {
         let c = self.curve_from_storage()?;
         let (solved, _, live_spot_wad) = self.try_solve_committed(&c)?;
@@ -261,7 +261,7 @@ impl Call<'_> {
 
     /// The committed curve: committed pricing reserves, ramp-aware `ann` and `gamma`, `d` 0.
     ///
-    /// port of UniPoolPairPriceEma._curveFromStorage (UniPoolPairPriceEma.sol:961).
+    /// port of UniPoolPairPriceEma._curveFromStorage (UniPoolPairPriceEma.sol:934).
     pub(super) fn curve_from_storage(&self) -> Result<curve::State> {
         let (ann, gamma) = self.current_a_gamma()?;
         let p = &self.s.pair;
@@ -281,7 +281,7 @@ impl Call<'_> {
     /// The classified cold solve of value-unit balances, from the spot cache on a hit, written to
     /// it on a miss. `(status, d, liveSpotWad)`.
     ///
-    /// port of UniPoolPairPriceEma._solveValuesCached (UniPoolPairPriceEma.sol:1006).
+    /// port of UniPoolPairPriceEma._solveValuesCached (UniPoolPairPriceEma.sol:976).
     pub(super) fn solve_values_cached(
         &mut self,
         ann: U256,
@@ -303,7 +303,7 @@ impl Call<'_> {
     /// Records a priced cold solve the caller holds under the spot cache's key, and returns its
     /// `get_p`.
     ///
-    /// port of UniPoolPairPriceEma._cacheSolvedValues (UniPoolPairPriceEma.sol:1027).
+    /// port of UniPoolPairPriceEma._cacheSolvedValues (UniPoolPairPriceEma.sol:995).
     pub(super) fn cache_solved_values(
         &mut self,
         ann: U256,
@@ -325,7 +325,7 @@ impl Call<'_> {
     /// Records a cold solve under the key it ran for; one the cache served (no key) records
     /// nothing.
     ///
-    /// port of UniPoolPairPriceEma._seedSpotCache (UniPoolPairPriceEma.sol:1039).
+    /// port of UniPoolPairPriceEma._seedSpotCache (UniPoolPairPriceEma.sol:1005).
     pub(super) fn seed_spot_cache(&mut self, solve: &CurveSolve) {
         if let Some(key) = solve.key {
             self.set_spot_cache(key, solve.status, solve.d, solve.live_spot_wad);
@@ -335,7 +335,7 @@ impl Call<'_> {
     /// The classified cold solve of `c`'s reserves, from the spot cache on a hit (`c.d` is
     /// ignored).
     ///
-    /// port of UniPoolPairPriceEma._trySolveDAndSpot (UniPoolPairPriceEma.sol:1048).
+    /// port of UniPoolPairPriceEma._trySolveDAndSpot (UniPoolPairPriceEma.sol:1014).
     fn try_solve_d_and_spot(&self, c: &curve::State) -> Result<(Priceability, U256, U256)> {
         let (value0, value1) = curve::value_balances(c)?;
         let (hit, status, d, live_spot_wad) =
@@ -349,7 +349,7 @@ impl Call<'_> {
     /// [`Call::try_solve_d_and_spot`] on the committed reserves: a miss verifies the solved
     /// checkpoint instead of re-solving.
     ///
-    /// port of UniPoolPairPriceEma._trySolveCommitted (UniPoolPairPriceEma.sol:1066).
+    /// port of UniPoolPairPriceEma._trySolveCommitted (UniPoolPairPriceEma.sol:1031).
     fn try_solve_committed(&self, c: &curve::State) -> Result<(Priceability, U256, U256)> {
         let (value0, value1) = curve::value_balances(c)?;
         let (hit, status, d, live_spot_wad) =
@@ -368,7 +368,7 @@ impl Call<'_> {
 
     /// [`Call::try_solve_committed`] writing a miss into the spot cache.
     ///
-    /// port of UniPoolPairPriceEma._solveCommittedCached (UniPoolPairPriceEma.sol:1085).
+    /// port of UniPoolPairPriceEma._solveCommittedCached (UniPoolPairPriceEma.sol:1050).
     pub(super) fn solve_committed_cached(
         &mut self,
         c: &curve::State,
@@ -391,9 +391,9 @@ impl Call<'_> {
     }
 
     /// Writes the transaction's spot cache (the four `SPOT_CACHE_*_TSLOT` words,
-    /// UniPoolPairPriceEma.sol:63-70).
+    /// UniPoolPairPriceEma.sol:49-56).
     ///
-    /// port of UniPoolPairPriceEma._setSpotCache (UniPoolPairPriceEma.sol:1104).
+    /// port of UniPoolPairPriceEma._setSpotCache (UniPoolPairPriceEma.sol:1069).
     const fn set_spot_cache(
         &mut self,
         key: SpotKey,
@@ -407,7 +407,7 @@ impl Call<'_> {
     /// Reads the spot cache: a hit only when it holds exactly `key`'s state. `(hit, status, d,
     /// liveSpotWad)`, the miss `(false, Priced, 0, 0)`.
     ///
-    /// port of UniPoolPairPriceEma._cachedSpotSolve (UniPoolPairPriceEma.sol:1148).
+    /// port of UniPoolPairPriceEma._cachedSpotSolve (UniPoolPairPriceEma.sol:1110).
     fn cached_spot_solve(&self, key: &SpotKey) -> (bool, Priceability, U256, U256) {
         crate::evm::protocol::unipool_v3::gas::spot_miss(self.s.tx.spot_cache.as_ref(), key);
         crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.spot_lookups);

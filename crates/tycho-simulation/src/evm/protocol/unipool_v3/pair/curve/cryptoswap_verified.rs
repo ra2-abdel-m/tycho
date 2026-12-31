@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Fynd-License-1.1
-//! The stored-D reuse of `CryptoSwapMath.sol` (:1039-:1198): a checkpoint of D is served when a
+//! The stored-D reuse of `CryptoSwapMath.sol` (:982-:1137): a checkpoint of D is served when a
 //! staged residual of the invariant brackets it inside Newton's own window, so a swap's answer
 //! depends on the checkpoint it finds.
 
@@ -18,11 +18,11 @@ use super::{
     types::{A_MULTIPLIER, MAX_X, MIN_X},
 };
 
-/// `ROOT_K_MAX` (CryptoSwapMath.sol:41).
+/// `ROOT_K_MAX` (CryptoSwapMath.sol:32).
 const ROOT_K_MAX: u64 = 195;
-/// `ROOT_WINDOW_SHIFT` (CryptoSwapMath.sol:44).
+/// `ROOT_WINDOW_SHIFT` (CryptoSwapMath.sol:35).
 const ROOT_WINDOW_SHIFT: usize = 60;
-/// `ROOT_WINDOW_WEI` (CryptoSwapMath.sol:47).
+/// `ROOT_WINDOW_WEI` (CryptoSwapMath.sol:38).
 const ROOT_WINDOW_WEI: u64 = 16;
 /// `1 << 128`.
 const TWO_POW_128: U256 = uint!(0x100000000000000000000000000000000_U256);
@@ -33,7 +33,7 @@ const TWO_POW_250: U256 =
 /// [`try_get_d`] served from `d_candidate` when [`d_within`] accepts it inside the root window
 /// `(dCandidate >> 60) + 16`; any other candidate solves cold. Same verdict, same failure surface.
 ///
-/// port of CryptoSwapMath._tryGetDVerified (CryptoSwapMath.sol:1039).
+/// port of CryptoSwapMath._tryGetDVerified (CryptoSwapMath.sol:982).
 pub(in crate::evm::protocol::unipool_v3::pair) fn try_get_d_verified(
     ann: U256,
     gamma: U256,
@@ -62,7 +62,7 @@ pub(in crate::evm::protocol::unipool_v3::pair) fn try_get_d_verified(
 /// Whether `d` lies in `[D* − below, D* + above]` around the exact invariant `D*` of `(x0, x1)`, on
 /// the one-sided staged residual: an accepted `d` always does; a true one may still be refused.
 ///
-/// port of CryptoSwapMath._dWithin (CryptoSwapMath.sol:1066).
+/// port of CryptoSwapMath._dWithin (CryptoSwapMath.sol:1008).
 pub(super) fn d_within(
     ann: U256,
     gamma: U256,
@@ -97,7 +97,7 @@ pub(super) fn d_within(
 /// The staging exponent of [`root_residual`] for balances bounded by `bound`: `253 − log2(bound)`
 /// (checked), capped at 195.
 ///
-/// port of CryptoSwapMath._rootK (CryptoSwapMath.sol:1109).
+/// port of CryptoSwapMath._rootK (CryptoSwapMath.sol:1050).
 pub(super) fn root_k(bound: U256) -> Result<u64> {
     let k = fp::sub(uint!(253_U256), fp::log2(bound))?;
     let [low, ..] = k.into_limbs();
@@ -132,7 +132,7 @@ fn high_word(a: U256, b: U256) -> (U256, U256) {
 /// S/D`, `v = 1 − 4p`), the sign of Curve's `F`, staged at `2^k` with every rounding toward `up`:
 /// decreasing in `d`, increasing in each balance, `±2^250` outside the bracket. An int256 word.
 ///
-/// port of CryptoSwapMath._rootResidual (CryptoSwapMath.sol:1125), its assembly word for word
+/// port of CryptoSwapMath._rootResidual (CryptoSwapMath.sol:1064), its assembly word for word
 /// (every operation wraps; shifts of 256 or more are zero; `div` and `mod` by zero are zero).
 pub(super) fn root_residual(
     ann: U256,

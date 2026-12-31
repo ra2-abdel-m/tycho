@@ -14,7 +14,7 @@ impl Call<'_> {
     /// Previews the walk within `budget` ticks per side and classifies every projected commit:
     /// `(planned, admits, work0, work1, solves)`.
     ///
-    /// port of UniPoolPairLiquidatePreview.planLiquidation (UniPoolPairLiquidatePreview.sol:40).
+    /// port of UniPoolPairLiquidatePreview.planLiquidation (UniPoolPairLiquidatePreview.sol:30).
     pub(super) fn plan_liquidation(
         &self,
         budget: U256,
@@ -29,7 +29,7 @@ impl Call<'_> {
     /// projections, the verdict, and on a refusal the parked sides at the untouched reserves with
     /// the projections re-seeded unwalked. `(result, pass, planned, admits, work0, work1)`.
     ///
-    /// port of UniPoolPairLiquidatePreview._planWalk (UniPoolPairLiquidatePreview.sol:166).
+    /// port of UniPoolPairLiquidatePreview._planWalk (UniPoolPairLiquidatePreview.sol:143).
     fn plan_walk(
         &self,
         budget: U256,
@@ -72,7 +72,7 @@ impl Call<'_> {
     /// Whether the walk's final reserves solve inside the priceable domain, off the walk's latest
     /// solve when it priced those reserves, else a projected solve recorded as the latest.
     ///
-    /// port of UniPoolPairLiquidatePreview._settlesPriced (UniPoolPairLiquidatePreview.sol:216).
+    /// port of UniPoolPairLiquidatePreview._settlesPriced (UniPoolPairLiquidatePreview.sol:192).
     fn settles_priced(&self, result: &LiquidationResult, solves: &mut PlanSolves) -> Result<bool> {
         let mut settled = solves.settled;
         if !settled.known ||

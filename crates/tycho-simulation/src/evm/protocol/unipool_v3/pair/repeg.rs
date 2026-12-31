@@ -11,19 +11,19 @@ use super::{
     Call, Result, Revert, U256,
 };
 
-/// `UniPoolPairConstants.MIN_PRICE_SCALE` = `2 * WAD / MIN_X_RATIO` (UniPoolPairConstants.sol:14).
+/// `UniPoolPairConstants.MIN_PRICE_SCALE` = `2 * WAD / MIN_X_RATIO` (UniPoolPairConstants.sol:13).
 const MIN_PRICE_SCALE: U256 = uint!(20000_U256);
 
-/// `WAD / BPS` (UniPoolPairRepeg.sol:582).
+/// `WAD / BPS` (UniPoolPairRepeg.sol:576).
 const WAD_PER_BPS: U256 = uint!(100000000000000_U256);
 
-/// The literal of `norm / 5` (UniPoolPairRepeg.sol:565).
+/// The literal of `norm / 5` (UniPoolPairRepeg.sol:559).
 const FIVE: U256 = uint!(5_U256);
 
-/// The literal of `/ 2` (UniPoolPairRepeg.sol:582).
+/// The literal of `/ 2` (UniPoolPairRepeg.sol:576).
 const TWO: U256 = uint!(2_U256);
 
-/// `UniPoolPairRepeg.RepegPreamble` (UniPoolPairRepeg.sol:46): the outputs of `_runPreamble`. When
+/// `UniPoolPairRepeg.RepegPreamble` (UniPoolPairRepeg.sol:42): the outputs of `_runPreamble`. When
 /// `priceable` is false every other field is undefined.
 #[derive(Clone, Copy, Debug, Default)]
 struct RepegPreamble {
@@ -41,7 +41,7 @@ struct RepegPreamble {
     xcp_profit: U256,
 }
 
-/// `UniPoolPairRepeg.ProfitBaseline` (UniPoolPairRepeg.sol:66): the profit checkpoint an accrual is
+/// `UniPoolPairRepeg.ProfitBaseline` (UniPoolPairRepeg.sol:61): the profit checkpoint an accrual is
 /// measured against.
 #[derive(Clone, Copy, Debug)]
 struct ProfitBaseline {
@@ -50,7 +50,7 @@ struct ProfitBaseline {
     ramp_debt_open: bool,
 }
 
-/// `UniPoolPairRepeg.RepegCandidate` (UniPoolPairRepeg.sol:78): a solved repeg step; `ok` false
+/// `UniPoolPairRepeg.RepegCandidate` (UniPoolPairRepeg.sol:73): a solved repeg step; `ok` false
 /// when no step exists.
 #[derive(Clone, Copy, Debug, Default)]
 struct RepegCandidate {
@@ -66,7 +66,7 @@ impl Call<'_> {
     /// toward the oracle, then runs the spread guard on the spot it committed; whether the
     /// committed reserves price.
     ///
-    /// port of UniPoolPairRepeg.tweakPriceGuarded (UniPoolPairRepeg.sol:108).
+    /// port of UniPoolPairRepeg.tweakPriceGuarded (UniPoolPairRepeg.sol:102).
     pub(super) fn tweak_price_guarded(&mut self, is_token0_out: bool) -> Result<bool> {
         let (priceable, live_spot_wad, price_scale) = self.tweak_price()?;
         self.validate_spreads(is_token0_out, live_spot_wad, price_scale)?;
@@ -77,7 +77,7 @@ impl Call<'_> {
     /// without one, the checkpoint of `D` and the virtual price: `(priceable, liveSpotWad,
     /// priceScale)`, the last two the committed state's `get_p` and price scale (0 when unpriced).
     ///
-    /// port of UniPoolPairRepeg._tweakPrice (UniPoolPairRepeg.sol:324).
+    /// port of UniPoolPairRepeg._tweakPrice (UniPoolPairRepeg.sol:318).
     fn tweak_price(&mut self) -> Result<(bool, U256, U256)> {
         let p = self.run_preamble()?;
         if !p.priceable {
@@ -102,7 +102,7 @@ impl Call<'_> {
     /// Solves the committed reserves into the transaction's spot cache and, when they price,
     /// advances the oracle, records the spot, accrues the profit and discharges the ramp debt.
     ///
-    /// port of UniPoolPairRepeg._runPreamble (UniPoolPairRepeg.sol:356).
+    /// port of UniPoolPairRepeg._runPreamble (UniPoolPairRepeg.sol:350).
     fn run_preamble(&mut self) -> Result<RepegPreamble> {
         let mut p =
             RepegPreamble { price_scale: self.s.pair.price_scale, ..RepegPreamble::default() };
@@ -136,7 +136,7 @@ impl Call<'_> {
 
     /// [`accrue_profit_from`] against the stored checkpoint, at the committed price scale.
     ///
-    /// port of UniPoolPairRepeg._accrueProfit (UniPoolPairRepeg.sol:447).
+    /// port of UniPoolPairRepeg._accrueProfit (UniPoolPairRepeg.sol:441).
     fn accrue_profit(
         &self,
         d_given: U256,
@@ -156,7 +156,7 @@ impl Call<'_> {
     /// reserved LP profit intact: `(committed, liveSpotWad, priceScale)`, the last two 0 when not
     /// committed.
     ///
-    /// port of UniPoolPairRepeg._tryRepeg (UniPoolPairRepeg.sol:520).
+    /// port of UniPoolPairRepeg._tryRepeg (UniPoolPairRepeg.sol:514).
     fn try_repeg(&mut self, p: &RepegPreamble) -> Result<(bool, U256, U256)> {
         let c = self.solve_repeg_candidate(p)?;
         if !c.ok {
@@ -174,7 +174,7 @@ impl Call<'_> {
 
     /// [`Call::solve_candidate_from`] on the committed reserves.
     ///
-    /// port of UniPoolPairRepeg._solveRepegCandidate (UniPoolPairRepeg.sol:540).
+    /// port of UniPoolPairRepeg._solveRepegCandidate (UniPoolPairRepeg.sol:534).
     fn solve_repeg_candidate(&self, p: &RepegPreamble) -> Result<RepegCandidate> {
         let [t0, t1] = &self.s.token;
         self.solve_candidate_from(p, t0.pricing_reserve, t1.pricing_reserve)
@@ -184,7 +184,7 @@ impl Call<'_> {
     /// scale to the oracle; 0 when the scale is already within the step, or the candidate falls
     /// under [`MIN_PRICE_SCALE`] or floors back onto the scale.
     ///
-    /// port of UniPoolPairRepeg._candidatePNew (UniPoolPairRepeg.sol:554).
+    /// port of UniPoolPairRepeg._candidatePNew (UniPoolPairRepeg.sol:548).
     fn candidate_p_new(&self, p: &RepegPreamble) -> Result<U256> {
         let price_scale = p.price_scale;
         let price_oracle = p.price_oracle;
@@ -213,7 +213,7 @@ impl Call<'_> {
     /// The spread guard on the spot `_tweakPrice` committed, without re-solving the state; skipped
     /// with the guard disabled or on an unpriced commit (`live_spot_wad` 0).
     ///
-    /// port of UniPoolPairRepeg._validateSpreads (UniPoolPairRepeg.sol:648).
+    /// port of UniPoolPairRepeg._validateSpreads (UniPoolPairRepeg.sol:640).
     fn validate_spreads(
         &self,
         is_token0_out: bool,
@@ -232,7 +232,7 @@ impl Call<'_> {
     /// value-unit balance at it from the raw reserve, `D` re-solved there and the virtual price at
     /// it; `ok` false when no step exists.
     ///
-    /// port of UniPoolPairRepeg._solveCandidateFrom (UniPoolPairRepeg.sol:731).
+    /// port of UniPoolPairRepeg._solveCandidateFrom (UniPoolPairRepeg.sol:723).
     fn solve_candidate_from(
         &self,
         p: &RepegPreamble,
@@ -263,7 +263,7 @@ impl Call<'_> {
     /// Writes a solved candidate (`D` with its `(ann, gamma)` stamp, the virtual price, the price
     /// scale, the step's date), then caches the committed balances' cold solve: its `get_p`.
     ///
-    /// port of UniPoolPairRepeg._commitRepeg (UniPoolPairRepeg.sol:832).
+    /// port of UniPoolPairRepeg._commitRepeg (UniPoolPairRepeg.sol:824).
     fn commit_repeg(&mut self, p: &RepegPreamble, c: &RepegCandidate) -> Result<U256> {
         self.checkpoint_d(c.new_d, p.ann, p.gamma)?;
         self.s.pair.virtual_price = c.new_virtual_price;
@@ -276,7 +276,7 @@ impl Call<'_> {
 /// The LP virtual price `WAD · xcp(D) / supply + 1` and the cumulative profit scaled by its move:
 /// `(virtualPrice, xcpProfit)`.
 ///
-/// port of UniPoolPairRepeg._accrueProfitFrom (UniPoolPairRepeg.sol:467).
+/// port of UniPoolPairRepeg._accrueProfitFrom (UniPoolPairRepeg.sol:461).
 fn accrue_profit_from(
     base: &ProfitBaseline,
     price_scale: U256,
@@ -299,7 +299,7 @@ fn accrue_profit_from(
 
 /// The Curve profit gate `value² > xcpProfit · WAD`, on the exact 512-bit products.
 ///
-/// port of UniPoolPairRepeg._profitGatePassed (UniPoolPairRepeg.sol:489).
+/// port of UniPoolPairRepeg._profitGatePassed (UniPoolPairRepeg.sol:483).
 fn profit_gate_passed(value: U256, xcp_profit: U256) -> bool {
     let (square_hi, square_lo) = full_mul(value, value);
     let (bound_hi, bound_lo) = full_mul(xcp_profit, WAD);
@@ -313,7 +313,7 @@ fn profit_gate_passed(value: U256, xcp_profit: U256) -> bool {
 /// The exact 512-bit product `(hi, lo)` of two words: the residue modulo `2^256 − 1` minus the low
 /// limb recovers the high limb, with a borrow when it wrapped.
 ///
-/// port of UniPoolPairRepeg._fullMul (UniPoolPairRepeg.sol:503), an `unchecked` block.
+/// port of UniPoolPairRepeg._fullMul (UniPoolPairRepeg.sol:497), an `unchecked` block.
 fn full_mul(x: U256, y: U256) -> (U256, U256) {
     let mm = evm::mulmod(x, y, U256::MAX);
     let lo = evm::mul(x, y);
@@ -324,7 +324,7 @@ fn full_mul(x: U256, y: U256) -> (U256, U256) {
 /// The largest repeg step (WAD fraction): half the spread tolerance, unbounded with the guard
 /// disabled.
 ///
-/// port of UniPoolPairRepeg._maxStep (UniPoolPairRepeg.sol:580).
+/// port of UniPoolPairRepeg._maxStep (UniPoolPairRepeg.sol:574).
 fn max_step(swap_price_tolerance_bps: u16) -> Result<U256> {
     if swap_price_tolerance_bps == u16::MAX {
         return Ok(U256::MAX);

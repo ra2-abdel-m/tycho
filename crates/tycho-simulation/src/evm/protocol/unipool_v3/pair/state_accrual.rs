@@ -10,7 +10,7 @@ use super::{
     supplyindex, Call, Result, Revert, Side, U256,
 };
 
-/// `UniPoolPairState.UpdatedState` (UniPoolPairState.sol:41): both interest multipliers.
+/// `UniPoolPairState.UpdatedState` (UniPoolPairState.sol:40): both interest multipliers.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct UpdatedState {
     pub(super) interest_multiplier0: U256,
@@ -22,7 +22,7 @@ impl Call<'_> {
     /// the band, once per block (the same-block fast path assembles the state from storage unless a
     /// multiplier reset is pending).
     ///
-    /// port of UniPoolPairState.updateState (UniPoolPairState.sol:470).
+    /// port of UniPoolPairState.updateState (UniPoolPairState.sol:451).
     pub(super) fn update_state(&mut self) -> Result<UpdatedState> {
         let elapsed = fp::sub(word(self.now), word(self.s.pair.last_update_timestamp))?;
         // same-block fast path: an exact no-op unless a multiplier RESET is pending
@@ -59,7 +59,7 @@ impl Call<'_> {
     /// else the supply index (capped at the lend budget), the multiplier, the carried cut fraction
     /// and the protocol cut.
     ///
-    /// port of UniPoolPairState._accrueSupplyIndex (UniPoolPairState.sol:760).
+    /// port of UniPoolPairState._accrueSupplyIndex (UniPoolPairState.sol:703).
     fn accrue_supply_index(&mut self, side: Side, m_old: U256, m_new: U256) -> Result<()> {
         if m_new < m_old {
             // multiplier reset (totalBorrowed == 0): write the tracked unrealized cut off the
@@ -117,7 +117,7 @@ impl Call<'_> {
     /// Writes the index one step leaves once the lent shares' part is capped at the lend budget,
     /// then credits the reserve what the cap takes.
     ///
-    /// port of UniPoolPairState._writeCappedSupplyIndex (UniPoolPairState.sol:821).
+    /// port of UniPoolPairState._writeCappedSupplyIndex (UniPoolPairState.sol:763).
     fn write_capped_supply_index(&mut self, side: Side, uncapped_l: U256) -> Result<()> {
         let index = self.token(side).supply_index;
         let (new_l, reserve_credit, reserve_credit_fraction) =
@@ -134,7 +134,7 @@ impl Call<'_> {
     /// The step `_accrueSupplyIndex` would take at `m_new` before the lend-budget cap: `(uncappedL,
     /// unrealizedCut, cutFraction)`.
     ///
-    /// port of UniPoolPairState._previewUncappedAccrual (UniPoolPairState.sol:838).
+    /// port of UniPoolPairState._previewUncappedAccrual (UniPoolPairState.sol:780).
     fn preview_uncapped_accrual(&self, side: Side, m_new: U256) -> Result<(U256, U256, U256)> {
         let t = self.token(side);
         let uncapped_l = t.supply_index;
@@ -165,7 +165,7 @@ impl Call<'_> {
     /// reserveCredit, reserveCreditFraction)`, the identity on an unmoved index and within the
     /// budget.
     ///
-    /// port of UniPoolPairState._capLentAccrual (UniPoolPairState.sol:872).
+    /// port of UniPoolPairState._capLentAccrual (UniPoolPairState.sol:814).
     fn cap_lent_accrual(
         &self,
         side: Side,
@@ -197,7 +197,7 @@ impl Call<'_> {
     /// What `_accrueSupplyIndex` would write at `m_new`: `(index, unrealizedCut, cutFraction,
     /// reserveCredit, reserveCreditFraction)`.
     ///
-    /// port of UniPoolPairState._previewSupplyAccrual (UniPoolPairState.sol:583).
+    /// port of UniPoolPairState._previewSupplyAccrual (UniPoolPairState.sol:561).
     pub(super) fn preview_supply_accrual(
         &self,
         side: Side,
@@ -214,7 +214,7 @@ impl Call<'_> {
     /// side's reserve shares, total supply shares and banked dust: the LP basis rises by exactly
     /// the inflow. Every check runs before the writes.
     ///
-    /// port of UniPoolPairState._creditReserveInflow (UniPoolPairState.sol:53).
+    /// port of UniPoolPairState._creditReserveInflow (UniPoolPairState.sol:51).
     pub(super) fn credit_reserve_inflow(
         &mut self,
         side: Side,
@@ -248,7 +248,7 @@ impl Call<'_> {
 
     /// The lowest populated loan tick of the side from `search_start` up; `int24.max` when none.
     ///
-    /// port of UniPoolPairState._findLowestTick (UniPoolPairState.sol:701).
+    /// port of UniPoolPairState._findLowestTick (UniPoolPairState.sol:673).
     pub(super) fn find_lowest_tick(&self, side: Side, search_start: i32) -> i32 {
         let max_tick = self.s.pair.tick_grid.max_tick;
         self.s
@@ -260,14 +260,14 @@ impl Call<'_> {
     /// Whether the side holds an open loan: `lowestTick` is `int24.max` exactly while its loan
     /// bitmap is empty.
     ///
-    /// port of UniPoolPairState._hasLoans (UniPoolPairState.sol:717).
+    /// port of UniPoolPairState._hasLoans (UniPoolPairState.sol:689).
     pub(super) fn has_loans(&self, side: Side) -> bool {
         self.token(side).lowest_tick != INT24_MAX
     }
 
     /// The LP total supply the pair keeps.
     ///
-    /// port of UniPoolPairUtils._lpSupply (UniPoolPairUtils.sol:209).
+    /// port of UniPoolPairUtils._lpSupply (UniPoolPairUtils.sol:217).
     pub(super) fn lp_supply(&self) -> U256 {
         self.s.pair.lp_supply
     }

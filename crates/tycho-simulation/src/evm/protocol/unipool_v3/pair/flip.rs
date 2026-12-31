@@ -8,7 +8,7 @@ use super::{
     Call, ExecBucket, Result, Side, U256,
 };
 
-/// `UniPoolPairFlip.Leg` (UniPoolPairFlip.sol:48): one cell leg as a flip books into it.
+/// `UniPoolPairFlip.Leg` (UniPoolPairFlip.sol:46): one cell leg as a flip books into it.
 #[derive(Clone, Copy, Debug, Default)]
 struct Leg {
     pot_norm: U256,
@@ -26,7 +26,7 @@ impl Call<'_> {
     /// (its pot, or its idle under the minimum). `bucket` is the filled dead sub-bucket before the
     /// fill. `(flipped, kept)`.
     ///
-    /// port of UniPoolPairFlip.flipOnFill (UniPoolPairFlip.sol:323).
+    /// port of UniPoolPairFlip.flipOnFill (UniPoolPairFlip.sol:321).
     pub(super) fn flip_on_fill(
         &mut self,
         bucket: &ExecBucket,
@@ -60,7 +60,7 @@ impl Call<'_> {
     /// The pot norm `amount` books on `leg` at its factor; zero parks it in idle: a pot opened
     /// below the side's minimum (a leg kept idle is a deposit's, never a flip's).
     ///
-    /// port of UniPoolPairFlip._normFor (UniPoolPairFlip.sol:585).
+    /// port of UniPoolPairFlip._normFor (UniPoolPairFlip.sol:581).
     fn norm_for(&self, leg: &Leg, amount: U256) -> Result<U256> {
         // if (leg.keepIdle) return 0: never set on a flip
         // round down: the pot never rests above what entered
@@ -74,7 +74,7 @@ impl Call<'_> {
     /// Reads one cell leg's pot (on the side's dead sub-bucket at its current version) and the
     /// factor a booking would normalize at.
     ///
-    /// port of UniPoolPairFlip._readPotLeg (UniPoolPairFlip.sol:663).
+    /// port of UniPoolPairFlip._readPotLeg (UniPoolPairFlip.sol:659).
     fn read_pot_leg(&self, is_token0: bool, tick: i32) -> Leg {
         let side = Side::of(is_token0);
         let mut leg = Leg { is_token0, ..Leg::default() };
@@ -104,7 +104,7 @@ impl Call<'_> {
     /// idle when `norm` is zero, with its custody in `orderBalance`; a pot booking re-tags the slot
     /// and sets the tick's bitmap bit.
     ///
-    /// port of UniPoolPairFlip._book (UniPoolPairFlip.sol:690).
+    /// port of UniPoolPairFlip._book (UniPoolPairFlip.sol:686).
     fn book(&mut self, tick: i32, leg: &Leg, amount: U256, norm: U256) -> Result<()> {
         crate::evm::protocol::unipool_v3::gas::booking(self.s, leg.is_token0, tick, norm.is_zero());
         if amount.is_zero() {
@@ -156,7 +156,7 @@ impl Call<'_> {
 
     /// The side's raw native-unit minimum position size (`minTokenAmount0` or `minTokenAmount1`).
     ///
-    /// port of UniPoolPairLimitOrder._minTokenAmount (UniPoolPairLimitOrder.sol:709).
+    /// port of UniPoolPairLimitOrder._minTokenAmount (UniPoolPairLimitOrder.sol:697).
     fn min_token_amount(&self, input_is_token0: bool) -> U256 {
         let p = &self.s.pair;
         if input_is_token0 {

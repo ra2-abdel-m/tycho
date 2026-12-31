@@ -17,7 +17,7 @@ impl Call<'_> {
     /// `int24.max` when idle): both sides' reserves, then each walking side's settled ledger and
     /// the seizure credit on the other side, then each walking side's junior write-down.
     ///
-    /// port of UniPoolPairLiquidateCommit.commit (UniPoolPairLiquidateCommit.sol:44).
+    /// port of UniPoolPairLiquidateCommit.commit (UniPoolPairLiquidateCommit.sol:37).
     pub(super) fn commit_liquidation(
         &mut self,
         last_liq_tick0: i32,
@@ -67,7 +67,7 @@ impl Call<'_> {
     /// Settles one borrowed side's loan ledger for a pass: `totalBorrowed` less the removed
     /// principal, clamped at zero, and the lowest populated tick from the last one liquidated up.
     ///
-    /// port of UniPoolPairLiquidateCommit._settleBorrowedSide (UniPoolPairLiquidateCommit.sol:114).
+    /// port of UniPoolPairLiquidateCommit._settleBorrowedSide (UniPoolPairLiquidateCommit.sol:105).
     fn settle_borrowed_side(&mut self, side: Side, total_amount: U256, last_liquidated_tick: i32) {
         let t = self.s.token_mut(side);
         // uint128(uint256(token.totalBorrowed).zeroFloorSub(totalAmount))
@@ -80,7 +80,7 @@ impl Call<'_> {
     /// remainder folded in like a deposit, the lent shares re-homed into `reserveShares`.
     ///
     /// port of UniPoolPairLiquidateCommit._creditSeizedCollateral
-    /// (UniPoolPairLiquidateCommit.sol:126).
+    /// (UniPoolPairLiquidateCommit.sol:117).
     fn credit_seized_collateral(
         &mut self,
         side: Side,
@@ -111,7 +111,7 @@ impl Call<'_> {
     /// (`frontLoss`, a `uint128`).
     ///
     /// port of UniPoolPairLiquidateCommit._commitJuniorWriteDown
-    /// (UniPoolPairLiquidateCommit.sol:156).
+    /// (UniPoolPairLiquidateCommit.sol:146).
     fn commit_junior_write_down(
         &mut self,
         side: Side,
@@ -132,7 +132,7 @@ impl Call<'_> {
     /// The front write-off, the dead-interest charge and the junior write-down, then the booking of
     /// the reserve they moved off the curve beyond the front loss. The front written off.
     ///
-    /// port of UniPoolPairLiquidateCommit._chargeAndWriteDown (UniPoolPairLiquidateCommit.sol:182).
+    /// port of UniPoolPairLiquidateCommit._chargeAndWriteDown (UniPoolPairLiquidateCommit.sol:170).
     fn charge_and_write_down(
         &mut self,
         side: Side,
@@ -171,7 +171,7 @@ impl Call<'_> {
 
     /// Commits `_juniorLoss` to one side's reserve, share and dust ledgers.
     ///
-    /// port of UniPoolPairLiquidateCommit._absorbJuniorLoss (UniPoolPairLiquidateCommit.sol:213).
+    /// port of UniPoolPairLiquidateCommit._absorbJuniorLoss (UniPoolPairLiquidateCommit.sol:200).
     fn absorb_junior_loss(&mut self, side: Side, pricing_reserve: U256, loss: U256) -> Result<()> {
         let t = self.token(side);
         let (absorbed, reserve_dust, reserve_dust_fraction, capped_reserve) =
@@ -199,7 +199,7 @@ impl Call<'_> {
     /// returns the advance the write-down abandons (with the credit earlier passes booked), then
     /// the rest becomes a prepaid credit (the front ledger lowered, saturated at `int128.min`).
     ///
-    /// port of UniPoolPairLiquidateCommit._bookHeldReserve (UniPoolPairLiquidateCommit.sol:247).
+    /// port of UniPoolPairLiquidateCommit._bookHeldReserve (UniPoolPairLiquidateCommit.sol:231).
     fn book_held_reserve(&mut self, side: Side, held_reserve: U256) -> Result<()> {
         let mut held_reserve = held_reserve;
         let mut credit_returned = false;
@@ -228,7 +228,7 @@ impl Call<'_> {
     /// reserve, at most the growth the senior book still holds, floored at zero.
     ///
     /// port of UniPoolPairLiquidateCommit._chargeDeadSupplierInterest
-    /// (UniPoolPairLiquidateCommit.sol:272).
+    /// (UniPoolPairLiquidateCommit.sol:254).
     fn charge_dead_supplier_interest(
         &mut self,
         side: Side,
@@ -271,7 +271,7 @@ impl Call<'_> {
     /// Writes off the positive front the surviving supplier-net receivable no longer backs and
     /// returns the loss (a `uint128`); a prepaid credit (a negative front) is untouched.
     ///
-    /// port of UniPoolPairLiquidateCommit._writeOffFront (UniPoolPairLiquidateCommit.sol:311).
+    /// port of UniPoolPairLiquidateCommit._writeOffFront (UniPoolPairLiquidateCommit.sol:293).
     fn write_off_front(&mut self, side: Side, debt_after: U256) -> Result<U256> {
         let t = self.token(side);
         let front_signed = t.fronted_yield;
@@ -299,7 +299,7 @@ impl Call<'_> {
     /// negative front) returns the rest. `(released, creditReturned)`.
     ///
     /// port of UniPoolPairLiquidateCommit._releaseAbandonedAdvance
-    /// (UniPoolPairLiquidateCommit.sol:352).
+    /// (UniPoolPairLiquidateCommit.sol:333).
     fn release_abandoned_advance(
         &mut self,
         side: Side,
@@ -327,7 +327,7 @@ impl Call<'_> {
 
     /// The surviving supplier-net receivable a surplus advance may keep past `pos_front`.
     ///
-    /// port of UniPoolPairLiquidateCommit._advanceRoom (UniPoolPairLiquidateCommit.sol:377).
+    /// port of UniPoolPairLiquidateCommit._advanceRoom (UniPoolPairLiquidateCommit.sol:358).
     fn liquidation_advance_room(&self, side: Side, pos_front: U256) -> Result<U256> {
         let t = self.token(side);
         let retainable = retainable_front(
@@ -349,7 +349,7 @@ impl Call<'_> {
     /// dead slice.
     ///
     /// port of UniPoolPairLiquidateCommit._settleUnrealizedCut
-    /// (UniPoolPairLiquidateCommit.sol:400).
+    /// (UniPoolPairLiquidateCommit.sol:380).
     fn settle_unrealized_cut(
         &mut self,
         side: Side,

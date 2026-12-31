@@ -16,11 +16,11 @@ use super::{
     supplyindex, Call, Result, Revert, Side, TickData, U256,
 };
 
-/// `UniPoolPairConstants.PREAMBLE_LIQUIDATION_ITER` (UniPoolPairConstants.sol:27): the tick budget
+/// `UniPoolPairConstants.PREAMBLE_LIQUIDATION_ITER` (UniPoolPairConstants.sol:19): the tick budget
 /// of the preamble's settle.
 const PREAMBLE_LIQUIDATION_ITER: u64 = 64;
 
-/// `UniPoolPairConstants.PREAMBLE_LIQUIDATION_PASSES` (UniPoolPairConstants.sol:45): the passes of
+/// `UniPoolPairConstants.PREAMBLE_LIQUIDATION_PASSES` (UniPoolPairConstants.sol:23): the passes of
 /// the bounded convergence.
 const PREAMBLE_LIQUIDATION_PASSES: u64 = 8;
 
@@ -31,7 +31,7 @@ const MAX_UINT96: U256 = U256::from_limbs([u64::MAX, 0xffff_ffff, 0, 0]);
 pub(super) const MIN_INT128: U256 =
     U256::from_limbs([0, 0x8000_0000_0000_0000, u64::MAX, u64::MAX]);
 
-/// `UniPoolTypes.LiquidationResult` (UniPoolTypes.sol:696): one liquidation's totals per side, the
+/// `UniPoolTypes.LiquidationResult` (UniPoolTypes.sol:532): one liquidation's totals per side, the
 /// reserves it leaves, the debt before it, the front loss and the park verdict.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LiquidationResult {
@@ -57,7 +57,7 @@ pub(super) struct LiquidationResult {
     pub(super) parked1: bool,
 }
 
-/// `UniPoolPairLiquidate.EntryTicks` (UniPoolPairLiquidate.sol:181): both sides' walk-entry
+/// `UniPoolPairLiquidate.EntryTicks` (UniPoolPairLiquidate.sol:161): both sides' walk-entry
 /// thresholds.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct EntryTicks {
@@ -68,7 +68,7 @@ pub(super) struct EntryTicks {
     priced1: bool,
 }
 
-/// `UniPoolPairLiquidate.PlanSolves` (UniPoolPairLiquidate.sol:197): what the walk plan solved,
+/// `UniPoolPairLiquidate.PlanSolves` (UniPoolPairLiquidate.sol:174): what the walk plan solved,
 /// handed to the commit it admits.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct PlanSolves {
@@ -78,7 +78,7 @@ pub(super) struct PlanSolves {
     rebased_reserve1: U256, // uint128
 }
 
-/// `UniPoolPairLiquidate.SideProjection` (UniPoolPairLiquidate.sol:79): one side's projected
+/// `UniPoolPairLiquidate.SideProjection` (UniPoolPairLiquidate.sol:73): one side's projected
 /// post-settle ledger in the view twin, every field a `uint256`.
 #[derive(Clone, Copy, Debug, Default)]
 struct SideProjection {
@@ -97,7 +97,7 @@ struct SideProjection {
     lent_collat_total: U256,
 }
 
-/// `UniPoolPairLiquidate.PreviewPass` (UniPoolPairLiquidate.sol:109): the preview's cross-pass
+/// `UniPoolPairLiquidate.PreviewPass` (UniPoolPairLiquidate.sol:99): the preview's cross-pass
 /// state.
 #[expect(clippy::struct_excessive_bools, reason = "the source's memory struct")]
 #[derive(Clone, Copy, Debug, Default)]
@@ -113,7 +113,7 @@ pub(super) struct PreviewPass {
     pub(super) solves: PlanSolves,
 }
 
-/// `UniPoolPairLiquidate.LiquidationEffects` (UniPoolPairLiquidate.sol:47): one walk's accumulator.
+/// `UniPoolPairLiquidate.LiquidationEffects` (UniPoolPairLiquidate.sol:43): one walk's accumulator.
 #[derive(Clone, Copy, Debug, Default)]
 struct LiquidationEffects {
     total_loans: U256,
@@ -131,7 +131,7 @@ struct LiquidationEffects {
     protocol_fees_accumulated: U256, // uint128
 }
 
-/// `UniPoolPairLiquidate.GateBasis` (UniPoolPairLiquidate.sol:132): the walk-entry ledger the
+/// `UniPoolPairLiquidate.GateBasis` (UniPoolPairLiquidate.sol:119): the walk-entry ledger the
 /// gate's front-loss projection prices off.
 #[derive(Clone, Copy, Debug, Default)]
 struct GateBasis {
@@ -144,7 +144,7 @@ struct GateBasis {
     senior_book: bool,
 }
 
-/// `UniPoolPairLiquidate.GateContext` (UniPoolPairLiquidate.sol:160): one side's domain-gate
+/// `UniPoolPairLiquidate.GateContext` (UniPoolPairLiquidate.sol:141): one side's domain-gate
 /// context.
 #[derive(Clone, Copy, Debug, Default)]
 struct GateContext {
@@ -198,7 +198,7 @@ impl Call<'_> {
     /// summed spend reaches the budget re-reads each side's due ticks at the commit, so the other
     /// side's spend never opens this side's fence.
     ///
-    /// port of UniPoolPairLiquidate.stabilizeEntryFencedOut (UniPoolPairLiquidate.sol:286).
+    /// port of UniPoolPairLiquidate.stabilizeEntryFencedOut (UniPoolPairLiquidate.sol:250).
     pub(in crate::evm::protocol::unipool_v3) fn stabilize_entry_fenced_out(
         &mut self,
         is_token0_out: bool,
@@ -223,7 +223,7 @@ impl Call<'_> {
     /// here), off the plan's latest solve (`settled`); commits storage and re-baselines the curve
     /// checkpoint: `(result, unpriceable)`.
     ///
-    /// port of UniPoolPairLiquidate._liquidate (UniPoolPairLiquidate.sol:317).
+    /// port of UniPoolPairLiquidate._liquidate (UniPoolPairLiquidate.sol:280).
     fn liquidate(
         &mut self,
         max_iter: U256,
@@ -264,7 +264,7 @@ impl Call<'_> {
     /// committed reserves; false when they are outside the priceable domain (the checkpoint kept,
     /// flagged unsolved).
     ///
-    /// port of UniPoolPairLiquidate._refreshCurveCheckpoint (UniPoolPairLiquidate.sol:353).
+    /// port of UniPoolPairLiquidate._refreshCurveCheckpoint (UniPoolPairLiquidate.sol:316).
     fn refresh_curve_checkpoint(&mut self) -> Result<bool> {
         let supply = self.lp_supply();
         self.refresh_checkpoint(supply)
@@ -274,7 +274,7 @@ impl Call<'_> {
     /// passes within `PREAMBLE_LIQUIDATION_ITER` ticks, the park verdict recorded for the
     /// transaction; the aggregated result.
     ///
-    /// port of UniPoolPairLiquidate.liquidateUntilStable (UniPoolPairLiquidate.sol:379).
+    /// port of UniPoolPairLiquidate.liquidateUntilStable (UniPoolPairLiquidate.sol:333).
     fn liquidate_until_stable(&mut self, state: &UpdatedState) -> Result<LiquidationResult> {
         let mut result = LiquidationResult::default();
         // with no tick due on either side neither the plan nor the settle previews or settles
@@ -292,7 +292,7 @@ impl Call<'_> {
     /// and commits nothing), the first walk, then fold passes while a pass admits something and
     /// both bounds hold.
     ///
-    /// port of UniPoolPairLiquidate._settleUntilStable (UniPoolPairLiquidate.sol:396).
+    /// port of UniPoolPairLiquidate._settleUntilStable (UniPoolPairLiquidate.sol:349).
     fn settle_until_stable(
         &mut self,
         state: &UpdatedState,
@@ -356,7 +356,7 @@ impl Call<'_> {
     /// reserves), folded into the running accumulator; the park flags are the last walk's. Whether
     /// that pass's committed state failed the re-solve (meaningful only when it settled a tick).
     ///
-    /// port of UniPoolPairLiquidate._foldPass (UniPoolPairLiquidate.sol:483).
+    /// port of UniPoolPairLiquidate._foldPass (UniPoolPairLiquidate.sol:436).
     fn fold_pass(
         &mut self,
         result: &mut LiquidationResult,
@@ -397,7 +397,7 @@ impl Call<'_> {
     /// either side it solves nothing and returns the zero status and ticks. `(status, tick0,
     /// tick1)`.
     ///
-    /// port of UniPoolPairLiquidate._parkTicksDueAtCommit (UniPoolPairLiquidate.sol:522).
+    /// port of UniPoolPairLiquidate._parkTicksDueAtCommit (UniPoolPairLiquidate.sol:473).
     fn park_ticks_due_at_commit(
         &mut self,
         result: &mut LiquidationResult,
@@ -437,7 +437,7 @@ impl Call<'_> {
     /// The thresholds `_entryTicks` prices at the committed reserves, from the due check's solve: a
     /// side's gate arms only with a loan open and the reserves `Priced`.
     ///
-    /// port of UniPoolPairLiquidate._seededEntryTicks (UniPoolPairLiquidate.sol:549).
+    /// port of UniPoolPairLiquidate._seededEntryTicks (UniPoolPairLiquidate.sol:499).
     fn seeded_entry_ticks(&self, status: Priceability, tick0: i32, tick1: i32) -> EntryTicks {
         EntryTicks {
             known: true,
@@ -451,7 +451,7 @@ impl Call<'_> {
     /// The walk plan's verdict (`planLiquidation`); a pool with no open loan plans nothing.
     /// `(planned, admits, work0, work1, solves)`.
     ///
-    /// port of UniPoolPairLiquidate._plan (UniPoolPairLiquidate.sol:572).
+    /// port of UniPoolPairLiquidate._plan (UniPoolPairLiquidate.sol:520).
     fn plan(
         &self,
         budget: U256,
@@ -467,7 +467,7 @@ impl Call<'_> {
     /// The plan's second-pass thresholds when the commit holds the reserves they priced (a side the
     /// commit emptied prices as `_entryTicks` prices a loan-free side), else unknown ones.
     ///
-    /// port of UniPoolPairLiquidate._rebasedEntry (UniPoolPairLiquidate.sol:588).
+    /// port of UniPoolPairLiquidate._rebasedEntry (UniPoolPairLiquidate.sol:535).
     fn rebased_entry(&self, solves: &PlanSolves) -> EntryTicks {
         let rebased = solves.rebased;
         if !rebased.known ||
@@ -492,7 +492,7 @@ impl Call<'_> {
 
     /// A refused plan's result: the named sides parked at the untouched committed reserves.
     ///
-    /// port of UniPoolPairLiquidate._parkedResult (UniPoolPairLiquidate.sol:609).
+    /// port of UniPoolPairLiquidate._parkedResult (UniPoolPairLiquidate.sol:556).
     fn parked_result(&self, park0: bool, park1: bool) -> LiquidationResult {
         LiquidationResult {
             parked0: park0,
@@ -506,7 +506,7 @@ impl Call<'_> {
     /// Both sides' liquidation thresholds at the shared entry-state reserves (`result`'s),
     /// `int24.min` for a side without loans: `(entry, solve)`, the raw solve they priced off.
     ///
-    /// port of UniPoolPairLiquidate._entryTicks (UniPoolPairLiquidate.sol:625).
+    /// port of UniPoolPairLiquidate._entryTicks (UniPoolPairLiquidate.sol:569).
     pub(super) fn entry_ticks(
         &self,
         state: &UpdatedState,
@@ -541,7 +541,7 @@ impl Call<'_> {
     /// most `max_iter`, accumulating into `result`; the last tick it liquidated (`int24.max` when
     /// none).
     ///
-    /// port of UniPoolPairLiquidate._processLiquidation (UniPoolPairLiquidate.sol:877).
+    /// port of UniPoolPairLiquidate._processLiquidation (UniPoolPairLiquidate.sol:814).
     fn process_liquidation(
         &mut self,
         is_token0: bool,
@@ -605,7 +605,7 @@ impl Call<'_> {
 
     /// The exec walk's front-loss basis, read off the live ledger (the positive front only).
     ///
-    /// port of UniPoolPairLiquidate._storageGateBasis (UniPoolPairLiquidate.sol:934).
+    /// port of UniPoolPairLiquidate._storageGateBasis (UniPoolPairLiquidate.sol:871).
     fn storage_gate_basis(&self, side: Side) -> GateBasis {
         let t = self.token(side);
         GateBasis {
@@ -621,7 +621,7 @@ impl Call<'_> {
 
     /// One walk's domain-gate context at `result`'s reserves; zero but `is_token0` while disarmed.
     ///
-    /// port of UniPoolPairLiquidate._buildGateContext (UniPoolPairLiquidate.sol:973).
+    /// port of UniPoolPairLiquidate._buildGateContext (UniPoolPairLiquidate.sol:909).
     fn build_gate_context(
         &self,
         is_token0: bool,
@@ -653,7 +653,7 @@ impl Call<'_> {
     /// hand, the first always processed) or at the gate's refusal, either of which parks the side;
     /// then it folds the walk into `result`.
     ///
-    /// port of UniPoolPairLiquidate._liquidateTicksLoop (UniPoolPairLiquidate.sol:1111).
+    /// port of UniPoolPairLiquidate._liquidateTicksLoop (UniPoolPairLiquidate.sol:1048).
     #[expect(clippy::too_many_arguments, reason = "the source's parameters one for one")]
     fn liquidate_ticks_loop(
         &mut self,
@@ -704,7 +704,7 @@ impl Call<'_> {
     /// thresholds, then the bounded re-based passes, projected; the last pass's state, `result`
     /// accumulating the walks.
     ///
-    /// port of UniPoolPairLiquidate._computeStableLiquidation (UniPoolPairLiquidate.sol:1170).
+    /// port of UniPoolPairLiquidate._computeStableLiquidation (UniPoolPairLiquidate.sol:1100).
     pub(super) fn compute_stable_liquidation(
         &self,
         max_iter: U256,
@@ -758,7 +758,7 @@ impl Call<'_> {
     /// A re-based pass's thresholds at `result`'s reserves; the solve they priced off is recorded
     /// as the plan's latest, and on the first re-based pass the thresholds and their reserves too.
     ///
-    /// port of UniPoolPairLiquidate._rebasedEntryTicks (UniPoolPairLiquidate.sol:1218).
+    /// port of UniPoolPairLiquidate._rebasedEntryTicks (UniPoolPairLiquidate.sol:1147).
     fn rebased_entry_ticks(
         &self,
         state: &UpdatedState,
@@ -779,7 +779,7 @@ impl Call<'_> {
     /// Both sides' storage-seeded projections, each walk starting at its `lowestTick`
     /// (`int24.max`): the first pass's walk entry.
     ///
-    /// port of UniPoolPairLiquidate._seedPreview (UniPoolPairLiquidate.sol:1271).
+    /// port of UniPoolPairLiquidate._seedPreview (UniPoolPairLiquidate.sol:1199).
     pub(super) fn seed_preview(&self, state: &UpdatedState) -> Result<PreviewPass> {
         let p0 = self.seed_projection(Side::Token0, state.interest_multiplier0)?;
         let p1 = self.seed_projection(Side::Token1, state.interest_multiplier1)?;
@@ -789,7 +789,7 @@ impl Call<'_> {
     /// One previewed pass: both walks, then the commit's twin (seizure credits, then junior
     /// write-downs).
     ///
-    /// port of UniPoolPairLiquidate._computePreviewPass (UniPoolPairLiquidate.sol:1284).
+    /// port of UniPoolPairLiquidate._computePreviewPass (UniPoolPairLiquidate.sol:1211).
     fn compute_preview_pass(
         &self,
         max_iter: U256,
@@ -806,7 +806,7 @@ impl Call<'_> {
     /// the domain and previews nothing. A side previewing nothing carries its resume point.
     /// `(effects0, effects1)`.
     ///
-    /// port of UniPoolPairLiquidate._computePreviewWalks (UniPoolPairLiquidate.sol:1302).
+    /// port of UniPoolPairLiquidate._computePreviewWalks (UniPoolPairLiquidate.sol:1229).
     fn compute_preview_walks(
         &self,
         max_iter: U256,
@@ -843,7 +843,7 @@ impl Call<'_> {
     /// previewed supply index and cut, the residual scaled debt a multiplier reset wipes, the
     /// accrual's reserve credit folded in, the positive front only.
     ///
-    /// port of UniPoolPairLiquidate._seedProjection (UniPoolPairLiquidate.sol:1377).
+    /// port of UniPoolPairLiquidate._seedProjection (UniPoolPairLiquidate.sol:1302).
     fn seed_projection(&self, side: Side, interest_multiplier: U256) -> Result<SideProjection> {
         let t = self.token(side);
         let (
@@ -893,7 +893,7 @@ impl Call<'_> {
     /// A side's next walk start: its `lowestTick` until it has previewed a tick, then past the last
     /// one.
     ///
-    /// port of UniPoolPairLiquidate._resumeTick (UniPoolPairLiquidate.sol:1568).
+    /// port of UniPoolPairLiquidate._resumeTick (UniPoolPairLiquidate.sol:1489).
     fn resume_tick(&self, side: Side, last_tick: i32) -> Result<i32> {
         if last_tick == INT24_MAX {
             return Ok(self.token(side).lowest_tick);
@@ -912,7 +912,7 @@ impl Call<'_> {
     /// (`int24.max`: from `lowestTick`), would find a due tick in hand, writing the flags into
     /// `result`; the raw solve the thresholds priced off.
     ///
-    /// port of UniPoolPairLiquidate._parkTicksDue (UniPoolPairLiquidate.sol:1581).
+    /// port of UniPoolPairLiquidate._parkTicksDue (UniPoolPairLiquidate.sol:1500).
     pub(super) fn park_ticks_due(
         &self,
         state: &UpdatedState,
@@ -935,7 +935,7 @@ impl Call<'_> {
     /// Whether the side's first populated loan tick at or above `start_tick` sits at or below
     /// `current_tick`.
     ///
-    /// port of UniPoolPairLiquidate._tickDue (UniPoolPairLiquidate.sol:1598).
+    /// port of UniPoolPairLiquidate._tickDue (UniPoolPairLiquidate.sol:1517).
     fn tick_due(&self, side: Side, start_tick: i32, current_tick: i32) -> bool {
         if !self.has_loans(side) || start_tick > current_tick {
             return false;
@@ -950,7 +950,7 @@ impl Call<'_> {
     /// The view twin of [`Call::process_liquidation`]: one side's previewed walk from its resume
     /// point, its last previewed tick (`int24.max` when none) and its effects.
     ///
-    /// port of UniPoolPairLiquidate._computeLiquidation (UniPoolPairLiquidate.sol:1614).
+    /// port of UniPoolPairLiquidate._computeLiquidation (UniPoolPairLiquidate.sol:1533).
     fn compute_liquidation(
         &self,
         is_token0: bool,
@@ -987,7 +987,7 @@ impl Call<'_> {
     /// The view twin of the exec walk's loop, stop for stop; the walk leaves the bitmap untouched,
     /// so it steps past each previewed tick.
     ///
-    /// port of UniPoolPairLiquidate._computeTicksLoop (UniPoolPairLiquidate.sol:1648).
+    /// port of UniPoolPairLiquidate._computeTicksLoop (UniPoolPairLiquidate.sol:1566).
     #[expect(clippy::too_many_arguments, reason = "the source's parameters one for one")]
     fn compute_ticks_loop(
         &self,
@@ -1036,7 +1036,7 @@ impl Call<'_> {
     /// A drained curve's thresholds: each loan-holding side's orientation sentinel, `int24.min` for
     /// a side without loans. `(tick0, tick1)`.
     ///
-    /// port of UniPoolPairLiquidate._outOfRatioTicks (UniPoolPairLiquidate.sol:1698).
+    /// port of UniPoolPairLiquidate._outOfRatioTicks (UniPoolPairLiquidate.sol:1616).
     fn out_of_ratio_ticks(
         &self,
         result: &LiquidationResult,
@@ -1053,7 +1053,7 @@ impl Call<'_> {
     /// `int24.max` (sweep all) when the borrowed side is the smaller one in value units at
     /// `result`'s reserves, else `int24.min` (skip).
     ///
-    /// port of UniPoolPairLiquidate._outOfRatioOrientationTick (UniPoolPairLiquidate.sol:1712).
+    /// port of UniPoolPairLiquidate._outOfRatioOrientationTick (UniPoolPairLiquidate.sol:1629).
     fn out_of_ratio_orientation_tick(
         &self,
         is_token0: bool,
@@ -1072,7 +1072,7 @@ impl Call<'_> {
     /// new version's never written), its bit cleared, its effects accumulated and its scaled debt
     /// and phantom fee settled on the walk's running ledger. A refused tick stays untouched.
     ///
-    /// port of UniPoolPairLiquidate._processTickLiquidation (UniPoolPairLiquidate.sol:1814).
+    /// port of UniPoolPairLiquidate._processTickLiquidation (UniPoolPairLiquidate.sol:1712).
     fn process_tick_liquidation(
         &mut self,
         side: Side,
@@ -1115,7 +1115,7 @@ impl Call<'_> {
     /// Stores the walk's running ledger once, at its end: the borrowed side's `scaledBorrow` and
     /// fee pot, and the collateral side's escrow release, clamped at zero.
     ///
-    /// port of UniPoolPairLiquidate._writeWalkLedger (UniPoolPairLiquidate.sol:1893).
+    /// port of UniPoolPairLiquidate._writeWalkLedger (UniPoolPairLiquidate.sol:1788).
     fn write_walk_ledger(
         &mut self,
         side: Side,
@@ -1135,7 +1135,7 @@ impl Call<'_> {
 /// Absorbs a realized loss on the junior claim (the LP basis), then caps the curve reserve at the
 /// post-loss claim: `(absorbed, reserveDust, reserveDustFraction, pricingReserve)`.
 ///
-/// port of UniPoolPairLiquidate._juniorLoss (UniPoolPairLiquidate.sol:669).
+/// port of UniPoolPairLiquidate._juniorLoss (UniPoolPairLiquidate.sol:612).
 pub(super) fn junior_loss(
     reserve_shares: U256,
     total_supply_shares: U256,
@@ -1172,7 +1172,7 @@ pub(super) fn junior_loss(
 /// The front a write-down may keep: the cash-anchored receivable rounded down, not the valuation
 /// basis rounded up.
 ///
-/// port of UniPoolPairLiquidate._retainableFront (UniPoolPairLiquidate.sol:707).
+/// port of UniPoolPairLiquidate._retainableFront (UniPoolPairLiquidate.sol:650).
 pub(super) fn retainable_front(
     surviving_supplier_interest: U256,
     scaled_borrow: U256,
@@ -1196,7 +1196,7 @@ pub(super) fn retainable_front(
 /// The surviving loans' supplier-net accrued interest: the receivable a retained front can still
 /// back.
 ///
-/// port of UniPoolPairLiquidate._survivingSupplierInterest (UniPoolPairLiquidate.sol:728).
+/// port of UniPoolPairLiquidate._survivingSupplierInterest (UniPoolPairLiquidate.sol:671).
 pub(super) fn surviving_supplier_interest(
     debt_after: U256,
     total_borrowed: U256,
@@ -1214,7 +1214,7 @@ pub(super) fn surviving_supplier_interest(
 /// The value a pass takes out of one side's claims: the receivable it removes, net of the fee pot's
 /// own dead cut.
 ///
-/// port of UniPoolPairLiquidate._passLoss (UniPoolPairLiquidate.sol:757).
+/// port of UniPoolPairLiquidate._passLoss (UniPoolPairLiquidate.sol:699).
 pub(super) fn pass_loss(
     debt_before: U256,
     debt_after: U256,
@@ -1236,7 +1236,7 @@ pub(super) fn pass_loss(
 
 /// A pass's split of one side's tracked unrealized cut: `(cutAfter, deadCut)`.
 ///
-/// port of UniPoolPairLiquidate._splitPassCut (UniPoolPairLiquidate.sol:783).
+/// port of UniPoolPairLiquidate._splitPassCut (UniPoolPairLiquidate.sol:720).
 pub(super) fn split_pass_cut(
     cut_before: U256,
     debt_after: U256,
@@ -1262,7 +1262,7 @@ pub(super) fn split_pass_cut(
 /// The pass's senior dead-interest charge: the written-off interest's senior, supplier-net slice,
 /// capped at what the front write-off left of it.
 ///
-/// port of UniPoolPairLiquidate._deadSupplierCharge (UniPoolPairLiquidate.sol:812).
+/// port of UniPoolPairLiquidate._deadSupplierCharge (UniPoolPairLiquidate.sol:749).
 pub(super) fn dead_supplier_charge(
     debt_before: U256,
     debt_after: U256,
@@ -1295,7 +1295,7 @@ pub(super) fn dead_supplier_charge(
 
 /// The senior slice of a pass's written-off dead interest, rounded down.
 ///
-/// port of UniPoolPairLiquidate._seniorDeadSlice (UniPoolPairLiquidate.sol:844).
+/// port of UniPoolPairLiquidate._seniorDeadSlice (UniPoolPairLiquidate.sol:781).
 fn senior_dead_slice(dead_interest: U256, dead_cut: U256, senior: U256, tss: U256) -> Result<U256> {
     // slice_ = deadInterest.zeroFloorSub(deadCut).fullMulDiv(senior, tss)
     fp::full_mul_div(fp::zero_floor_sub(dead_interest, dead_cut), senior, tss)
@@ -1303,7 +1303,7 @@ fn senior_dead_slice(dead_interest: U256, dead_cut: U256, senior: U256, tss: U25
 
 /// The senior book's growth over its principal at the supply index, rounded down.
 ///
-/// port of UniPoolPairLiquidate._seniorGrowth (UniPoolPairLiquidate.sol:859).
+/// port of UniPoolPairLiquidate._seniorGrowth (UniPoolPairLiquidate.sol:796).
 pub(super) fn senior_growth(
     reserve_shares: U256,
     total_supply_shares: U256,
@@ -1322,7 +1322,7 @@ pub(super) fn senior_growth(
 
 /// The view twin's front-loss basis, read off the pass projection.
 ///
-/// port of UniPoolPairLiquidate._projectedGateBasis (UniPoolPairLiquidate.sol:951).
+/// port of UniPoolPairLiquidate._projectedGateBasis (UniPoolPairLiquidate.sol:888).
 fn projected_gate_basis(pass: &PreviewPass, is_token0: bool) -> GateBasis {
     let p = if is_token0 { &pass.p0 } else { &pass.p1 };
     GateBasis {
@@ -1340,7 +1340,7 @@ fn projected_gate_basis(pass: &PreviewPass, is_token0: bool) -> GateBasis {
 /// reserve, and the projected balances clear the solve's cheap acceptance (`MIN_X`, `MAX_X`,
 /// `MIN_X_RATIO`).
 ///
-/// port of UniPoolPairLiquidate._gateAdmitsTick (UniPoolPairLiquidate.sol:1001).
+/// port of UniPoolPairLiquidate._gateAdmitsTick (UniPoolPairLiquidate.sol:937).
 fn gate_admits_tick(
     gate: &mut GateContext,
     effects: &LiquidationEffects,
@@ -1375,7 +1375,7 @@ fn gate_admits_tick(
 /// and the front write-off). On admission it credits the gate with the tick's dead interest and
 /// scaled debt. `(decrease, absorbs)`, the projected reserve decrease through this tick.
 ///
-/// port of UniPoolPairLiquidate._absorbsTick (UniPoolPairLiquidate.sol:1031).
+/// port of UniPoolPairLiquidate._absorbsTick (UniPoolPairLiquidate.sol:969).
 fn absorbs_tick(
     gate: &mut GateContext,
     effects: &LiquidationEffects,
@@ -1411,7 +1411,7 @@ fn absorbs_tick(
 /// The front a write-down would realize as a junior loss when the walk stops with this tick
 /// admitted, priced off the walk-entry basis and its entry cut.
 ///
-/// port of UniPoolPairLiquidate._projectedFrontLoss (UniPoolPairLiquidate.sol:1074).
+/// port of UniPoolPairLiquidate._projectedFrontLoss (UniPoolPairLiquidate.sol:1012).
 fn projected_front_loss(
     gate: &GateContext,
     principal_removed: U256,
@@ -1441,7 +1441,7 @@ fn projected_front_loss(
 /// junior write-downs, on the previewed reserves and the carried projections; the front write-offs
 /// land in `result`.
 ///
-/// port of UniPoolPairLiquidate._previewCommit (UniPoolPairLiquidate.sol:1341).
+/// port of UniPoolPairLiquidate._previewCommit (UniPoolPairLiquidate.sol:1266).
 fn preview_commit(
     result: &mut LiquidationResult,
     pass: &mut PreviewPass,
@@ -1496,7 +1496,7 @@ fn preview_commit(
 
 /// The view twin of the walk's and the commit's debt legs on the borrowed side.
 ///
-/// port of UniPoolPairLiquidate._projectSettledSide (UniPoolPairLiquidate.sol:1416).
+/// port of UniPoolPairLiquidate._projectSettledSide (UniPoolPairLiquidate.sol:1341).
 fn project_settled_side(p: &mut SideProjection, effects: &LiquidationEffects) {
     p.scaled_borrow = fp::zero_floor_sub(p.scaled_borrow, effects.scaled_debt_removed);
     p.total_borrowed = fp::zero_floor_sub(p.total_borrowed, effects.decrease_borrowed_reserve);
@@ -1506,7 +1506,7 @@ fn project_settled_side(p: &mut SideProjection, effects: &LiquidationEffects) {
 /// and the lent shares' unrepresented remainder folded in, the lent shares re-homed, the lent
 /// principal out of the senior book.
 ///
-/// port of UniPoolPairLiquidate._projectSeizedCollateral (UniPoolPairLiquidate.sol:1424).
+/// port of UniPoolPairLiquidate._projectSeizedCollateral (UniPoolPairLiquidate.sol:1349).
 fn project_seized_collateral(p: &mut SideProjection, effects: &LiquidationEffects) -> Result<()> {
     let non_lent_seized = fp::zero_floor_sub(
         effects.increase_collateral_reserve,
@@ -1541,7 +1541,7 @@ fn project_seized_collateral(p: &mut SideProjection, effects: &LiquidationEffect
 /// front write-off and the claim cap, and the front written off (`(reserve, frontLoss)`, two
 /// `uint128`s); it settles the projection's cut, shares, dust and front for the next pass.
 ///
-/// port of UniPoolPairLiquidate._previewWriteDown (UniPoolPairLiquidate.sol:1452).
+/// port of UniPoolPairLiquidate._previewWriteDown (UniPoolPairLiquidate.sol:1376).
 fn preview_write_down(
     p: &mut SideProjection,
     reserve: U256,
@@ -1569,7 +1569,7 @@ fn preview_write_down(
 
 /// `_retainableFront` off a side projection.
 ///
-/// port of UniPoolPairLiquidate._projectedRetainableFront (UniPoolPairLiquidate.sol:1471).
+/// port of UniPoolPairLiquidate._projectedRetainableFront (UniPoolPairLiquidate.sol:1395).
 fn projected_retainable_front(
     p: &SideProjection,
     surviving_supplier_interest: U256,
@@ -1588,7 +1588,7 @@ fn projected_retainable_front(
 /// the commit applies them; it writes the projection's surviving cut. `(pricingReserve,
 /// survivingSupplierInterest, loss)`.
 ///
-/// port of UniPoolPairLiquidate._previewCharge (UniPoolPairLiquidate.sol:1495).
+/// port of UniPoolPairLiquidate._previewCharge (UniPoolPairLiquidate.sol:1418).
 fn preview_charge(
     p: &mut SideProjection,
     reserve: U256,
@@ -1617,7 +1617,7 @@ fn preview_charge(
 /// The commit's dead-interest charge off a side projection: the senior dead slice, capped at the
 /// senior growth it still holds.
 ///
-/// port of UniPoolPairLiquidate._projectedCharge (UniPoolPairLiquidate.sol:1523).
+/// port of UniPoolPairLiquidate._projectedCharge (UniPoolPairLiquidate.sol:1445).
 fn projected_charge(
     p: &SideProjection,
     debt_before: U256,
@@ -1647,7 +1647,7 @@ fn projected_charge(
 /// The share and dust legs of `_previewWriteDown`: the junior loss applied to the projection; the
 /// reserve capped at the post-loss claim.
 ///
-/// port of UniPoolPairLiquidate._projectJuniorLoss (UniPoolPairLiquidate.sol:1545).
+/// port of UniPoolPairLiquidate._projectJuniorLoss (UniPoolPairLiquidate.sol:1467).
 fn project_junior_loss(p: &mut SideProjection, pricing_reserve: U256, loss: U256) -> Result<U256> {
     let (absorbed, dust, fraction, capped) = junior_loss(
         p.reserve_shares,
@@ -1667,7 +1667,7 @@ fn project_junior_loss(p: &mut SideProjection, pricing_reserve: U256, loss: U256
 /// Folds one side's walk into `result`: the totals, the borrowed reserve clamped at zero, the
 /// collateral reserve credited (checked), the tick and position counts.
 ///
-/// port of UniPoolPairLiquidate._updateStateAndResult (UniPoolPairLiquidate.sol:1748).
+/// port of UniPoolPairLiquidate._updateStateAndResult (UniPoolPairLiquidate.sol:1648).
 fn update_state_and_result(
     is_token0: bool,
     liquidated_ticks: U256,
@@ -1708,7 +1708,7 @@ fn update_state_and_result(
 /// Accumulates one tick's effects once the gate admits it (the view twin of
 /// `_processTickLiquidation`); a refused tick adds nothing.
 ///
-/// port of UniPoolPairLiquidate._computeTickLiquidation (UniPoolPairLiquidate.sol:1785).
+/// port of UniPoolPairLiquidate._computeTickLiquidation (UniPoolPairLiquidate.sol:1684).
 fn compute_tick_liquidation(
     tick_data: &TickData,
     gate: &mut GateContext,
@@ -1737,7 +1737,7 @@ fn compute_tick_liquidation(
 /// surviving unpaid interest still carries, never above what it holds. The pot's decrement (a
 /// `uint128`).
 ///
-/// port of UniPoolPairLiquidate._settleTickLedger (UniPoolPairLiquidate.sol:1855).
+/// port of UniPoolPairLiquidate._settleTickLedger (UniPoolPairLiquidate.sol:1751).
 fn settle_tick_ledger(tick_scaled_debt: U256, effects: &mut LiquidationEffects) -> Result<U256> {
     let scaled_borrow_after = fp::zero_floor_sub(effects.scaled_borrow, tick_scaled_debt);
     effects.scaled_borrow = scaled_borrow_after;

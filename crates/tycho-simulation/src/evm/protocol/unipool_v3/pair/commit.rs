@@ -15,7 +15,7 @@ impl Call<'_> {
     /// curve leg, the protocol fee to the in side's pot, then both curve legs, at the fee rate
     /// `_swap` resolved.
     ///
-    /// port of UniPoolPairSwap._applyFeesAndResidual (UniPoolPairSwap.sol:538).
+    /// port of UniPoolPairSwap._applyFeesAndResidual (UniPoolPairSwap.sol:540).
     pub(super) fn apply_fees_and_residual(
         &mut self,
         is_token0_out: bool,
@@ -69,7 +69,7 @@ impl Call<'_> {
     /// `reserve_in_delta` unless the fee-to-dust path withholds it), asserts the fold domain,
     /// mirrors the shares and runs the gated repeg.
     ///
-    /// port of UniPoolPairSwap._commitInLeg (UniPoolPairSwap.sol:606).
+    /// port of UniPoolPairSwap._commitInLeg (UniPoolPairSwap.sol:607).
     #[expect(clippy::too_many_arguments, reason = "the source's parameters")]
     fn commit_in_leg(
         &mut self,
@@ -105,7 +105,7 @@ impl Call<'_> {
     /// Runs the guarded repeg and requires a priceable commit for a curve leg (the heal-only bar
     /// for a zero-residual one), then walks the consumed anchor out to `walkEnd`.
     ///
-    /// port of UniPoolPairSwap._tweakPriceGated (UniPoolPairSwap.sol:649).
+    /// port of UniPoolPairSwap._tweakPriceGated (UniPoolPairSwap.sol:644).
     fn tweak_price_gated(
         &mut self,
         is_token0_out: bool,
@@ -131,7 +131,7 @@ impl Call<'_> {
     /// where the anchored curve leg stopped, when that lies outside both the anchor and the
     /// committed spot.
     ///
-    /// port of UniPoolPairSwap._advanceAnchorToWalkEnd (UniPoolPairSwap.sol:675).
+    /// port of UniPoolPairSwap._advanceAnchorToWalkEnd (UniPoolPairSwap.sol:670).
     fn advance_anchor_to_walk_end(&mut self, is_token0_out: bool, walk_end: U256) -> Result<()> {
         let anchor = if is_token0_out { self.s.pair.price_sell } else { self.s.pair.price_buy };
         // (uint256 spot,) = PriceEma.spotWadAndD(s, false): the committed spot
@@ -151,7 +151,7 @@ impl Call<'_> {
     /// Folds both reserve deltas into the share ledger: `delta_in` credited to `token_in`,
     /// `delta_out` debited from `token_out` (both `uint128`).
     ///
-    /// port of UniPoolPairSwap._mirrorSwapShares (UniPoolPairSwap.sol:694).
+    /// port of UniPoolPairSwap._mirrorSwapShares (UniPoolPairSwap.sol:687).
     fn mirror_swap_shares(
         &mut self,
         token_in: Side,

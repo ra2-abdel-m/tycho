@@ -8,12 +8,12 @@ use super::{
     Result, Revert, TickGrid, U256,
 };
 
-/// `TickMath.MAX_PRICE` (TickMath.sol:36), the highest price of every grid.
+/// `TickMath.MAX_PRICE` (TickMath.sol:33), the highest price of every grid.
 const MAX_PRICE: U256 = ruint::uint!(
     57815022151131386756303782211187007940748075867886491464141064982387492939866_U256
 );
 
-/// `TickMath.PRICE_DIVISOR` (TickMath.sol:33), `FixedPointMathLib.WAD`: the assembly's literal
+/// `TickMath.PRICE_DIVISOR` (TickMath.sol:30), `FixedPointMathLib.WAD`: the assembly's literal
 /// `1000000000000000000`.
 const PRICE_DIVISOR: U256 = fixedpoint::WAD;
 
@@ -22,7 +22,7 @@ const INT24_MIN: i64 = -(1 << 23);
 const INT24_MAX: i64 = (1 << 23) - 1;
 
 /// The int256 word of an `int24` (any `i32`): its two's complement sign-extended to 256 bits, as
-/// Solidity widens an `int24` to `int256` (`tick * lnBase`, TickMath.sol:188) and as the EVM holds
+/// Solidity widens an `int24` to `int256` (`tick * lnBase`, TickMath.sol:185) and as the EVM holds
 /// an int24 on the stack.
 fn int256(t: i32) -> U256 {
     let magnitude = U256::from(t.unsigned_abs());
@@ -60,7 +60,7 @@ fn low24(w: U256) -> i32 {
 
 /// The grid's lowest price, `PRICE_DIVISOR / lnBase` (the assembly's `div`: 0 for `lnBase` 0).
 ///
-/// port of TickMath._minPrice (TickMath.sol:156): `div(1000000000000000000, and(grid,
+/// port of TickMath._minPrice (TickMath.sol:153): `div(1000000000000000000, and(grid,
 /// 0xffffffffffffffff))`.
 fn min_price(grid: TickGrid) -> U256 {
     evm::div(PRICE_DIVISOR, U256::from(grid.ln_base))
@@ -68,7 +68,7 @@ fn min_price(grid: TickGrid) -> U256 {
 
 /// `e^(tick·lnBase)` (WAD), `tick` an int24.
 ///
-/// port of TickMath._calcPriceAtTick (TickMath.sol:177).
+/// port of TickMath._calcPriceAtTick (TickMath.sol:174).
 pub(in crate::evm::protocol::unipool_v3) fn price_at_tick(
     tick: i32,
     grid: TickGrid,
@@ -88,7 +88,7 @@ pub(in crate::evm::protocol::unipool_v3) fn price_at_tick(
 /// The tick of a price, `ln(price)/lnBase` rounded down (`TickMath.Rounding.Down`), within
 /// `[minTick, maxTick]`.
 ///
-/// port of TickMath._calcTickAtPrice (TickMath.sol:196).
+/// port of TickMath._calcTickAtPrice (TickMath.sol:193).
 pub(super) fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
     // lnBase (bits 0-63), minTick (bits 64-87), maxTick (bits 88-111); minPrice := div(1e18,
     // lnBase)
@@ -147,7 +147,7 @@ pub(super) fn tick_at_price(price: U256, grid: TickGrid) -> Result<i32> {
 /// `e^(tick·lnBase)`, unchecked against the grid's bounds: `tick` an int24 widened to int256,
 /// `lnBase` its word.
 ///
-/// port of TickMath._expAt (TickMath.sol:267).
+/// port of TickMath._expAt (TickMath.sol:264).
 fn exp_at(tick: i32, ln_base: U256) -> Result<U256> {
     // price_ = uint256(FixedPointMathLib.expWad(tick * lnBase)): a checked int256 product
     fixedpoint::exp_wad(fixedpoint::smul(int256(tick), ln_base)?)
@@ -156,9 +156,9 @@ fn exp_at(tick: i32, ln_base: U256) -> Result<U256> {
 /// The tick of a liquidation price on a loan side whose interest multiplier is
 /// `interest_multiplier`: `maxTick` above `MAX_PRICE·RAY/M`, `minTick − 1` below the grid's lowest
 /// price once scaled back by `M`, else `TickMath`'s tick of `price·M/RAY` (rounded up when
-/// `round_up`). `yield_accumulator` is unused, as on chain (UniPoolPairTicks.sol:96).
+/// `round_up`). `yield_accumulator` is unused, as on chain (UniPoolPairTicks.sol:91).
 ///
-/// port of UniPoolPairTicks._calcTickAtPrice (UniPoolPairTicks.sol:89).
+/// port of UniPoolPairTicks._calcTickAtPrice (UniPoolPairTicks.sol:84).
 pub(super) fn tick_at_price_adjusted(
     price: U256,
     interest_multiplier: U256,

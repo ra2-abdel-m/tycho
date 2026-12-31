@@ -14,7 +14,7 @@ impl Call<'_> {
     /// banked dust, the reserve's remnant carried as dust when the debit burns every reserve share.
     /// Every check runs before the writes.
     ///
-    /// port of UniPoolPairState._debitReserveOutflow (UniPoolPairState.sol:75).
+    /// port of UniPoolPairState._debitReserveOutflow (UniPoolPairState.sol:72).
     pub(super) fn debit_reserve_outflow(&mut self, side: Side, amount: U256) -> Result<()> {
         let t = self.token(side);
         let reserve_shares = t.reserve_shares;
@@ -46,7 +46,7 @@ impl Call<'_> {
     /// Raises the side's realized protocol fee pot by `fee` (a `uint128`); a pot past `uint128` is
     /// held at the cap and the excess taken off the uncashed interest cut.
     ///
-    /// port of UniPoolPairState._creditProtocolFee (UniPoolPairState.sol:115).
+    /// port of UniPoolPairState._creditProtocolFee (UniPoolPairState.sol:112).
     pub(super) fn credit_protocol_fee(&mut self, side: Side, fee: U256) -> Result<()> {
         let t = self.s.token_mut(side);
         // uint256 pot = uint256(token.protocolFeesAccumulated) + fee
@@ -74,7 +74,7 @@ impl Call<'_> {
 
     /// [`Call::collateral_fold_within_domain`] on the given pricing reserves.
     ///
-    /// port of UniPoolPairUtils._collateralFoldWithinDomainAt (UniPoolPairUtils.sol:240).
+    /// port of UniPoolPairUtils._collateralFoldWithinDomainAt (UniPoolPairUtils.sol:239).
     pub(super) fn collateral_fold_within_domain_at(
         &self,
         price_scale: U256,

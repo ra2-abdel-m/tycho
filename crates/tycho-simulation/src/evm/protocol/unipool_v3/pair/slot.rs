@@ -50,7 +50,7 @@ impl ExecBucket {
     /// members' norm, rounded down (lent: per `orderNormShares`, which a landed lent fill keeps
     /// nonzero; non-lent: per the plain norm `orderFixedNorm`, 0 when it or the proceeds are).
     ///
-    /// port of UniPoolPairSlot._advance (UniPoolPairSlot.sol:144).
+    /// port of UniPoolPairSlot._advance (UniPoolPairSlot.sol:134).
     fn advance(&self, kept_proceeds: U256, is_lent: bool) -> Result<U256> {
         if is_lent {
             return fixedpoint::full_mul_div(kept_proceeds, ACC_SCALE, self.order_norm_shares);
@@ -77,7 +77,7 @@ impl ExecBucket {
     /// The slot's norm on its leg: `orderNormShares` lent, `orderFixedNorm` (plus `potNorm` when
     /// `has_pot`) non-lent.
     ///
-    /// port of UniPoolPairSlot._liveNorm (UniPoolPairSlot.sol:271).
+    /// port of UniPoolPairSlot._liveNorm (UniPoolPairSlot.sol:261).
     pub(super) fn live_norm(&self, is_lent: bool, has_pot: bool) -> Result<U256> {
         if is_lent {
             return Ok(self.order_norm_shares);
@@ -91,7 +91,7 @@ impl ExecBucket {
 
     /// Asserts the slot's custody word is untagged (not parked).
     ///
-    /// port of UniPoolPairSlot._assertLiveSlot (UniPoolPairSlot.sol:341).
+    /// port of UniPoolPairSlot._assertLiveSlot (UniPoolPairSlot.sol:331).
     pub(super) fn assert_live_slot(&self) -> Result<()> {
         assert_live(self.filled_yield_value)
     }
@@ -99,7 +99,7 @@ impl ExecBucket {
     /// Books a fill that leaves its slot at its version: custody, pot and accumulator move in
     /// place.
     ///
-    /// port of UniPoolPairSlot._bookFill (UniPoolPairSlot.sol:170).
+    /// port of UniPoolPairSlot._bookFill (UniPoolPairSlot.sol:160).
     pub(super) fn book_fill(
         &mut self,
         kept_proceeds: U256,
@@ -119,7 +119,7 @@ impl ExecBucket {
 
     /// Writes a FRESH slot's custody, its pot norm less `custody_debit`, over its unwritten word.
     ///
-    /// port of UniPoolPairSlot._writeFreshCustody (UniPoolPairSlot.sol:182).
+    /// port of UniPoolPairSlot._writeFreshCustody (UniPoolPairSlot.sol:172).
     pub(super) fn write_fresh_custody(&mut self, custody_debit: U256) -> Result<()> {
         crate::evm::protocol::unipool_v3::gas::fresh_custody(self, custody_debit);
         crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.partials);
@@ -130,7 +130,7 @@ impl ExecBucket {
 
     /// Registers a pot booking's custody on the slot.
     ///
-    /// port of UniPoolPairSlot._joinPot (UniPoolPairSlot.sol:295).
+    /// port of UniPoolPairSlot._joinPot (UniPoolPairSlot.sol:285).
     pub(super) fn join_pot(&mut self, custody: U256) -> Result<()> {
         crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.joins);
         assert_live(self.filled_yield_value)?;
@@ -140,7 +140,7 @@ impl ExecBucket {
 
     /// Zeroes a drained slot's stale accumulator and plain norm as a FRESH pot booking reopens it.
     ///
-    /// port of UniPoolPairSlot._clearDrained (UniPoolPairSlot.sol:303).
+    /// port of UniPoolPairSlot._clearDrained (UniPoolPairSlot.sol:293).
     pub(super) fn clear_drained(&mut self) {
         self.yield_fill_acc = U256::ZERO;
         self.order_fixed_norm = U256::ZERO;
@@ -148,7 +148,7 @@ impl ExecBucket {
 
     /// Floors a rescaled slot's norms by [`SCALE_STEP`].
     ///
-    /// port of UniPoolPairSlot._rescaleNorms (UniPoolPairSlot.sol:349).
+    /// port of UniPoolPairSlot._rescaleNorms (UniPoolPairSlot.sol:339).
     pub(super) fn rescale_norms(&mut self, is_lent: bool) -> Result<()> {
         assert_live(self.filled_yield_value)?;
         if is_lent {
@@ -172,7 +172,7 @@ impl ExecBucket {
 /// the source writes to the slot itself is at a version no swap reads again; its live-slot assert
 /// and the checked pot and accumulator it parks are kept.
 ///
-/// port of UniPoolPairSlot._close (UniPoolPairSlot.sol:194).
+/// port of UniPoolPairSlot._close (UniPoolPairSlot.sol:184).
 pub(super) fn close(
     input_side: &mut Token,
     output_side: &mut Token,
@@ -201,7 +201,7 @@ pub(super) fn close(
 /// `input_side.orderBalance`, its accumulator advanced and its pot residue off
 /// `output_side.fillClaimsOwed` (a FRESH slot: its custody is its pot norm, nothing else to book).
 ///
-/// port of UniPoolPairSlot._drain (UniPoolPairSlot.sol:243).
+/// port of UniPoolPairSlot._drain (UniPoolPairSlot.sol:233).
 pub(super) fn drain(
     input_side: &mut Token,
     output_side: &mut Token,

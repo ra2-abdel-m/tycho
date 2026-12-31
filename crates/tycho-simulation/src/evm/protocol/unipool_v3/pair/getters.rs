@@ -12,7 +12,7 @@ impl Call<'_> {
     /// stored one at `elapsed` 0, `MAX_INTEREST_MULTIPLIER` once saturated, else compounded at the
     /// side's utilization rate (gross borrowed over the side cap rounded down).
     ///
-    /// port of UniPoolPairGetters._previewInterestMultiplierElapsed (UniPoolPairGetters.sol:87),
+    /// port of UniPoolPairGetters._previewInterestMultiplierElapsed (UniPoolPairGetters.sol:86),
     /// whose `bool isToken0` is the side.
     pub(super) fn preview_interest_multiplier_elapsed(
         &self,

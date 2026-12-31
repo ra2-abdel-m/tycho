@@ -9,7 +9,7 @@ use super::{
     Call, Result, U256,
 };
 
-/// `UniPoolPairRamp.CHECKPOINT_UNSOLVED` (UniPoolPairRamp.sol:39): the `invariantDGamma` bit that
+/// `UniPoolPairRamp.CHECKPOINT_UNSOLVED` (UniPoolPairRamp.sol:33): the `invariantDGamma` bit that
 /// flags `invariantD` as not a solve of the committed reserves.
 const CHECKPOINT_UNSOLVED: u64 = 1 << 63;
 
@@ -25,7 +25,7 @@ fn interpolate(initial: U256, future: U256, elapsed: U256, total_time: U256) -> 
 impl Call<'_> {
     /// The `(ann, gamma)` at `block.timestamp`, linearly interpolated mid-ramp.
     ///
-    /// port of UniPoolPairRamp._currentAGamma (UniPoolPairRamp.sol:45).
+    /// port of UniPoolPairRamp._currentAGamma (UniPoolPairRamp.sol:39).
     pub(in crate::evm::protocol::unipool_v3) fn current_a_gamma(&self) -> Result<(U256, U256)> {
         let p = &self.s.pair;
         let (future_ann, future_gamma) = (word(p.future_ann), word(p.future_gamma));
@@ -43,7 +43,7 @@ impl Call<'_> {
     /// The current `(ann, gamma, D)`: the checkpoint while its stamp matches (or it is zero), else
     /// a re-solve of the committed reserves, else (drained or degenerate) the checkpoint kept.
     ///
-    /// port of UniPoolPairRamp.currentAGammaAndD (UniPoolPairRamp.sol:72).
+    /// port of UniPoolPairRamp.currentAGammaAndD (UniPoolPairRamp.sol:65).
     pub(in crate::evm::protocol::unipool_v3) fn current_a_gamma_and_d(
         &self,
     ) -> Result<(U256, U256, U256)> {
@@ -70,7 +70,7 @@ impl Call<'_> {
 
     /// `s.invariantD` when its stamp is `(ann, gamma)` unflagged, else zero.
     ///
-    /// port of UniPoolPairRamp._solvedCheckpoint (UniPoolPairRamp.sol:147).
+    /// port of UniPoolPairRamp._solvedCheckpoint (UniPoolPairRamp.sol:151).
     pub(super) fn solved_checkpoint(&self, ann: U256, gamma: U256) -> U256 {
         let p = &self.s.pair;
         if ann == word(p.invariant_d_ann) && gamma == word(p.invariant_d_gamma) {
@@ -82,7 +82,7 @@ impl Call<'_> {
 
     /// Writes `invariantD` and stamps it with the `(ann, gamma)` it was solved under.
     ///
-    /// port of UniPoolPairRamp._checkpointD (UniPoolPairRamp.sol:119).
+    /// port of UniPoolPairRamp._checkpointD (UniPoolPairRamp.sol:124).
     pub(super) fn checkpoint_d(&mut self, d: U256, ann: U256, gamma: U256) -> Result<()> {
         self.s.pair.invariant_d = d;
         self.s.pair.invariant_d_ann = fp::to_uint64(ann)?;
@@ -90,14 +90,14 @@ impl Call<'_> {
         Ok(())
     }
 
-    /// port of UniPoolPairRamp._markCheckpointUnsolved (UniPoolPairRamp.sol:138).
+    /// port of UniPoolPairRamp._markCheckpointUnsolved (UniPoolPairRamp.sol:142).
     pub(super) fn mark_checkpoint_unsolved(&mut self) {
         self.s.pair.invariant_d_gamma |= CHECKPOINT_UNSOLVED;
     }
 
     /// Clears the ramp's re-baseline debt (`futureAGammaTime`) once the ramp ended.
     ///
-    /// port of UniPoolPairRamp._dischargeRampDebt (UniPoolPairRamp.sol:157).
+    /// port of UniPoolPairRamp._dischargeRampDebt (UniPoolPairRamp.sol:161).
     pub(super) fn discharge_ramp_debt(&mut self) {
         if self.now >= self.s.pair.future_a_gamma_time {
             self.s.pair.future_a_gamma_time = 0;

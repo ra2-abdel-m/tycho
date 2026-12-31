@@ -115,7 +115,7 @@ impl State {
     }
 }
 
-/// The pair's own scalars of `IUniPoolPairCore.Storage` (IUniPoolPairCore.sol:168).
+/// The pair's own scalars of `IUniPoolPairCore.Storage` (IUniPoolPairCore.sol:92).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub(in crate::evm::protocol::unipool_v3) struct Pair {
     pub(in crate::evm::protocol::unipool_v3) maker_fee_lent_pips: u32, // uint24
@@ -182,7 +182,7 @@ pub(in crate::evm::protocol::unipool_v3) struct TickGrid {
     pub(in crate::evm::protocol::unipool_v3) max_tick: i32, // int24
 }
 
-/// The scalars of one `TokenStorage` (UniPoolTypes.sol:106), and the pair's balance of the token.
+/// The scalars of one `TokenStorage` (UniPoolTypes.sol:61), and the pair's balance of the token.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub(in crate::evm::protocol::unipool_v3) struct Token {
     pub(in crate::evm::protocol::unipool_v3) token_address: Address,
@@ -249,7 +249,7 @@ pub(in crate::evm::protocol::unipool_v3) struct SubBucket {
     pub(in crate::evm::protocol::unipool_v3) bucket: ExecBucket,
 }
 
-/// `UniPoolTypes.ExecBucket` (UniPoolTypes.sol:282), as stored.
+/// `UniPoolTypes.ExecBucket` (UniPoolTypes.sol:181), as stored.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub(in crate::evm::protocol::unipool_v3) struct ExecBucket {
     pub(in crate::evm::protocol::unipool_v3) order_norm_shares: U256,
@@ -267,7 +267,7 @@ pub(in crate::evm::protocol::unipool_v3) struct ExecBucket {
     pub(in crate::evm::protocol::unipool_v3) yield_fill_acc: U256,
 }
 
-/// `UniPoolPairExecVersions.MAX_VERSION` (UniPoolPairExecVersions.sol:16).
+/// `UniPoolPairExecVersions.MAX_VERSION` (UniPoolPairExecVersions.sol:12).
 const MAX_VERSION: u64 = (1 << 60) - 1;
 
 impl ExecGrid {
@@ -311,7 +311,7 @@ impl ExecGrid {
 
     /// Moves the orders of `tick` to their next version, whose bucket no one wrote yet.
     ///
-    /// port of UniPoolPairExecVersions._bump (UniPoolPairExecVersions.sol:32).
+    /// port of UniPoolPairExecVersions._bump (UniPoolPairExecVersions.sol:28).
     pub(super) fn bump(&mut self, tick: i32, is_lent: bool) -> Result<()> {
         let sub = self.sub_mut(tick, is_lent);
         if sub.version >= MAX_VERSION {
@@ -339,7 +339,7 @@ pub(in crate::evm::protocol::unipool_v3) struct LoanTick {
     pub(in crate::evm::protocol::unipool_v3) data: TickData,
 }
 
-/// `UniPoolTypes.TickData` (UniPoolTypes.sol:224).
+/// `UniPoolTypes.TickData` (UniPoolTypes.sol:158).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub(in crate::evm::protocol::unipool_v3) struct TickData {
     pub(in crate::evm::protocol::unipool_v3) loans: u64,
@@ -381,7 +381,7 @@ pub(in crate::evm::protocol::unipool_v3) struct CellAt {
     pub(in crate::evm::protocol::unipool_v3) cell: FlipCell,
 }
 
-/// `UniPoolTypes.FlipCell` (UniPoolTypes.sol:303).
+/// `UniPoolTypes.FlipCell` (UniPoolTypes.sol:202).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub(in crate::evm::protocol::unipool_v3) struct FlipCell {
     pub(in crate::evm::protocol::unipool_v3) idle0: U256, // uint128
@@ -392,7 +392,7 @@ pub(in crate::evm::protocol::unipool_v3) struct FlipCell {
 /// calls of the pair leave (a loan taken, a flash loan out) are not here: a route makes none.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub(in crate::evm::protocol::unipool_v3) struct TxScratch {
-    /// The last solve of the curve (UniPoolPairPriceEma.sol:63-70).
+    /// The last solve of the curve (UniPoolPairPriceEma.sol:49-56).
     pub(in crate::evm::protocol::unipool_v3) spot_cache: Option<SpotCache>,
     /// The sides whose due loans the last swap left unliquidated
     /// (`UniPoolPairUtils.PARKED_TSLOT`).

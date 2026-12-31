@@ -11,10 +11,10 @@ use super::{
 
 /// `UniPoolPairState.MAX_INTEREST_RATE_RAY` (UniPoolPairState.sol:30):
 /// `UniPoolFactoryConstants.MAX_INTEREST_RATE_BPS · BPS_TO_RAY` = 100 000 · 1e23 = 1e28
-/// (UniPoolFactoryConstants.sol:59, UniPoolConstants.sol:15).
+/// (UniPoolFactoryConstants.sol:39, UniPoolConstants.sol:13).
 const MAX_INTEREST_RATE_RAY: U256 = uint!(10000000000000000000000000000_U256);
 
-/// `UniPoolPairState.MAX_INTEREST_MULTIPLIER` (UniPoolPairState.sol:34): `RAY · RAY` = 1e54, where
+/// `UniPoolPairState.MAX_INTEREST_MULTIPLIER` (UniPoolPairState.sol:33): `RAY · RAY` = 1e54, where
 /// compounding saturates.
 pub(super) const MAX_INTEREST_MULTIPLIER: U256 =
     uint!(1000000000000000000000000000000000000000000000000000000_U256);
@@ -22,7 +22,7 @@ pub(super) const MAX_INTEREST_MULTIPLIER: U256 =
 /// The utilization rate in RAY, capped at [`MAX_INTEREST_RATE_RAY`]: the base rate, plus the rate
 /// at optimum scaled by usage up to the kink, plus the add-on rate past it, each leg rounded up.
 ///
-/// port of UniPoolPairState._calcInterestRate (UniPoolPairState.sol:618).
+/// port of UniPoolPairState._calcInterestRate (UniPoolPairState.sol:593).
 fn calc_interest_rate(gross_borrowed: U256, max_borrowable: U256, t: &Token) -> Result<U256> {
     if max_borrowable.is_zero() {
         // the theoretical rate is infinite: cap
@@ -60,7 +60,7 @@ fn calc_interest_rate(gross_borrowed: U256, max_borrowable: U256, t: &Token) -> 
 /// days)/RAY`, both steps rounded up and capped. `total_borrowed` is the Solidity `uint128`
 /// parameter.
 ///
-/// port of UniPoolPairState._calcInterestMultiplier (UniPoolPairState.sol:659).
+/// port of UniPoolPairState._calcInterestMultiplier (UniPoolPairState.sol:632).
 pub(super) fn calc_interest_multiplier(
     elapsed: U256,
     total_borrowed: U256,
@@ -90,5 +90,5 @@ pub(super) fn calc_interest_multiplier(
     Ok(fp::min(multiplier, MAX_INTEREST_MULTIPLIER))
 }
 
-/// The literal `365 days` = 31 536 000 seconds (UniPoolPairState.sol:677).
+/// The literal `365 days` = 31 536 000 seconds (UniPoolPairState.sol:650).
 const SECONDS_PER_YEAR: U256 = uint!(31536000_U256);

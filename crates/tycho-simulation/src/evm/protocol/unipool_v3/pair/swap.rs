@@ -11,7 +11,7 @@ use super::{
     Call, Result, Revert, Side, State, U256,
 };
 
-/// `UniPoolPairConstants.PAUSE_SWAP` (UniPoolPairConstants.sol:74).
+/// `UniPoolPairConstants.PAUSE_SWAP` (UniPoolPairConstants.sol:58).
 const PAUSE_SWAP: u64 = 1;
 
 /// What an accepted swap returns.
@@ -26,7 +26,7 @@ impl State {
     /// The pair's swap of `amount_in` (a `uint128`) at `now`, which is never before the pair's last
     /// write. Any hint gives the same result.
     ///
-    /// port of UniPoolPairSwap.swapWithHint (UniPoolPairSwap.sol:84).
+    /// port of UniPoolPairSwap.swapWithHint (UniPoolPairSwap.sol:82).
     ///
     /// # Errors
     ///
@@ -46,7 +46,7 @@ impl State {
 }
 
 impl Call<'_> {
-    /// port of UniPoolPairUtils._requireNotPaused (UniPoolPairUtils.sol:73), for the swap's flag.
+    /// port of UniPoolPairUtils._requireNotPaused (UniPoolPairUtils.sol:71), for the swap's flag.
     pub(in crate::evm::protocol::unipool_v3) fn require_not_paused(&self) -> Result<()> {
         if self.s.pair.paused_mask & PAUSE_SWAP != 0 {
             return Err(Revert::UniPoolPairPaused(PAUSE_SWAP));
@@ -54,7 +54,7 @@ impl Call<'_> {
         Ok(())
     }
 
-    /// port of UniPoolPairSwap._swap (UniPoolPairSwap.sol:102).
+    /// port of UniPoolPairSwap._swap (UniPoolPairSwap.sol:100).
     fn swap(&mut self, is_token0_out: bool, amount_in: U256) -> Result<U256> {
         if amount_in.is_zero() {
             return Err(Revert::UniPoolPairInvalidAmount);

@@ -9,17 +9,17 @@ use super::{
 };
 
 /// `type(int24).max`: a side's `lowestTick` while it has no loan (UniPoolPairState._hasLoans,
-/// UniPoolPairState.sol:720), and `_findLowestTick`'s answer when no tick is populated (:709).
+/// UniPoolPairState.sol:692), and `_findLowestTick`'s answer when no tick is populated (:681).
 pub(super) const INT24_MAX: i32 = (1 << 23) - 1;
 
 /// `type(int24).min`: the lending tick of a side not priced (UniPoolPairPriceEma._lendingTicks,
-/// UniPoolPairPriceEma.sol:835).
+/// UniPoolPairPriceEma.sol:813).
 pub(super) const INT24_MIN: i32 = -(1 << 23);
 
 /// The loan's lending price (WAD), the borrower-favoring pick of a band anchor against the live
 /// spot: its WAD reciprocal rounded up for a token0 loan (`2^256 − 1` on a zero pick).
 ///
-/// port of UniPoolPairPriceEma._lendingPriceCore (UniPoolPairPriceEma.sol:207).
+/// port of UniPoolPairPriceEma._lendingPriceCore (UniPoolPairPriceEma.sol:182).
 fn lending_price_core(
     live_spot: U256,
     price_buy: U256,
@@ -39,7 +39,7 @@ fn lending_price_core(
 /// One side's lending tick: the tick of its borrower-favoring lending price (the band alone unless
 /// `Priced`), net of its interest multiplier, rounded down.
 ///
-/// port of UniPoolPairPriceEma._lendingTick (UniPoolPairPriceEma.sol:854).
+/// port of UniPoolPairPriceEma._lendingTick (UniPoolPairPriceEma.sol:832).
 fn lending_tick(
     is_token0: bool,
     status: Priceability,
@@ -61,7 +61,7 @@ impl Call<'_> {
     /// prices each requested side's lending tick off that solve: `(status, tick0, tick1)`. A zero
     /// multiplier skips its side.
     ///
-    /// port of UniPoolPairPriceEma.cacheCommittedLendingTicks (UniPoolPairPriceEma.sol:519).
+    /// port of UniPoolPairPriceEma.cacheCommittedLendingTicks (UniPoolPairPriceEma.sol:533).
     pub(super) fn cache_committed_lending_ticks(
         &mut self,
         multiplier0: U256,
@@ -78,7 +78,7 @@ impl Call<'_> {
     /// off one raw solve served from the spot cache when it holds that state: `(status, tick0,
     /// tick1, solve)`, the solve's key set only when it ran cold.
     ///
-    /// port of UniPoolPairPriceEma.lendingTicks (UniPoolPairPriceEma.sol:544).
+    /// port of UniPoolPairPriceEma.lendingTicks (UniPoolPairPriceEma.sol:555).
     pub(super) fn lending_ticks(
         &self,
         reserve0: U256,
@@ -97,7 +97,7 @@ impl Call<'_> {
     /// Each requested side's lending tick off a solve's classification, at the band `updateState`
     /// leaves at this block: [`INT24_MIN`] for a skipped side, both on `OutOfRatio`.
     ///
-    /// port of UniPoolPairPriceEma._lendingTicks (UniPoolPairPriceEma.sol:828).
+    /// port of UniPoolPairPriceEma._lendingTicks (UniPoolPairPriceEma.sol:806).
     fn lending_ticks_of(
         &self,
         status: Priceability,

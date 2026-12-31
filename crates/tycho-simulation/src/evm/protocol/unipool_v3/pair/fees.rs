@@ -9,7 +9,7 @@ use super::{
     Call, Result, Revert, U256,
 };
 
-/// `FeeParams` (UniPoolTypes.sol:462): a pair's swap-fee parameters.
+/// `FeeParams` (UniPoolTypes.sol:332): a pair's swap-fee parameters.
 #[derive(Clone, Copy, Debug, Default)]
 struct FeeParams {
     /// `lpSwapFeePips` (uint24): the LP fee at perfect balance, or the static LP fee.
@@ -36,7 +36,7 @@ struct FeeParams {
 /// The LP rate (static or dynamic) plus the OUT side's utilization surcharge plus the protocol fee,
 /// checked below `PIPS`. `i` is the input coin (a `uint256` in the source).
 ///
-/// port of UniPoolPairFees._totalSwapFeePips (UniPoolPairFees.sol:325).
+/// port of UniPoolPairFees._totalSwapFeePips (UniPoolPairFees.sol:308).
 fn total_swap_fee_pips(
     c: &curve::State,
     i: usize,
@@ -53,7 +53,7 @@ fn total_swap_fee_pips(
 /// The static LP fee (`swapFeeGamma` 0) or the Curve V2 dynamic rate at `amountIn` on the raw
 /// reserves.
 ///
-/// port of UniPoolPairFees._lpFeePips (UniPoolPairFees.sol:478).
+/// port of UniPoolPairFees._lpFeePips (UniPoolPairFees.sol:472).
 fn lp_fee_pips(c: &curve::State, i: usize, amount_in: U256, fees: &FeeParams) -> Result<U256> {
     crate::evm::protocol::unipool_v3::gas::dynamic_fee(fees.swap_fee_gamma);
     if fees.swap_fee_gamma == 0 {
@@ -72,7 +72,7 @@ fn lp_fee_pips(c: &curve::State, i: usize, amount_in: U256, fees: &FeeParams) ->
 /// The OUT side's surcharge over the swap's own drain: the ceiled mean of the ramp before the swap
 /// and after its drain bound.
 ///
-/// port of UniPoolPairFees._utilizationFeeOutPips (UniPoolPairFees.sol:498).
+/// port of UniPoolPairFees._utilizationFeeOutPips (UniPoolPairFees.sol:490).
 fn utilization_fee_out_pips(
     c: &curve::State,
     i: usize,
@@ -108,7 +108,7 @@ fn utilization_fee_out_pips(
 /// An upper bound on the OUT side's pricing reserve a swap of `amountIn` draws: the input at the
 /// consumed band anchor, rounded up; 2^256 − 1 for a token1-out swap on a zero `priceBuy`.
 ///
-/// port of UniPoolPairFees._drainBound (UniPoolPairFees.sol:528).
+/// port of UniPoolPairFees._drainBound (UniPoolPairFees.sol:518).
 fn drain_bound(c: &curve::State, i: usize, amount_in: U256, fees: &FeeParams) -> Result<U256> {
     if i == 1 {
         // (amountIn * curve.precision1).fullMulDivUp(fees.priceSell, WAD * curve.precision0)
@@ -125,14 +125,14 @@ fn drain_bound(c: &curve::State, i: usize, amount_in: U256, fees: &FeeParams) ->
 
 /// Whether the rate is amount-independent: no dynamic fee and no utilization surcharge.
 ///
-/// port of UniPoolPairFees._isStaticRate (UniPoolPairFees.sol:553).
+/// port of UniPoolPairFees._isStaticRate (UniPoolPairFees.sol:542).
 const fn is_static_rate(fees: &FeeParams) -> bool {
     fees.swap_fee_gamma == 0 && fees.utilization_fee_max_pips == 0
 }
 
 /// `ratePips` as a `uint24`, reverting `UniPoolPairFeeExceedsMax` unless it is below `PIPS`.
 ///
-/// port of UniPoolPairFees._checkedRate (UniPoolPairFees.sol:559).
+/// port of UniPoolPairFees._checkedRate (UniPoolPairFees.sol:548).
 fn checked_rate(rate_pips: U256) -> Result<u32> {
     if rate_pips >= PIPS {
         return Err(Revert::UniPoolPairFeeExceedsMax);
@@ -143,7 +143,7 @@ fn checked_rate(rate_pips: U256) -> Result<u32> {
 impl Call<'_> {
     /// The total fee rate a swap charges on its gross input, resolved once on the pre-swap state.
     ///
-    /// port of UniPoolPairFees.swapFeePips (UniPoolPairFees.sol:39) and its closure.
+    /// port of UniPoolPairFees.swapFeePips (UniPoolPairFees.sol:37) and its closure.
     pub(in crate::evm::protocol::unipool_v3) fn swap_fee_pips(
         &self,
         is_token0_out: bool,
@@ -166,8 +166,8 @@ impl Call<'_> {
     /// Whether a fresh solve of the committed pricing reserves succeeds (the solved checkpoint
     /// verified in place of a cold solve).
     ///
-    /// port of UniPoolPairFees.committedPriceable (UniPoolPairFees.sol:238) and _committedPriceable
-    /// (UniPoolPairFees.sol:576): the public twin only names the pair's storage.
+    /// port of UniPoolPairFees.committedPriceable (UniPoolPairFees.sol:226) and _committedPriceable
+    /// (UniPoolPairFees.sol:565): the public twin only names the pair's storage.
     pub(super) fn committed_priceable(&self) -> Result<bool> {
         let p = &self.s.pair;
         let [t0, t1] = &self.s.token;
@@ -194,7 +194,7 @@ impl Call<'_> {
     /// `tolBps` from the lagged anchor (`priceBuy` after a token0-out swap, `priceSell` otherwise),
     /// relative to the smaller of the two.
     ///
-    /// port of UniPoolPairFees._requireSpreadWithinTolerance (UniPoolPairFees.sol:262).
+    /// port of UniPoolPairFees._requireSpreadWithinTolerance (UniPoolPairFees.sol:248).
     pub(super) fn require_spread_within_tolerance(
         &self,
         is_token0_out: bool,
@@ -214,7 +214,7 @@ impl Call<'_> {
 
     /// The Curve V2 pricing state from storage, ramp-aware.
     ///
-    /// port of UniPoolPairFees._curveState (UniPoolPairFees.sol:340).
+    /// port of UniPoolPairFees._curveState (UniPoolPairFees.sol:337).
     pub(super) fn curve_state(&self) -> Result<curve::State> {
         let (ann, gamma, d) = self.current_a_gamma_and_d()?;
         let p = &self.s.pair;
@@ -233,7 +233,7 @@ impl Call<'_> {
 
     /// The pair's swap-fee parameters with the free reserves left zero.
     ///
-    /// port of UniPoolPairFees._staticFeeParams (UniPoolPairFees.sol:455).
+    /// port of UniPoolPairFees._staticFeeParams (UniPoolPairFees.sol:449).
     fn static_fee_params(&self) -> Result<FeeParams> {
         let p = &self.s.pair;
         let utilization_fee_max_pips = p.utilization_fee_max_pips;

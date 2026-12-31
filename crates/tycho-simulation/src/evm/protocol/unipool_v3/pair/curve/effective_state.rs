@@ -17,42 +17,42 @@ use super::{
     types::{Bracket, A_MULTIPLIER, MAX_A, MAX_D, MAX_GAMMA, MIN_A, MIN_D, MIN_GAMMA},
 };
 
-/// `BRACKET_LO_DIV` (UniPoolPairEffectiveState.sol:20).
+/// `BRACKET_LO_DIV` (UniPoolPairEffectiveState.sol:16).
 const BRACKET_LO_DIV: U256 = uint!(64_U256);
-/// `BRACKET_HI_MUL` (UniPoolPairEffectiveState.sol:22).
+/// `BRACKET_HI_MUL` (UniPoolPairEffectiveState.sol:18).
 const BRACKET_HI_MUL: U256 = uint!(4_U256);
-/// `BRACKET_FLOOR_NUM` (UniPoolPairEffectiveState.sol:24).
+/// `BRACKET_FLOOR_NUM` (UniPoolPairEffectiveState.sol:20).
 const BRACKET_FLOOR_NUM: U256 = uint!(3_U256);
-/// `MAX_BISECT` (UniPoolPairEffectiveState.sol:28).
+/// `MAX_BISECT` (UniPoolPairEffectiveState.sol:24).
 const MAX_BISECT: usize = 256;
-/// `PRICE_TOL_WAD`, 1e-12 (UniPoolPairEffectiveState.sol:30).
+/// `PRICE_TOL_WAD`, 1e-12 (UniPoolPairEffectiveState.sol:26).
 const PRICE_TOL_WAD: U256 = uint!(1000000_U256);
-/// `POSITIONING_TOL_WAD`, 1e-9 (UniPoolPairEffectiveState.sol:33).
+/// `POSITIONING_TOL_WAD`, 1e-9 (UniPoolPairEffectiveState.sol:28).
 const POSITIONING_TOL_WAD: U256 = uint!(1000000000_U256);
-/// `FAST_WALK_CAP` (UniPoolPairEffectiveState.sol:35).
+/// `FAST_WALK_CAP` (UniPoolPairEffectiveState.sol:30).
 const FAST_WALK_CAP: usize = 32;
-/// `FAST_BRACKET_CAP` (UniPoolPairEffectiveState.sol:37).
+/// `FAST_BRACKET_CAP` (UniPoolPairEffectiveState.sol:32).
 const FAST_BRACKET_CAP: usize = 32;
-/// `FAST_WALK_RETRY_CAP` (UniPoolPairEffectiveState.sol:40).
+/// `FAST_WALK_RETRY_CAP` (UniPoolPairEffectiveState.sol:34).
 const FAST_WALK_RETRY_CAP: usize = 64;
-/// `FAST_BACKOFF_CAP` (UniPoolPairEffectiveState.sol:43).
+/// `FAST_BACKOFF_CAP` (UniPoolPairEffectiveState.sol:36).
 const FAST_BACKOFF_CAP: usize = 64;
-/// `FAST_FALSI_CAP` (UniPoolPairEffectiveState.sol:45).
+/// `FAST_FALSI_CAP` (UniPoolPairEffectiveState.sol:38).
 const FAST_FALSI_CAP: usize = 64;
-/// `FAST_TOL_DIV`, 1e14 (UniPoolPairEffectiveState.sol:47).
+/// `FAST_TOL_DIV`, 1e14 (UniPoolPairEffectiveState.sol:40).
 const FAST_TOL_DIV: U256 = uint!(100000000000000_U256);
-/// `CANON_GUESS_TOL_DIV`, 1e10 (UniPoolPairEffectiveState.sol:49).
+/// `CANON_GUESS_TOL_DIV`, 1e10 (UniPoolPairEffectiveState.sol:42).
 const CANON_GUESS_TOL_DIV: U256 = uint!(10000000000_U256);
-/// `FAST_NUDGE_CAP` (UniPoolPairEffectiveState.sol:51).
+/// `FAST_NUDGE_CAP` (UniPoolPairEffectiveState.sol:44).
 const FAST_NUDGE_CAP: usize = 6;
-/// `CANON_SHIFT` (UniPoolPairEffectiveState.sol:614).
+/// `CANON_SHIFT` (UniPoolPairEffectiveState.sol:596).
 const CANON_SHIFT: usize = 28;
-/// `BRACKET_FLOOR_DEN * WAD` (UniPoolPairEffectiveState.sol:26, `BRACKET_FLOOR_DEN = 2`), folded by
+/// `BRACKET_FLOOR_DEN * WAD` (UniPoolPairEffectiveState.sol:22, `BRACKET_FLOOR_DEN = 2`), folded by
 /// the compiler.
 const BRACKET_FLOOR_DEN_WAD: U256 = uint!(2000000000000000000_U256);
 /// `4 * A_MULTIPLIER`, folded by the compiler.
 const FOUR_A_MUL: U256 = uint!(40000_U256);
-/// The nudge step's `1e9` (UniPoolPairEffectiveState.sol:359).
+/// The nudge step's `1e9` (UniPoolPairEffectiveState.sol:345).
 const BILLION: U256 = uint!(1000000000_U256);
 const FORTY_NINETY_SIX: U256 = uint!(4096_U256);
 const FIVE_TWELVE: U256 = uint!(512_U256);
@@ -62,7 +62,7 @@ const TWO_HUNDRED: U256 = uint!(200_U256);
 /// The effective reserves on the live D at `get_p = target_p`, clamped so the implied price is `>=
 /// target_p`; an unbracketed target is `ok == false`.
 ///
-/// port of UniPoolPairEffectiveState._tryReconstructForCredit (UniPoolPairEffectiveState.sol:62).
+/// port of UniPoolPairEffectiveState._tryReconstructForCredit (UniPoolPairEffectiveState.sol:54).
 pub(super) fn try_reconstruct_for_credit(
     ann: U256,
     gamma: U256,
@@ -74,7 +74,7 @@ pub(super) fn try_reconstruct_for_credit(
 
 /// [`try_reconstruct_for_credit`] clamped the other way (implied price `<= target_p`).
 ///
-/// port of UniPoolPairEffectiveState._tryReconstructForDebt (UniPoolPairEffectiveState.sol:79).
+/// port of UniPoolPairEffectiveState._tryReconstructForDebt (UniPoolPairEffectiveState.sol:70).
 pub(super) fn try_reconstruct_for_debt(
     ann: U256,
     gamma: U256,
@@ -86,7 +86,7 @@ pub(super) fn try_reconstruct_for_debt(
 
 /// [`bracket`]'s lower end alone, computed as `bracket` computes it: `(lo, y_lo, p_lo)`.
 ///
-/// port of UniPoolPairEffectiveState.bracketLo (UniPoolPairEffectiveState.sol:141).
+/// port of UniPoolPairEffectiveState.bracketLo (UniPoolPairEffectiveState.sol:130).
 pub(in crate::evm::protocol::unipool_v3::pair) fn bracket_lo(
     ann: U256,
     gamma: U256,
@@ -100,7 +100,7 @@ pub(in crate::evm::protocol::unipool_v3::pair) fn bracket_lo(
 
 /// [`bracket`]'s upper end alone, computed as `bracket` computes it: `(hi, y_hi, p_hi)`.
 ///
-/// port of UniPoolPairEffectiveState.bracketHi (UniPoolPairEffectiveState.sol:158).
+/// port of UniPoolPairEffectiveState.bracketHi (UniPoolPairEffectiveState.sol:147).
 pub(in crate::evm::protocol::unipool_v3::pair) fn bracket_hi(
     ann: U256,
     gamma: U256,
@@ -120,7 +120,7 @@ pub(in crate::evm::protocol::unipool_v3::pair) fn bracket_hi(
 /// [`bracket`] priced on the cold `get_y` the canonical bisection probes with: `(lo, hi, p_lo,
 /// p_hi)`.
 ///
-/// port of UniPoolPairEffectiveState._canonicalBracket (UniPoolPairEffectiveState.sol:184).
+/// port of UniPoolPairEffectiveState._canonicalBracket (UniPoolPairEffectiveState.sol:172).
 pub(super) fn canonical_bracket(
     ann: U256,
     gamma: U256,
@@ -141,7 +141,7 @@ pub(super) fn canonical_bracket(
 
 /// `try_get_y`'s balance floor `D·1e36/2/limMul` widened by 3/2.
 ///
-/// port of UniPoolPairEffectiveState._bracketFloor (UniPoolPairEffectiveState.sol:206):
+/// port of UniPoolPairEffectiveState._bracketFloor (UniPoolPairEffectiveState.sol:194):
 /// `d.fullMulDiv(BRACKET_FLOOR_NUM * (10 ** 36 / 2 / CryptoSwapMath._limMul(gamma)),
 /// BRACKET_FLOOR_DEN * WAD)`.
 pub(in crate::evm::protocol::unipool_v3::pair) fn bracket_floor(
@@ -156,7 +156,7 @@ pub(in crate::evm::protocol::unipool_v3::pair) fn bracket_floor(
 /// falsi, every 4th step a bisection), to `POSITIONING_TOL`. The weight subtractions underflow
 /// (`Panic(0x11)`) on an invalid bracket.
 ///
-/// port of UniPoolPairEffectiveState.solvePositioning (UniPoolPairEffectiveState.sol:219).
+/// port of UniPoolPairEffectiveState.solvePositioning (UniPoolPairEffectiveState.sol:206).
 pub(in crate::evm::protocol::unipool_v3::pair) fn solve_positioning(
     ann: U256,
     gamma: U256,
@@ -185,7 +185,7 @@ pub(in crate::evm::protocol::unipool_v3::pair) fn solve_positioning(
 /// One safeguarded falsi step: probe the secant (or the midpoint), replace the endpoint on its
 /// side.
 ///
-/// port of UniPoolPairEffectiveState._illinoisStep (UniPoolPairEffectiveState.sol:247).
+/// port of UniPoolPairEffectiveState._illinoisStep (UniPoolPairEffectiveState.sol:234).
 fn illinois_step(
     ann: U256,
     gamma: U256,
@@ -238,7 +238,7 @@ fn illinois_step(
 /// The probe's Newton seed, `get_y(mid)` interpolated from the endpoints' `y`; 0 (cold) when
 /// degenerate.
 ///
-/// port of UniPoolPairEffectiveState._interpY (UniPoolPairEffectiveState.sol:288).
+/// port of UniPoolPairEffectiveState._interpY (UniPoolPairEffectiveState.sol:275).
 fn interp_y(b: &Bracket, mid: U256) -> Result<U256> {
     if b.y_lo.is_zero() || b.y_hi.is_zero() || b.y_lo < b.y_hi {
         return Ok(ZERO);
@@ -252,7 +252,7 @@ fn interp_y(b: &Bracket, mid: U256) -> Result<U256> {
 /// a miss (the caller falls back), never out-of-range. `p` is the anchored point's canonical
 /// `get_p`.
 ///
-/// port of UniPoolPairEffectiveState.tryFastReconstruct (UniPoolPairEffectiveState.sol:306).
+/// port of UniPoolPairEffectiveState.tryFastReconstruct (UniPoolPairEffectiveState.sol:292).
 pub(in crate::evm::protocol::unipool_v3::pair) fn try_fast_reconstruct(
     ann: U256,
     gamma: U256,
@@ -278,7 +278,7 @@ pub(in crate::evm::protocol::unipool_v3::pair) fn try_fast_reconstruct(
     Ok((ok, ax0, ax1, p))
 }
 
-/// `UniPoolPairEffectiveState.Anchor` (UniPoolPairEffectiveState.sol:332).
+/// `UniPoolPairEffectiveState.Anchor` (UniPoolPairEffectiveState.sol:318).
 struct Anchor {
     ann: U256,
     gamma: U256,
@@ -290,7 +290,7 @@ struct Anchor {
 /// Re-anchors a fast root canonically: `x1 = get_y(x0)`, nudged (1e-9 of `x0` per step) to the
 /// solvency side of the target.
 ///
-/// port of UniPoolPairEffectiveState._anchorSide (UniPoolPairEffectiveState.sol:347).
+/// port of UniPoolPairEffectiveState._anchorSide (UniPoolPairEffectiveState.sol:333).
 fn anchor_side(a: &Anchor, x0_in: U256) -> Result<(bool, U256, U256, U256)> {
     let mut x0 = x0_in;
     let mut y_seed = cardano_y_seed(a.ann, a.gamma, x0, a.d)?;
@@ -310,7 +310,7 @@ fn anchor_side(a: &Anchor, x0_in: U256) -> Result<(bool, U256, U256, U256)> {
     Ok((false, ZERO, ZERO, ZERO))
 }
 
-/// `UniPoolPairEffectiveState.FastCtx` (UniPoolPairEffectiveState.sol:374).
+/// `UniPoolPairEffectiveState.FastCtx` (UniPoolPairEffectiveState.sol:360).
 struct FastCtx {
     gamma: U256,
     d: U256,
@@ -321,7 +321,7 @@ struct FastCtx {
     tol_div: U256,
 }
 
-/// `UniPoolPairEffectiveState.FastPt` (UniPoolPairEffectiveState.sol:388); `h` is an int256 word.
+/// `UniPoolPairEffectiveState.FastPt` (UniPoolPairEffectiveState.sol:374); `h` is an int256 word.
 #[derive(Clone, Copy, Default)]
 struct FastPt {
     valid: bool,
@@ -329,7 +329,7 @@ struct FastPt {
     h: U256,
 }
 
-/// `UniPoolPairEffectiveState.FastSolve` (UniPoolPairEffectiveState.sol:401); `ha`, `hb` are int256
+/// `UniPoolPairEffectiveState.FastSolve` (UniPoolPairEffectiveState.sol:387); `ha`, `hb` are int256
 /// words.
 #[derive(Default)]
 struct FastSolve {
@@ -344,7 +344,7 @@ struct FastSolve {
 /// The scalar root-find `H(u) = x0(u)·x1(u) − u = 0`: walk-down, geometric bracketing, Illinois
 /// regula falsi.
 ///
-/// port of UniPoolPairEffectiveState._fastSolve (UniPoolPairEffectiveState.sol:421).
+/// port of UniPoolPairEffectiveState._fastSolve (UniPoolPairEffectiveState.sol:405).
 fn fast_solve(
     ann: U256,
     gamma: U256,
@@ -499,7 +499,7 @@ fn abs_int(h: U256) -> Result<U256> {
 /// The falsi step `um = ua + |ha|·(ub − ua)/(|ha| + |hb|)`, the stalled endpoint's weight halved
 /// per retention (Illinois); the midpoint on degenerate weights.
 ///
-/// port of UniPoolPairEffectiveState._falsi (UniPoolPairEffectiveState.sol:532).
+/// port of UniPoolPairEffectiveState._falsi (UniPoolPairEffectiveState.sol:515).
 fn falsi(w: &FastSolve) -> Result<U256> {
     let lo_b = fp::min(w.ua, w.ub);
     let hi_b = fp::max(w.ua, w.ub);
@@ -527,7 +527,7 @@ fn falsi(w: &FastSolve) -> Result<U256> {
 
 /// The target-price point at balance product `u`: on the invariant only when `h == 0`.
 ///
-/// port of UniPoolPairEffectiveState._fastPoint (UniPoolPairEffectiveState.sol:552).
+/// port of UniPoolPairEffectiveState._fastPoint (UniPoolPairEffectiveState.sol:534).
 fn fast_point(c: &FastCtx, u: U256) -> Result<FastPt> {
     crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.target_points);
     let r = FastPt::default();
@@ -616,7 +616,7 @@ fn fast_point(c: &FastCtx, u: U256) -> Result<FastPt> {
 /// The clamp side's lattice point `j·q` (`q = max(D >> 28, 1)`) next to the root: credit the least
 /// `j` priced `>=` the target, debt the greatest `j` priced `<=` it. `(ok, x0, x1)`.
 ///
-/// port of UniPoolPairEffectiveState.canonicalPoint (UniPoolPairEffectiveState.sol:627).
+/// port of UniPoolPairEffectiveState.canonicalPoint (UniPoolPairEffectiveState.sol:609).
 pub(in crate::evm::protocol::unipool_v3::pair) fn canonical_point(
     ann: U256,
     gamma: U256,
@@ -722,7 +722,7 @@ pub(in crate::evm::protocol::unipool_v3::pair) fn canonical_point(
 
 /// [`canonical_point`] of the tier-1 fast root, in place of its anchor: `(ok, x0, x1)`.
 ///
-/// port of UniPoolPairEffectiveState.tryFastCanonical (UniPoolPairEffectiveState.sol:707).
+/// port of UniPoolPairEffectiveState.tryFastCanonical (UniPoolPairEffectiveState.sol:689).
 pub(in crate::evm::protocol::unipool_v3::pair) fn try_fast_canonical(
     ann: U256,
     gamma: U256,
@@ -738,7 +738,7 @@ pub(in crate::evm::protocol::unipool_v3::pair) fn try_fast_canonical(
     canonical_point(ann, gamma, d, target_p, favor_credit, x0)
 }
 
-/// `UniPoolPairEffectiveState.Lattice` (UniPoolPairEffectiveState.sol:727).
+/// `UniPoolPairEffectiveState.Lattice` (UniPoolPairEffectiveState.sol:709).
 struct Lattice {
     ann: U256,
     gamma: U256,
@@ -752,7 +752,7 @@ struct Lattice {
 
 /// Whether lattice point `j` prices on the clamp side: `(on, y, priced)`.
 ///
-/// port of UniPoolPairEffectiveState._onSide (UniPoolPairEffectiveState.sol:744).
+/// port of UniPoolPairEffectiveState._onSide (UniPoolPairEffectiveState.sol:726).
 fn on_side(l: &Lattice, j: U256) -> Result<(bool, U256, bool)> {
     let (p, y, priced) = lattice_price(l.ann, l.gamma, l.d, fp::mul(j, l.q)?)?;
     let on = priced && if l.favor_credit { p >= l.target_p } else { p <= l.target_p };
@@ -762,7 +762,7 @@ fn on_side(l: &Lattice, j: U256) -> Result<(bool, U256, bool)> {
 /// A lattice point's price `get_p(x0, get_y(x0))`, `get_y` polished from the Cardano seed: `(p, y,
 /// priced)`.
 ///
-/// port of UniPoolPairEffectiveState._latticePrice (UniPoolPairEffectiveState.sol:758).
+/// port of UniPoolPairEffectiveState._latticePrice (UniPoolPairEffectiveState.sol:740).
 pub(super) fn lattice_price(
     ann: U256,
     gamma: U256,
@@ -777,7 +777,7 @@ pub(super) fn lattice_price(
 /// `j` moved `step` lattice points onto (`to_clamp_side`) or off the clamp side, clamped to the
 /// lattice.
 ///
-/// port of UniPoolPairEffectiveState._latticeStep (UniPoolPairEffectiveState.sol:773).
+/// port of UniPoolPairEffectiveState._latticeStep (UniPoolPairEffectiveState.sol:755).
 fn lattice_step(l: &Lattice, j: U256, step: U256, to_clamp_side: bool) -> Result<U256> {
     if l.favor_credit != to_clamp_side {
         // c_ = j > l.jMin + step ? j - step : l.jMin
@@ -793,7 +793,7 @@ fn lattice_step(l: &Lattice, j: U256, step: U256, to_clamp_side: bool) -> Result
 
 /// The canonical bisection: `ok == false` when `target_p` is not bracketed.
 ///
-/// port of UniPoolPairEffectiveState._tryReconstruct (UniPoolPairEffectiveState.sol:792).
+/// port of UniPoolPairEffectiveState._tryReconstruct (UniPoolPairEffectiveState.sol:773).
 fn try_reconstruct(
     ann: U256,
     gamma: U256,
@@ -831,7 +831,7 @@ fn try_reconstruct(
 
 /// The canonical spot `get_p` at `(x0, get_y(x0))` on the fixed-D curve.
 ///
-/// port of UniPoolPairEffectiveState._priceAt (UniPoolPairEffectiveState.sol:830).
+/// port of UniPoolPairEffectiveState._priceAt (UniPoolPairEffectiveState.sol:811).
 fn price_at(ann: U256, gamma: U256, d: U256, x0: U256) -> Result<U256> {
     let x1 = get_y(ann, gamma, x0, d)?;
     get_p(ann, gamma, x0, x1, d)

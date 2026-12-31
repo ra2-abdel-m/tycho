@@ -6,37 +6,37 @@ use serde::{Deserialize, Serialize};
 
 use super::super::U256;
 
-/// The factor A is pre-multiplied by: `ann = A·4·A_MULTIPLIER` (CryptoSwapConstants.sol:11).
+/// The factor A is pre-multiplied by: `ann = A·4·A_MULTIPLIER` (CryptoSwapConstants.sol:7).
 pub(super) const A_MULTIPLIER: U256 = uint!(10000_U256);
-/// The minimum `ann`, `4·A_MULTIPLIER/10` (CryptoSwapConstants.sol:14).
+/// The minimum `ann`, `4·A_MULTIPLIER/10` (CryptoSwapConstants.sol:10).
 pub(super) const MIN_A: U256 = uint!(4000_U256);
-/// The maximum `ann`, `4·A_MULTIPLIER·10_000` (CryptoSwapConstants.sol:16).
+/// The maximum `ann`, `4·A_MULTIPLIER·10_000` (CryptoSwapConstants.sol:12).
 pub(super) const MAX_A: U256 = uint!(400000000_U256);
-/// The minimum gamma, 1e10 (CryptoSwapConstants.sol:19).
+/// The minimum gamma, 1e10 (CryptoSwapConstants.sol:15).
 pub(super) const MIN_GAMMA: U256 = uint!(10000000000_U256);
-/// The gamma above which `get_y`'s drift limit tightens, 2e16 (CryptoSwapConstants.sol:21).
+/// The gamma above which `get_y`'s drift limit tightens, 2e16 (CryptoSwapConstants.sol:17).
 pub(super) const MAX_GAMMA_SMALL: U256 = uint!(20000000000000000_U256);
-/// The maximum gamma, 2e17 (CryptoSwapConstants.sol:23).
+/// The maximum gamma, 2e17 (CryptoSwapConstants.sol:19).
 pub(super) const MAX_GAMMA: U256 = uint!(200000000000000000_U256);
-/// The minimum invariant, 1e17 (CryptoSwapConstants.sol:26).
+/// The minimum invariant, 1e17 (CryptoSwapConstants.sol:22).
 pub(in crate::evm::protocol::unipool_v3::pair) const MIN_D: U256 = uint!(100000000000000000_U256);
-/// The maximum invariant, 1e33 (CryptoSwapConstants.sol:28).
+/// The maximum invariant, 1e33 (CryptoSwapConstants.sol:24).
 pub(in crate::evm::protocol::unipool_v3::pair) const MAX_D: U256 =
     uint!(1000000000000000000000000000000000_U256);
-/// The minimum largest balance, 1e9 (CryptoSwapConstants.sol:30).
+/// The minimum largest balance, 1e9 (CryptoSwapConstants.sol:26).
 pub(in crate::evm::protocol::unipool_v3::pair) const MIN_X: U256 = uint!(1000000000_U256);
-/// The maximum largest balance, 1e33 (CryptoSwapConstants.sol:32).
+/// The maximum largest balance, 1e33 (CryptoSwapConstants.sol:28).
 pub(in crate::evm::protocol::unipool_v3::pair) const MAX_X: U256 =
     uint!(1000000000000000000000000000000000_U256);
-/// The minimum balance ratio `x_small·WAD/x_large`, 1e14 (CryptoSwapConstants.sol:34).
+/// The minimum balance ratio `x_small·WAD/x_large`, 1e14 (CryptoSwapConstants.sol:30).
 pub(in crate::evm::protocol::unipool_v3::pair) const MIN_X_RATIO: U256 =
     uint!(100000000000000_U256);
-/// The Newton iteration cap of every cold solve (CryptoSwapConstants.sol:42).
+/// The Newton iteration cap of every cold solve (CryptoSwapConstants.sol:36).
 pub(super) const MAX_ITER: usize = 255;
-/// The iteration cap of a warm-seeded attempt (CryptoSwapConstants.sol:45).
+/// The iteration cap of a warm-seeded attempt (CryptoSwapConstants.sol:39).
 pub(super) const SEEDED_MAX_ITER: usize = 16;
 
-/// `CryptoSwapMath.CurveState` (CryptoSwapMath.sol:72): a 2-coin curve in raw token units plus its
+/// `CryptoSwapMath.CurveState` (CryptoSwapMath.sol:60): a 2-coin curve in raw token units plus its
 /// parameters. `d` is the cached invariant; the legs that must price on a fresh one re-solve it.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::evm::protocol::unipool_v3) struct State {
@@ -58,7 +58,7 @@ pub(in crate::evm::protocol::unipool_v3) struct State {
     pub(in crate::evm::protocol::unipool_v3::pair) reserve1: U256,
 }
 
-/// `UniPoolPairEffectiveState.Bracket` (UniPoolPairEffectiveState.sol:98): the reconstruction
+/// `UniPoolPairEffectiveState.Bracket` (UniPoolPairEffectiveState.sol:88): the reconstruction
 /// root-find's moving `[lo, hi]` on `x0`, with its endpoint prices, secant weights and `get_y`
 /// seeds.
 #[derive(Clone, Copy, Debug, Default)]
