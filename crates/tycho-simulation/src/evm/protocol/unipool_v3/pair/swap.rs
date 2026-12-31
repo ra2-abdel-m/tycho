@@ -89,4 +89,36 @@ impl Call<'_> {
         token_in.balance_of = evm::add(token_in.balance_of, amount_in);
         Ok(amount_out)
     }
+
+    /// The swap's preamble: the settle of [`Call::liquidate_stabilize_entry_fenced_out`] on a pair
+    /// with a loan open; without one no tick is due, and the accrual and the unparked verdict are
+    /// all of it.
+    ///
+    /// port of UniPoolPairSwap._stabilizeEntryFencedOut (UniPoolPairSwap.sol:204).
+    pub(in crate::evm::protocol::unipool_v3) fn stabilize_entry_fenced_out(
+        &mut self,
+        is_token0_out: bool,
+    ) -> Result<()> {
+        if self.has_loans(Side::Token0) || self.has_loans(Side::Token1) {
+            return self.liquidate_stabilize_entry_fenced_out(is_token0_out);
+        }
+        self.update_state()?;
+        self.s.tx.parked = [false, false];
+        Ok(())
+    }
+
+    /// The total fee rate a swap charges on its gross input, resolved once on the pre-swap state:
+    /// the static one, else [`Call::fees_swap_fee_pips`] at `amount_in`.
+    ///
+    /// port of UniPoolPairSwap._swapFeePips (UniPoolPairSwap.sol:221).
+    pub(in crate::evm::protocol::unipool_v3) fn swap_fee_pips(
+        &self,
+        is_token0_out: bool,
+        amount_in: U256,
+    ) -> Result<u32> {
+        match self.static_swap_fee_pips()? {
+            Some(rate) => Ok(rate),
+            None => self.fees_swap_fee_pips(is_token0_out, amount_in),
+        }
+    }
 }

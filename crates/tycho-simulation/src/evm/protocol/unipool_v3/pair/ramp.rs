@@ -43,7 +43,8 @@ impl Call<'_> {
     /// The current `(ann, gamma, D)`: the checkpoint while its stamp matches (or it is zero), else
     /// a re-solve of the committed reserves, else (drained or degenerate) the checkpoint kept.
     ///
-    /// port of UniPoolPairRamp.currentAGammaAndD (UniPoolPairRamp.sol:65).
+    /// port of UniPoolPairRamp.currentAGammaAndD (UniPoolPairRamp.sol:65) and _currentAGammaAndD
+    /// (UniPoolPairRamp.sol:78): the public twin only calls the other.
     pub(in crate::evm::protocol::unipool_v3) fn current_a_gamma_and_d(
         &self,
     ) -> Result<(U256, U256, U256)> {

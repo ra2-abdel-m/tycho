@@ -193,13 +193,14 @@ const fn wrap_int24(v: i32) -> i32 {
 }
 
 impl Call<'_> {
-    /// The swap's preamble: the accrual, the bounded settle, and the fence that refuses a swap
-    /// taking OUT a side the walk left parked (`UniPoolPairLiquidationParked`). A first pass whose
-    /// summed spend reaches the budget re-reads each side's due ticks at the commit, so the other
-    /// side's spend never opens this side's fence.
+    /// The swap's preamble on a pair with a loan open: the accrual, the bounded settle, and the
+    /// fence that refuses a swap taking OUT a side the walk left parked
+    /// (`UniPoolPairLiquidationParked`). A first pass whose summed spend reaches the budget
+    /// re-reads each side's due ticks at the commit, so the other side's spend never opens this
+    /// side's fence.
     ///
     /// port of UniPoolPairLiquidate.stabilizeEntryFencedOut (UniPoolPairLiquidate.sol:250).
-    pub(in crate::evm::protocol::unipool_v3) fn stabilize_entry_fenced_out(
+    pub(in crate::evm::protocol::unipool_v3) fn liquidate_stabilize_entry_fenced_out(
         &mut self,
         is_token0_out: bool,
     ) -> Result<()> {

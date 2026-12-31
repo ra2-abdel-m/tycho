@@ -167,7 +167,7 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairPriceEma.sweepBasis (UniPoolPairPriceEma.sol:340), with `_copyRaw` (:411)
     /// as a value copy.
-    pub(super) fn sweep_basis(
+    fn sweep_basis(
         &self,
         c: &curve::State,
         is_token0_out: bool,
@@ -195,6 +195,24 @@ impl Call<'_> {
             reserve_d = U256::ZERO;
         }
         Ok((basis, reserve_d, spot_ok, spot))
+    }
+
+    /// [`Call::sweep_basis`] on the stored curve and this block's band, and whether the basis
+    /// prices on reserves other than the committed ones. `(basis, reserveD, spotOk, spot,
+    /// anchored)`.
+    ///
+    /// port of UniPoolPairPriceEma.sweepBasisOnStoredCurve (UniPoolPairPriceEma.sol:372), whose
+    /// `_curveWithDFromStorage` (:391) reads what [`Call::curve_state`] does.
+    pub(super) fn sweep_basis_on_stored_curve(
+        &self,
+        is_token0_out: bool,
+    ) -> Result<(curve::State, U256, bool, U256, bool)> {
+        let (price_buy, price_sell) = self.preview_band()?;
+        let raw = self.curve_state()?;
+        let (basis, reserve_d, spot_ok, spot) =
+            self.sweep_basis(&raw, is_token0_out, price_buy, price_sell)?;
+        let anchored = basis.reserve0 != raw.reserve0 || basis.reserve1 != raw.reserve1;
+        Ok((basis, reserve_d, spot_ok, spot, anchored))
     }
 
     /// The live marginal spot on the committed reserves and the D the same solve produced. `(spot,

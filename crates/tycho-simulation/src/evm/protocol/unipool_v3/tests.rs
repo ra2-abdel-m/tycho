@@ -49,7 +49,7 @@ use tycho_common::{
 use super::{
     attributes::{apply, is_read},
     gas::{counted, flip_gas, Work},
-    pair::{State, TxScratch, IMPLEMENTATION, U256},
+    pair::{Call, Revert, State, TxScratch, IMPLEMENTATION, U256},
     state::{UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
 };
 use crate::{
@@ -521,6 +521,69 @@ fn expect_spot_paid(state: &UniPoolV3State, side: usize, amount_in: u64) {
 #[test]
 fn test_fee_adds_the_static_fees() {
     assert_eq!(case("a lent order first", 0).fee(), 72e-6);
+}
+
+/// A pair whose rate no amount moves charges the LP fee plus the protocol fee, below 100%.
+#[rstest]
+#[case::both_fees(3_000, 500, Ok(3_500))]
+#[case::the_highest_rate(999_000, 999, Ok(999_999))]
+#[case::all_of_the_input(999_000, 1_000, Err("UniPoolPairFeeExceedsMax()"))]
+fn test_a_static_rate_is_the_two_fees(
+    #[case] lp: u32,
+    #[case] protocol: u32,
+    #[case] expected: Result<u32, &str>,
+) {
+    let mut state = State::default();
+    (state.pair.lp_swap_fee_pips, state.pair.protocol_swap_fee_pips) = (lp, protocol);
+    let rate = state.call(0, |call| call.swap_fee_pips(true, U256::ONE));
+    let rate = rate
+        .map(|(rate, _)| rate)
+        .map_err(|revert| revert.to_string());
+    assert_eq!(rate, expected.map_err(str::to_string));
+}
+
+/// The two shortcuts of a swap's entry answer as the paths they spare, in every recorded state
+/// they serve: the preamble of a pair without loans leaves the state the settle leaves, both sides
+/// unparked, and a static rate is the one the fee library resolves.
+#[test]
+fn test_the_entry_shortcuts_change_nothing() {
+    let (mut without_loans, mut static_rates) = (0, 0);
+    for (name, pair, transactions) in cases() {
+        let mut state = pair.state;
+        state.tx.parked = [true, true];
+        let now = transactions[0].timestamp;
+        let left = |preamble: fn(&mut Call<'_>) -> Result<(), Revert>| {
+            counted(|| {
+                state
+                    .call(now, preamble)
+                    .map(|(_, left)| left)
+            })
+        };
+        let entry = left(|call| call.stabilize_entry_fenced_out(true));
+        if state.loans.iter().all(|grid| {
+            grid.ticks
+                .iter()
+                .all(|tick| !tick.populated)
+        }) {
+            without_loans += 1;
+            assert_eq!(
+                entry,
+                left(|call| call.liquidate_stabilize_entry_fenced_out(true)),
+                "{name}"
+            );
+            assert_eq!(entry.0.unwrap().tx.parked, [false, false], "{name}");
+        }
+        if state.pair.swap_fee_gamma == 0 && state.pair.utilization_fee_max_pips == 0 {
+            static_rates += 1;
+            let rates = state.call(now, |call| {
+                let amount = U256::from(1_000_000);
+                Ok((call.swap_fee_pips(true, amount), call.fees_swap_fee_pips(true, amount)))
+            });
+            let ((short, whole), _) = rates.unwrap();
+            assert_eq!(short, whole, "{name}");
+        }
+    }
+    assert!(without_loans > 0 && static_rates > 0, "{without_loans} {static_rates}");
 }
 
 /// A loan tick's version is a `uint232` the liquidation increments, checked: the recorded swap

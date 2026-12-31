@@ -141,10 +141,23 @@ fn checked_rate(rate_pips: U256) -> Result<u32> {
 }
 
 impl Call<'_> {
-    /// The total fee rate a swap charges on its gross input, resolved once on the pre-swap state.
+    /// The total rate of a pair whose rate no amount moves (no dynamic fee, no utilization
+    /// surcharge): the LP fee plus the protocol fee. None for the others.
+    ///
+    /// port of UniPoolPairFees._staticSwapFeePips (UniPoolPairFees.sol:324).
+    pub(super) fn static_swap_fee_pips(&self) -> Result<Option<u32>> {
+        let p = &self.s.pair;
+        if p.swap_fee_gamma != 0 || p.utilization_fee_max_pips != 0 {
+            return Ok(None);
+        }
+        let rate = fp::add(word(p.lp_swap_fee_pips), word(p.protocol_swap_fee_pips))?;
+        checked_rate(rate).map(Some)
+    }
+
+    /// The total fee rate at `amount_in`, whatever the pair's fees are.
     ///
     /// port of UniPoolPairFees.swapFeePips (UniPoolPairFees.sol:37) and its closure.
-    pub(in crate::evm::protocol::unipool_v3) fn swap_fee_pips(
+    pub(in crate::evm::protocol::unipool_v3) fn fees_swap_fee_pips(
         &self,
         is_token0_out: bool,
         amount_in: U256,

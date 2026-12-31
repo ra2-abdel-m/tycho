@@ -390,12 +390,9 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairSweep._readBasis (UniPoolPairSweep.sol:391).
     fn read_basis(&self, is_token0_out: bool, ctx: &mut Ctx, p: &mut Pass) -> Result<bool> {
-        let (price_buy, price_sell) = self.preview_band()?;
-        let raw = self.curve_state()?;
         let spot_ok;
-        (p.curve, p.reserve_d, spot_ok, ctx.spot0) =
-            self.sweep_basis(&raw, is_token0_out, price_buy, price_sell)?;
-        ctx.anchored = p.curve.reserve0 != raw.reserve0 || p.curve.reserve1 != raw.reserve1;
+        (p.curve, p.reserve_d, spot_ok, ctx.spot0, ctx.anchored) =
+            self.sweep_basis_on_stored_curve(is_token0_out)?;
         Ok(spot_ok)
     }
 
