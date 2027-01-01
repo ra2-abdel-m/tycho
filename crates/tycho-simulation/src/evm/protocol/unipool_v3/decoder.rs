@@ -8,6 +8,7 @@ use super::{
         apply, apply_balances, CELL_ATTRIBUTES, LOAN_ATTRIBUTES, ORDERS_ATTRIBUTES,
         PAIR_ATTRIBUTES, TOKEN_ATTRIBUTES,
     },
+    gas::Earlier,
     pair::State,
     state::{check_implementation, UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
 };
@@ -49,6 +50,7 @@ impl TryFromWithBlock<ComponentWithState, BlockHeader> for UniPoolV3State {
             component_id: snapshot.component.id,
             chain,
             state,
+            earlier: Earlier::default(),
             implementation,
             timestamp: block.timestamp,
         })

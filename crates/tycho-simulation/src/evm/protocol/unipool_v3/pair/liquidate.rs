@@ -248,6 +248,7 @@ impl Call<'_> {
         let last_liq_tick1 =
             self.process_liquidation(false, max_iter, entry.tick1, entry.priced1, &mut result)?;
         if last_liq_tick0 != INT24_MAX || last_liq_tick1 != INT24_MAX {
+            crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.passes);
             self.commit_liquidation(last_liq_tick0, last_liq_tick1, &mut result)?;
             // the plan solved the reserves this commit leaves: its cold solve serves the checkpoint
             // re-solve
@@ -1020,6 +1021,7 @@ impl Call<'_> {
                 parked = true;
                 break;
             }
+            crate::evm::protocol::unipool_v3::gas::preview(side == Side::Token0, i_tick);
             if !compute_tick_liquidation(&found.data, gate, effects)? {
                 parked = true;
                 break;
@@ -1097,6 +1099,9 @@ impl Call<'_> {
         }
         // the next version, whose data no one wrote yet: token.tickVersion[tick] = tickVersion + 1,
         // a checked uint232 addition
+        if loan.version.is_zero() {
+            crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.fresh_versions);
+        }
         let version = fp::add(loan.version, U256::ONE)?;
         if version.bit_len() > 232 {
             return Err(Revert::Panic(PANIC_OVERFLOW));

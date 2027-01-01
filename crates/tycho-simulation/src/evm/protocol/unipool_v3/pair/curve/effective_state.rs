@@ -607,6 +607,7 @@ fn fast_point(c: &FastCtx, u: U256) -> Result<FastPt> {
     if x1.is_zero() || x1 >= s {
         return Ok(r);
     }
+    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.inner_points);
     let x0 = fp::sub(s, x1)?;
     // r_.h = int256(r_.x0 * x1) - int256(u): the product is checked, the casts are not, the
     // subtraction is

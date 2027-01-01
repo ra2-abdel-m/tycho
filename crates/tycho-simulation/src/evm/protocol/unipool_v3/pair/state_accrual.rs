@@ -85,6 +85,7 @@ impl Call<'_> {
         if m_new == m_old {
             return Ok(());
         }
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.interest_sides);
         let t = self.token(side);
         let (uncapped_l, protocol_cut, cut_fraction) = supplyindex::accrue_supply_index(
             t.supply_index,
@@ -101,6 +102,7 @@ impl Call<'_> {
         t.interest_multiplier = narrow(m_new, MASK_184);
         t.interest_cut_fraction = narrow(cut_fraction, MASK_72);
         if !protocol_cut.is_zero() {
+            crate::evm::protocol::unipool_v3::gas::fee_pot(side == Side::Token0, t);
             let (pot, cut) = supplyindex::book_interest_cut(
                 t.protocol_fees_accumulated,
                 t.unrealized_interest_cut,

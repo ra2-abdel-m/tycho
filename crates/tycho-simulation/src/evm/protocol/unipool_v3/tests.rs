@@ -50,7 +50,7 @@ use tycho_common::{
 
 use super::{
     attributes::{apply, is_read},
-    gas::{counted, flip_gas, Work},
+    gas::{counted, flip_gas, Earlier, Work},
     pair::{Call, Revert, State, TxScratch, IMPLEMENTATION, U256},
     state::{implementation_on, UniPoolV3State, IMPLEMENTATION_ATTRIBUTE},
 };
@@ -326,6 +326,7 @@ fn cases() -> Vec<(String, UniPoolV3State, Vec<Transaction>)> {
                 component_id: PAIR.into(),
                 chain: Chain::Ethereum,
                 state,
+                earlier: Earlier::default(),
                 implementation: IMPLEMENTATION.to_vec().into(),
                 timestamp: 0,
             };
@@ -615,11 +616,12 @@ fn test_the_entry_shortcuts_change_nothing() {
         state.tx.parked = [true, true];
         let now = transactions[0].timestamp;
         let left = |preamble: fn(&mut Call<'_>) -> Result<(), Revert>| {
-            counted(|| {
+            let (left, work, _) = counted(&Earlier::default(), || {
                 state
                     .call(now, preamble)
                     .map(|(_, left)| left)
-            })
+            });
+            (left, work)
         };
         let entry = left(|call| call.stabilize_entry_fenced_out(true));
         if state.loans.iter().all(|grid| {
@@ -889,6 +891,7 @@ fn traced() -> Vec<(String, UniPoolV3State, Traced)> {
                 component_id: PAIR.into(),
                 chain: Chain::Ethereum,
                 state,
+                earlier: Earlier::default(),
                 implementation: IMPLEMENTATION.to_vec().into(),
                 timestamp: 0,
             };
@@ -903,7 +906,7 @@ fn work(pair: &UniPoolV3State, side_out: usize, amount_in: &str) -> Work {
         .timestamp
         .max(pair.state.pair.last_update_timestamp);
     let amount = u128::from_str(amount_in).unwrap();
-    counted(|| {
+    counted(&pair.earlier, || {
         pair.state
             .swap_exact_in(side_out == 0, amount, at)
     })
@@ -914,30 +917,43 @@ fn work(pair: &UniPoolV3State, side_out: usize, amount_in: &str) -> Work {
 fn steps(work: Work) -> HashMap<String, u32> {
     [
         ("spot_lookups", work.spot_lookups),
-        ("spot_misses", work.spot_misses),
-        ("solves", work.solves),
         ("d_steps", work.d_steps),
         ("y_steps", work.y_steps),
         ("cubic_seeds", work.cubic_seeds),
         ("target_points", work.target_points),
+        ("inner_points", work.inner_points),
         ("dynamic_fees", work.dynamic_fees),
+        ("surcharges", work.surcharges),
+        ("fee_pots", work.fee_pots),
+        ("warm_pots", work.warm_pots),
+        ("fresh_pots", work.fresh_pots),
+        ("interest_sides", work.interest_sides),
+        ("moved_prices", work.moved_prices),
+        ("repegs", work.repegs),
         ("budgets", work.budgets),
         ("books", work.books),
         ("boundaries", work.boundaries),
         ("order_ticks", work.order_ticks),
+        ("warm_ticks", work.warm_ticks),
         ("closes", work.closes),
         ("drains", work.drains),
         ("partials", work.partials),
         ("fill_words", work.fill_words),
         ("bookings", work.bookings),
+        ("warm_bookings", work.warm_bookings),
         ("joins", work.joins),
         ("fresh_words", work.fresh_words),
         ("bitmap_words", work.bitmap_words),
+        ("loan_sides", work.loan_sides),
+        ("plans", work.plans),
+        ("previews", work.previews),
+        ("warm_previews", work.warm_previews),
+        ("passes", work.passes),
         ("loan_ticks", work.loan_ticks),
+        ("fresh_versions", work.fresh_versions),
         ("walks", work.walks),
         ("collected", work.collected),
         ("lent_legs", work.lent_legs),
-        ("loan_sides", work.loan_sides),
     ]
     .into_iter()
     .filter(|&(_, n)| n != 0)
@@ -946,14 +962,16 @@ fn steps(work: Work) -> HashMap<String, u32> {
 }
 
 /// Swaps through books whose ticks hold liquidity cells with lent or dead orders, before and after
-/// trades crossed them, and through loans fallen due, against the traced calls less what the router
-/// saves. Each counts the steps recorded: a tick holding both kinds fills both, a cell's share
-/// books into a slot from zero, into a drained one or joins one no longer fresh, a fill writes its
-/// slot's first words; none is more than 8% under or 4% over, and the bookings' part is at most
-/// 10% under their frames and at most 30% over (a share kept idle is priced as a booking that
-/// writes its word from zero).
+/// trades crossed them, through loans fallen due, settled in one pass or several, on ticks settled
+/// before or refused by their plan, in the block of the last accrual, with a utilization surcharge,
+/// with a protocol fee or an interest cut whose pot is empty, and a small one paying EV, against
+/// the traced calls less what the router saves. Each counts the steps recorded: a tick holding both
+/// kinds fills both, a cell's share books into a slot from zero, into a drained one or joins one no
+/// longer fresh, a fill writes its slot's first words; none is more than 8% under or 4% over, and
+/// the bookings' part is at most 10% under their frames and at most 30% over (a share kept idle is
+/// priced as a booking that writes its word from zero).
 #[test]
-fn test_gas_of_books_mixing_cells_and_orders_is_close_to_the_traced_calls() {
+fn test_gas_of_books_and_loans_is_close_to_the_traced_calls() {
     for (name, pair, case) in traced() {
         for TracedSwap(timestamp, side_out, amount_in, amount_out, traced, recorded, flips) in
             &case.swaps
@@ -965,21 +983,23 @@ fn test_gas_of_books_mixing_cells_and_orders_is_close_to_the_traced_calls() {
             let work = work(&pair, *side_out, amount_in);
             assert_eq!(&steps(work), recorded, "{name}");
             expect_gas(gas, traced - ROUTER_SAVES);
-            let error = flip_gas(work) as f64 / (*flips).max(1) as f64 - 1.0;
+            let booked = flip_gas(work, &pair.earlier);
+            let error = booked as f64 / (*flips).max(1) as f64 - 1.0;
             assert!(
-                (*flips == 0 && flip_gas(work) == 0) || (-0.10..=0.30).contains(&error),
+                (*flips == 0 && booked == 0) || (-0.10..=0.30).contains(&error),
                 "{name}: bookings {}, their frames {flips}",
-                flip_gas(work)
+                booked
             );
         }
     }
 }
 
 /// Later swaps of a transaction against the pair's call traced inside the route: one on a pair
-/// holding loans, which the first one checked and liquidated, one on a pair whose loans all sit on
-/// one side, one back the other way, and one filling orders the first one did not reach. That one
-/// reads the book cold, which the estimate prices as a first swap that reached it would leave it,
-/// warm: none is more than 20% under.
+/// holding loans, which the first one checked and liquidated, one liquidating again in several
+/// passes, one on a pair whose loans all sit on one side, one back the other way, one crediting the
+/// protocol fee pot the first one filled, one taking back the cells' shares the first one booked,
+/// and one filling orders the first one did not reach, which reads the book cold. None is more than
+/// 5% off.
 #[test]
 fn test_gas_of_later_swaps_is_close_to_the_traced_calls() {
     for (name, pair, case) in traced() {
@@ -1012,7 +1032,7 @@ fn test_gas_of_later_swaps_is_close_to_the_traced_calls() {
             let (out, gas) = swap(after, 1 - side_out, amount_in);
             assert_eq!(out, *amount_out, "{name}");
             assert_eq!(&steps(work(after, *side_out, amount_in)), recorded, "{name}");
-            expect_gas_within(gas, *traced, 0.20);
+            expect_gas_within(gas, *traced, 0.05, 0.05);
         }
     }
 }
@@ -1033,13 +1053,13 @@ fn swap(state: &UniPoolV3State, side_in: usize, amount_in: &str) -> (String, u64
 /// An estimate at most 8% under the measure and at most 4% over: where it misses it reads low, as
 /// an estimate over the cost makes the pair look dearer than it is.
 fn expect_gas(gas: u64, measured: u64) {
-    expect_gas_within(gas, measured, 0.08);
+    expect_gas_within(gas, measured, 0.08, 0.04);
 }
 
-/// An estimate at most `under` below the measure and at most 4% over.
-fn expect_gas_within(gas: u64, measured: u64, under: f64) {
+/// An estimate at most `under` below the measure and at most `over` above it.
+fn expect_gas_within(gas: u64, measured: u64, under: f64, over: f64) {
     let error = gas as f64 / measured as f64 - 1.0;
-    assert!((-under..=0.04).contains(&error), "gas {gas}, measured {measured}");
+    assert!((-under..=over).contains(&error), "gas {gas}, measured {measured}");
 }
 
 /// `SwapParams.amountIn` is a `uint128`: the pair answers 0 and 2^128 - 1, a wider input is

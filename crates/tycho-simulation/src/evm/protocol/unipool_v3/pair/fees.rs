@@ -83,6 +83,7 @@ fn utilization_fee_out_pips(
     if max_pips.is_zero() {
         return Ok(U256::ZERO);
     }
+    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.surcharges);
     // (reserve, free) = i == 0 ? (curve.reserve1, fees.freeReserve1) : (curve.reserve0,
     // fees.freeReserve0)
     let (reserve, free) =

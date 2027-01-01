@@ -48,7 +48,6 @@ const CARDANO_P_FLOOR: U256 = uint!(1000000_U256);
 
 /// The `ann`/`gamma` gate every solver opens with: `CryptoSwapInvalidInput` outside the domain.
 pub(super) fn check_params(ann: U256, gamma: U256) -> Result<()> {
-    crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.solves);
     if ann < MIN_A || ann > MAX_A || gamma < MIN_GAMMA || gamma > MAX_GAMMA {
         return Err(Revert::CryptoSwapInvalidInput);
     }

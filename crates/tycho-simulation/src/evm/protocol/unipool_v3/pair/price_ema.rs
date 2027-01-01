@@ -138,8 +138,11 @@ impl Call<'_> {
         let p = &mut self.s.pair;
         // (s.priceBuy, s.priceSell) = _decayBand(s.priceBuy, s.priceSell, spot_, elapsed,
         // s.priceDecay)
-        (p.price_buy, p.price_sell) =
+        let (buy, sell) =
             decay_band(p.price_buy, p.price_sell, spot, elapsed, word(p.price_decay))?;
+        crate::evm::protocol::unipool_v3::gas::moved_price(p.price_buy, buy);
+        crate::evm::protocol::unipool_v3::gas::moved_price(p.price_sell, sell);
+        (p.price_buy, p.price_sell) = (buy, sell);
         Ok((true, status, spot))
     }
 
@@ -427,7 +430,6 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairPriceEma._cachedSpotSolve (UniPoolPairPriceEma.sol:1110).
     fn cached_spot_solve(&self, key: &SpotKey) -> (bool, Priceability, U256, U256) {
-        crate::evm::protocol::unipool_v3::gas::spot_miss(self.s.tx.spot_cache.as_ref(), key);
         crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.spot_lookups);
         // an empty cache holds the zero key, which no keccak256 of a preimage equals
         match &self.s.tx.spot_cache {

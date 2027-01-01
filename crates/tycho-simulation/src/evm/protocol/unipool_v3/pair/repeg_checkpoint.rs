@@ -74,6 +74,7 @@ impl Call<'_> {
             return Ok(self.s.pair.price_oracle);
         }
         let oracle = self.ema_oracle(price_scale, last_ts)?;
+        crate::evm::protocol::unipool_v3::gas::moved_price(self.s.pair.price_oracle, oracle);
         self.s.pair.price_oracle = oracle;
         self.s.pair.price_timestamp = fp::to_uint40(word(self.now))?;
         Ok(oracle)

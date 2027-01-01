@@ -49,6 +49,7 @@ impl Call<'_> {
     /// port of UniPoolPairState._creditProtocolFee (UniPoolPairState.sol:112).
     pub(super) fn credit_protocol_fee(&mut self, side: Side, fee: U256) -> Result<()> {
         let t = self.s.token_mut(side);
+        crate::evm::protocol::unipool_v3::gas::fee_pot(side == Side::Token0, t);
         // uint256 pot = uint256(token.protocolFeesAccumulated) + fee
         let mut pot = fp::add(t.protocol_fees_accumulated, fee)?;
         if pot > MAX_UINT128 {

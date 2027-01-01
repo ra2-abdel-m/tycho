@@ -265,6 +265,7 @@ impl Call<'_> {
     ///
     /// port of UniPoolPairRepeg._commitRepeg (UniPoolPairRepeg.sol:824).
     fn commit_repeg(&mut self, p: &RepegPreamble, c: &RepegCandidate) -> Result<U256> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.repegs);
         self.checkpoint_d(c.new_d, p.ann, p.gamma)?;
         self.s.pair.virtual_price = c.new_virtual_price;
         self.s.pair.price_scale = c.p_new;

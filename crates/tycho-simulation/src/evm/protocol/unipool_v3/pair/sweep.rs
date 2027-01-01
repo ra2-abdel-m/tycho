@@ -576,7 +576,7 @@ impl Call<'_> {
         b: U256,
         p: &mut Pass,
     ) -> Result<()> {
-        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.order_ticks);
+        crate::evm::protocol::unipool_v3::gas::order_tick(input_side == Side::Token0, tick);
         let resting_dead = self.fill_sub_bucket(ctx, input_side, tick, b, p, false)?;
         let resting_lent = self.fill_sub_bucket(ctx, input_side, tick, b, p, true)?;
         // un-set the shared bitmap bit only once BOTH sub-buckets are empty

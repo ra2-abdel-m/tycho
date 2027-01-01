@@ -17,7 +17,7 @@ use tycho_common::{
 
 use super::{
     attributes::{apply, apply_balances, delete},
-    gas::{counted, swap_gas},
+    gas::{counted, swap_gas, Earlier},
     limits::{edge_below, max_input},
     pair::{
         Address, Revert, State, SwapResult, TxScratch, ARBITRUM_IMPLEMENTATION, IMPLEMENTATION,
@@ -45,6 +45,9 @@ pub struct UniPoolV3State {
     /// The chain the pair is on: an address names other code on another one.
     pub(super) chain: Chain,
     pub(super) state: State,
+    /// What the swaps quoted since the last block ran, `state` being the one the last of them
+    /// left: those of one transaction, warm for the next.
+    pub(super) earlier: Earlier,
     pub(super) implementation: Bytes,
     /// When a quote executes: the block `apply_block` announced, else the decoded snapshot's.
     pub(super) timestamp: u64,
@@ -157,9 +160,10 @@ impl ProtocolSim for UniPoolV3State {
         token_in: &Token,
         token_out: &Token,
     ) -> Result<GetAmountOutResult, SimulationError> {
-        let (swap, work) = counted(|| self.swap(&amount_in, &token_in.address, &token_out.address));
+        let (swap, work, earlier) =
+            counted(&self.earlier, || self.swap(&amount_in, &token_in.address, &token_out.address));
         let swap = swap?;
-        let gas = swap_gas(work, self.state.tx != TxScratch::default());
+        let gas = swap_gas(work, &self.earlier);
         Ok(GetAmountOutResult::new(
             u256_to_biguint(swap.amount_out),
             BigUint::from(gas),
@@ -167,6 +171,7 @@ impl ProtocolSim for UniPoolV3State {
                 component_id: self.component_id.clone(),
                 chain: self.chain,
                 state: swap.post,
+                earlier,
                 implementation: self.implementation.clone(),
                 timestamp: self.timestamp,
             }),
@@ -280,9 +285,9 @@ impl ProtocolSim for UniPoolV3State {
     }
 
     /// Applies a block's attributes and the pair's balances. A new block starts new transactions,
-    /// so the transient storage a quote's `new_state` carried is cleared. The delta is applied to
-    /// a copy that replaces the state once all of it applied: a malformed attribute or balance
-    /// leaves the state as it was.
+    /// so the transient storage a quote's `new_state` carried is cleared, with what its swaps had
+    /// warmed. The delta is applied to a copy that replaces the state once all of it applied: a
+    /// malformed attribute or balance leaves the state as it was.
     fn delta_transition(
         &mut self,
         delta: ProtocolStateDelta,
@@ -307,6 +312,7 @@ impl ProtocolSim for UniPoolV3State {
             apply_balances(&mut next.state, by_token)?;
         }
         next.state.tx = TxScratch::default();
+        next.earlier = Earlier::default();
         *self = next;
         Ok(())
     }

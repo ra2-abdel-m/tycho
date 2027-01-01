@@ -21,6 +21,7 @@ impl Call<'_> {
         state: &UpdatedState,
         entry: EntryTicks,
     ) -> Result<(bool, bool, bool, bool, PlanSolves)> {
+        crate::evm::protocol::unipool_v3::gas::count(|work| &mut work.plans);
         let (_, pass, planned, admits, work0, work1) = self.plan_walk(budget, state, entry)?;
         Ok((planned, admits, work0, work1, pass.solves))
     }
