@@ -145,7 +145,7 @@ impl Call<'_> {
     /// surcharge): the LP fee plus the protocol fee. None for the others.
     ///
     /// port of UniPoolPairFees._staticSwapFeePips (UniPoolPairFees.sol:324).
-    pub(super) fn static_swap_fee_pips(&self) -> Result<Option<u32>> {
+    pub(in crate::evm::protocol::unipool_v3) fn static_swap_fee_pips(&self) -> Result<Option<u32>> {
         let p = &self.s.pair;
         if p.swap_fee_gamma != 0 || p.utilization_fee_max_pips != 0 {
             return Ok(None);

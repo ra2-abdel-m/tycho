@@ -540,7 +540,8 @@ fn test_fee_adds_the_static_fees() {
     assert_eq!(case("a lent order first", 0).fee(), 72e-6);
 }
 
-/// A pair whose rate no amount moves charges the LP fee plus the protocol fee, below 100%.
+/// A pair whose rate no amount moves charges the LP fee plus the protocol fee, below 100%, at the
+/// swap's entry as in the fee library.
 #[rstest]
 #[case::both_fees(3_000, 500, Ok(3_500))]
 #[case::the_highest_rate(999_000, 999, Ok(999_999))]
@@ -552,19 +553,51 @@ fn test_a_static_rate_is_the_two_fees(
 ) {
     let mut state = State::default();
     (state.pair.lp_swap_fee_pips, state.pair.protocol_swap_fee_pips) = (lp, protocol);
-    let rate = state.call(0, |call| call.swap_fee_pips(true, U256::ONE));
-    let rate = rate
+    let expected = expected.map_err(str::to_string);
+    for from_the_library in [false, true] {
+        let rate = state.call(0, |call| {
+            if from_the_library {
+                call.fees_swap_fee_pips(true, U256::ONE)
+            } else {
+                call.swap_fee_pips(true, U256::ONE)
+            }
+        });
+        let rate = rate
+            .map(|(rate, _)| rate)
+            .map_err(|revert| revert.to_string());
+        assert_eq!(rate, expected);
+    }
+    let fixed = state.call(0, |call| call.static_swap_fee_pips());
+    let fixed = fixed
         .map(|(rate, _)| rate)
         .map_err(|revert| revert.to_string());
-    assert_eq!(rate, expected.map_err(str::to_string));
+    assert_eq!(fixed, expected.map(Some));
+}
+
+/// A dynamic LP fee and a utilization surcharge each make the rate depend on the swap: the entry
+/// takes no rate for them, whatever the other is.
+#[rstest]
+#[case::dynamic(1, 0)]
+#[case::surcharge(0, 1)]
+#[case::both(1, 1)]
+fn test_a_rate_the_swap_moves_is_not_static(
+    #[case] swap_fee_gamma: u64,
+    #[case] utilization_fee_max_pips: u32,
+) {
+    let mut state = State::default();
+    state.pair.lp_swap_fee_pips = 3_000;
+    (state.pair.swap_fee_gamma, state.pair.utilization_fee_max_pips) =
+        (swap_fee_gamma, utilization_fee_max_pips);
+    let fixed = state.call(0, |call| call.static_swap_fee_pips());
+    assert!(matches!(fixed, Ok((None, _))), "{:?}", fixed.map(|(rate, _)| rate));
 }
 
 /// The two shortcuts of a swap's entry answer as the paths they spare, in every recorded state
 /// they serve: the preamble of a pair without loans leaves the state the settle leaves, both sides
-/// unparked, and a static rate is the one the fee library resolves.
+/// unparked, and the rate is the one the fee library resolves, static or not.
 #[test]
 fn test_the_entry_shortcuts_change_nothing() {
-    let (mut without_loans, mut static_rates) = (0, 0);
+    let (mut without_loans, mut static_rates, mut surcharges) = (0, 0, 0);
     for (name, pair, transactions) in cases() {
         let mut state = pair.state;
         state.tx.parked = [true, true];
@@ -590,17 +623,20 @@ fn test_the_entry_shortcuts_change_nothing() {
             );
             assert_eq!(entry.0.unwrap().tx.parked, [false, false], "{name}");
         }
-        if state.pair.swap_fee_gamma == 0 && state.pair.utilization_fee_max_pips == 0 {
-            static_rates += 1;
-            let rates = state.call(now, |call| {
-                let amount = U256::from(1_000_000);
-                Ok((call.swap_fee_pips(true, amount), call.fees_swap_fee_pips(true, amount)))
-            });
-            let ((short, whole), _) = rates.unwrap();
-            assert_eq!(short, whole, "{name}");
+        let rates = state.call(now, |call| {
+            let amount = U256::from(1_000_000);
+            Ok((call.swap_fee_pips(true, amount), call.fees_swap_fee_pips(true, amount)))
+        });
+        let ((short, whole), _) = rates.unwrap();
+        assert_eq!(short, whole, "{name}");
+        if state.pair.swap_fee_gamma == 0 {
+            let plain = state.pair.lp_swap_fee_pips + state.pair.protocol_swap_fee_pips;
+            static_rates += u32::from(state.pair.utilization_fee_max_pips == 0);
+            surcharges += u32::from(whole.is_ok_and(|rate| rate > plain));
         }
     }
-    assert!(without_loans > 0 && static_rates > 0, "{without_loans} {static_rates}");
+    let reached = [without_loans, static_rates, surcharges];
+    assert!(reached.iter().all(|&states| states > 0), "{reached:?}");
 }
 
 /// A loan tick's version is a `uint232` the liquidation increments, checked: the recorded swap
