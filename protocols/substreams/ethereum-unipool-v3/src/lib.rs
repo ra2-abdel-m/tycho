@@ -11,7 +11,8 @@
 //! own, and each transaction reads the named ticks its written slots and its logs bring in
 //! (`owners.rs`).
 //!
-//! A `File.sol:line` is a line of the pair implementation's source.
+//! A `File.sol:line` is a line of the source of the pair implementation that the simulator's
+//! `pair/mod.rs` (`crates/tycho-simulation/src/evm/protocol/unipool_v3`) names.
 
 pub mod abi;
 pub mod layout;

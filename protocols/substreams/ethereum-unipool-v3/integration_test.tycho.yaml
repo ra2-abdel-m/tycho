@@ -26,5 +26,4 @@ tests:
           - "0xdac17f958d2ee523a2206206994597c13d831ec7" # USDT
         static_attributes:
         creation_tx: "0xb9f03053ed1655e0ec5a67598c315a9ebedd6c241a3538ad240bcaa72021dc6d"
-        # The pair runs implementation 0xe9a6bec51b484f5eb55b0528616e4378fa3080d7 at these blocks.
-        skip_simulation: "the simulator quotes only the implementations its pair/mod.rs names, and the one the pair runs at these blocks is not among them"
+        skip_simulation: "the simulator quotes a pair only while it runs the implementation its pair/mod.rs names for the chain; its own tests quote this pair's history at these blocks"

@@ -23,13 +23,11 @@ tests:
           - "0x82af49447d8a07e3bd95bd0d56f35241523fbab1" # WETH
         static_attributes:
         creation_tx: "0x41d51f2ffebcf8a84e4a93aa1fb54fa7ccb05095d38b5ffeffec3a058435d6d0"
-        # The pair runs implementation 0xe9a6bec51b484f5eb55b0528616e4378fa3080d7 at these blocks.
-        skip_simulation: "the simulator quotes only the implementations its pair/mod.rs names, and the one the pair runs at these blocks is not among them"
+        skip_simulation: "the simulator quotes a pair only while it runs the implementation its pair/mod.rs names for the chain; its own tests stream this pair's history at these blocks"
       - id: "0x701733b745c5313512331cb5dc42da3db657e625"
         tokens:
           - "0xe7e7e741c23a4767831a56a8c99f522c5ac1e7e7" # EV
           - "0x82af49447d8a07e3bd95bd0d56f35241523fbab1" # WETH
         static_attributes:
         creation_tx: "0x2489a38bb7d2ac777ddcfa44be9f8ba14d547cbc803635f7b2b7d5012c108f24"
-        # The pair runs implementation 0xe9a6bec51b484f5eb55b0528616e4378fa3080d7 at these blocks.
-        skip_simulation: "the simulator quotes only the implementations its pair/mod.rs names, and the one the pair runs at these blocks is not among them"
+        skip_simulation: "the simulator quotes a pair only while it runs the implementation its pair/mod.rs names for the chain; its own tests stream this pair's history at these blocks"

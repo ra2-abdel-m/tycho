@@ -7,7 +7,7 @@
 //! Library.function (File.sol:line)`, reads and writes the pair's storage through [`Call`], and
 //! returns a revert as an `Err`. A `uint256` is a [`U256`], an `int256` its two's-complement word.
 //!
-//! A `File.sol:line` is a line of that implementation's source.
+//! A `File.sol:line` is a line of the source of the implementation named below.
 
 mod availability;
 mod call;
