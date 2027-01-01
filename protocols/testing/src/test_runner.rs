@@ -46,8 +46,9 @@ use tycho_test::{
         tvl_only,
     },
     execution::{
+        executes_in_next_block,
         models::{TychoExecutionInput, TychoExecutionResult},
-        simulate_swap_transaction,
+        simulate_swap_transaction, simulate_swap_transaction_next_block,
     },
     expectations::PackageExpectations,
     RPCTools,
@@ -107,6 +108,7 @@ static CLONE_TO_BASE_PROTOCOL: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| 
         ("robinhood-uniswap-v4-with-hooks", "ethereum-uniswap-v4/with-hooks"),
         ("elysium-uniswap-v4-with-hooks", "ethereum-uniswap-v4/with-hooks"),
         ("bsc-ring-swap-v2", "ethereum-ring-swap-v2"),
+        ("arbitrum-unipool-v3", "ethereum-unipool-v3"),
     ])
 });
 
@@ -202,6 +204,9 @@ enum UpdateExecutions {
     Nothing,
     /// The node did not serve the update's block, with its error, so nothing was executed.
     Unserved(String),
+    /// The swaps execute in the next block and the update is not priced for it, with the reason,
+    /// so nothing was executed.
+    Unpriced(String),
     /// The swaps were executed, or the batch failed with this error.
     Ran(miette::Result<HashMap<String, TychoExecutionResult>>),
 }
@@ -211,8 +216,9 @@ enum UpdateExecutions {
 ///
 /// A pool that trades no direction at this block is passed over (`failure_of_traded`): every
 /// pool of the protocol is laddered at every update, and one with no capacity says nothing about
-/// the package. At a block the node does not serve, `exec.ladder` is not run, with the node's
-/// error, so the report says why nothing was executed.
+/// the package. At a block the node does not serve, or an update not priced for the block its swaps
+/// execute in, `exec.ladder` is not run, with the reason, so the report says why nothing was
+/// executed.
 fn judge_strict_update(
     block_number: u64,
     output: &LadderOutput,
@@ -228,7 +234,11 @@ fn judge_strict_update(
     }
     let executed = match executions {
         UpdateExecutions::Ran(executed) => Some(executed),
-        UpdateExecutions::Nothing | UpdateExecutions::Unserved(_) if ladder_failed => {
+        UpdateExecutions::Nothing |
+        UpdateExecutions::Unserved(_) |
+        UpdateExecutions::Unpriced(_)
+            if ladder_failed =>
+        {
             checks.not_run(CheckId::ExecLadder, CheckId::SimLadder);
             None
         }
@@ -240,6 +250,10 @@ fn judge_strict_update(
             );
             None
         }
+        UpdateExecutions::Unpriced(reason) => {
+            checks.not_run_for(CheckId::ExecLadder, &reason);
+            None
+        }
     };
     if let Err(e) = record_strict_executions(output, executed, tolerances, None, &mut checks) {
         error!("Recording the executions of block {block_number} failed: {e:#}");
@@ -248,7 +262,8 @@ fn judge_strict_update(
 }
 
 /// How many updates strict `full` has checked, how many of them had a failed check, and at how
-/// many the node did not serve the block, so nothing was executed.
+/// many the node did not serve the block or the update was not priced for the block its swaps
+/// execute in, so nothing was executed.
 #[derive(Default)]
 struct StrictTally {
     checked: usize,
@@ -269,7 +284,8 @@ impl StrictTally {
 struct UpdateVerdict {
     /// A check failed.
     failed: bool,
-    /// The node did not serve the block, so its swaps were not executed.
+    /// The node did not serve the block, or the update was not priced for the block its swaps
+    /// execute in, so they were not executed.
     unexecuted: bool,
 }
 
@@ -731,8 +747,9 @@ impl TestRunner {
                             }
                             if verdict.unexecuted {
                                 warn!(
-                                    "The node did not serve the block of {} of the {} updates \
-                                     checked so far, so their swaps were not executed",
+                                    "The swaps of {} of the {} updates checked so far were not \
+                                     executed: the node did not serve the block, or the update \
+                                     was not priced for the block they execute in",
                                     tally.unexecuted, tally.checked
                                 );
                             }
@@ -831,14 +848,15 @@ impl TestRunner {
     }
 
     /// Strict full mode on one update: runs the ladder and the declared limits' checks, executes
-    /// at the update's block, and records every check at that block. Returns whether a check
-    /// failed and whether the swaps were executed; a failed update is logged, naming its checks,
-    /// and appended to `report`.
+    /// on the update's block state, in the next block's context for a protocol
+    /// [`executes_in_next_block`] lists, and records every check at that block. Returns whether a
+    /// check failed and whether the swaps were executed; a failed update is logged, naming its
+    /// checks, and appended to `report`.
     ///
-    /// At a block the node does not serve, the update is judged from the simulation alone, with
-    /// `exec.ladder` not run. Executions that cannot be simulated fail every check that needs them,
-    /// with the reason, so a package whose swaps cannot be executed fails rather than going
-    /// unnoticed.
+    /// At a block the node does not serve, or an update not priced for the block its swaps execute
+    /// in, the update is judged from the simulation alone, with `exec.ladder` not run. Executions
+    /// that cannot be simulated fail every check that needs them, with the reason, so a package
+    /// whose swaps cannot be executed fails rather than going unnoticed.
     async fn check_strict_update(
         &self,
         update: &Update,
@@ -856,16 +874,23 @@ impl TestRunner {
             Some(&declared),
         );
         let inputs = output.all_executions();
-        let executions = if inputs.is_empty() {
-            UpdateExecutions::Nothing
-        } else {
-            match self
+        let next_block = next_block_timestamp(self.chain, &package.protocol_system, update);
+        let executions = match next_block {
+            _ if inputs.is_empty() => UpdateExecutions::Nothing,
+            Err(e) => {
+                warn!(
+                    "The swaps of block {block_number} are not executed; judging the update from \
+                     the simulation alone: {e}"
+                );
+                UpdateExecutions::Unpriced(format!("{e:#}"))
+            }
+            Ok(next_block) => match self
                 .rpc_provider
                 .get_block(BlockNumberOrTag::Number(block_number))
                 .await
             {
                 Ok(block) => UpdateExecutions::Ran(
-                    self.simulate_executions(inputs, &block, &package.protocol_system)
+                    self.simulate_executions(inputs, &block, &package.protocol_system, next_block)
                         .await,
                 ),
                 Err(e) => {
@@ -875,9 +900,10 @@ impl TestRunner {
                     );
                     UpdateExecutions::Unserved(format!("{e:#}"))
                 }
-            }
+            },
         };
-        let unexecuted = matches!(executions, UpdateExecutions::Unserved(_));
+        let unexecuted =
+            matches!(executions, UpdateExecutions::Unserved(_) | UpdateExecutions::Unpriced(_));
         let checks = judge_strict_update(block_number, &output, executions, &package.tolerances());
         let Finished { outcome, results, drift } = checks.finish();
         let Err(failed) = outcome else {
@@ -1309,9 +1335,9 @@ impl TestRunner {
         if declared_limits.is_some() {
             return self.check_strict_executions(
                 &output,
+                &update,
                 &header,
-                &config.protocol_system,
-                &config.tolerances(),
+                config,
                 execution_skip_reason,
                 checks,
             );
@@ -1874,18 +1900,20 @@ impl TestRunner {
         }
 
         let results = self
-            .simulate_executions(execution_data.clone(), block, protocol_system)
+            .simulate_executions(execution_data.clone(), block, protocol_system, None)
             .await?;
         Ok((execution_data, results))
     }
 
-    /// Simulates executing every input at `block`, keyed like the inputs. tycho-test splits them
-    /// into JSON-RPC batches.
+    /// Simulates executing every input on `block`'s state, keyed like the inputs: in the next
+    /// block's context, at the timestamp `next_block` gives, or in `block`'s own when it is
+    /// `None`. tycho-test splits them into JSON-RPC batches.
     async fn simulate_executions(
         &self,
         inputs: HashMap<String, TychoExecutionInput>,
         block: &Block,
         protocol_system: &str,
+        next_block: Option<u64>,
     ) -> miette::Result<HashMap<String, TychoExecutionResult>> {
         if inputs.is_empty() {
             return Ok(HashMap::new());
@@ -1896,30 +1924,58 @@ impl TestRunner {
 
         info!("Executing {} simulations ...", inputs.len());
 
-        simulate_swap_transaction(&rpc_tools, inputs, block, router_overwrites_data)
-            .await
-            .map_err(|(error, _, _)| error)
+        let results = match next_block {
+            Some(timestamp) => {
+                simulate_swap_transaction_next_block(
+                    &rpc_tools,
+                    inputs,
+                    block,
+                    router_overwrites_data,
+                    timestamp,
+                )
+                .await
+            }
+            None => {
+                simulate_swap_transaction(&rpc_tools, inputs, block, router_overwrites_data).await
+            }
+        };
+        results.map_err(|(error, _, _)| error)
     }
 
     /// Strict mode's execution checks: the ladder, then per direction the quote at the limit,
     /// the swap one unit past it (reverting past a hard limit, executing past an under-cap one),
     /// and the max output. Every execution is simulated in one call to
-    /// [`Self::simulate_executions`], which splits them into JSON-RPC batches, and each limit check
-    /// is recorded per component and direction. With `execution_skip_reason`, the
+    /// [`Self::simulate_executions`], which splits them into JSON-RPC batches, in the block
+    /// [`next_block_timestamp`] gives for `update`, and each limit check is recorded per component
+    /// and direction. With `execution_skip_reason`, the
     /// reason every component skips execution, the ladder is recorded as skipped.
     fn check_strict_executions(
         &self,
         output: &LadderOutput,
+        update: &Update,
         block: &Block,
-        protocol_system: &str,
-        tolerances: &ExecutionTolerances,
+        config: &IntegrationTestsConfig,
         execution_skip_reason: Option<&str>,
         checks: &mut Checks,
     ) -> miette::Result<()> {
-        let executed = self
-            .runtime
-            .block_on(self.simulate_executions(output.all_executions(), block, protocol_system));
-        record_strict_executions(output, Some(executed), tolerances, execution_skip_reason, checks)
+        let protocol_system = &config.protocol_system;
+        let executed =
+            next_block_timestamp(self.chain, protocol_system, update).and_then(|next_block| {
+                self.runtime
+                    .block_on(self.simulate_executions(
+                        output.all_executions(),
+                        block,
+                        protocol_system,
+                        next_block,
+                    ))
+            });
+        record_strict_executions(
+            output,
+            Some(executed),
+            &config.tolerances(),
+            execution_skip_reason,
+            checks,
+        )
     }
 
     /// Strict: checks an expected component's indexed balances against what the package's lens
@@ -2068,6 +2124,33 @@ impl TestRunner {
     }
 }
 
+/// The timestamp of the next block, when the swaps of a strict package's `update` execute there,
+/// and `None` when they execute in the update's own block. A strict package's swaps must pay
+/// exactly what their quotes say, so they execute in the block the quotes are priced for: the next
+/// one for a protocol whose quotes move with it ([`executes_in_next_block`]). A legacy package's
+/// swaps all execute in the update's block and do not come here.
+///
+/// # Errors
+/// The swaps execute in the next block and `update` is priced for another one, or for none, so no
+/// block matches their quotes.
+fn next_block_timestamp(
+    chain: Chain,
+    protocol_system: &str,
+    update: &Update,
+) -> miette::Result<Option<u64>> {
+    if !executes_in_next_block(chain, protocol_system) {
+        return Ok(None);
+    }
+    match &update.execution_block {
+        Some(block) if block.number() == update.block_number + 1 => Ok(Some(block.timestamp())),
+        execution_block => Err(miette!(
+            "{protocol_system} swaps execute in the block after {}, and the update is priced for \
+             {execution_block:?}",
+            update.block_number
+        )),
+    }
+}
+
 /// Returns the block a range test reads its snapshot at: the last block the indexer committed.
 ///
 /// The indexer keeps only the latest version of every attribute and may commit one block past
@@ -2175,7 +2258,9 @@ mod tests {
     use num_traits::Zero;
     use tycho_execution::encoding::models::Solution;
     use tycho_simulation::tycho_common::{
-        models::protocol::ProtocolComponentState, simulation::protocol_sim::ProtocolSim, Bytes,
+        models::protocol::ProtocolComponentState,
+        simulation::protocol_sim::{BlockContext, ProtocolSim},
+        Bytes,
     };
     use tycho_test::{execution::models::Transaction, expectations::DeclaredBy};
 
@@ -2474,6 +2559,20 @@ tests:
     }
 
     #[test]
+    fn strict_full_judges_an_update_priced_for_another_block_from_the_simulation() {
+        let output = strict_full_ladder(&[POOL_A], None);
+        let unpriced = UpdateExecutions::Unpriced("priced for block 9".to_string());
+        let Finished { outcome, results, .. } =
+            judge_strict_update(7, &output, unpriced, &ExecutionTolerances::exact()).finish();
+        assert!(outcome.is_ok(), "{results:?}");
+        let ladder = results
+            .iter()
+            .find(|result| result.check == CheckId::ExecLadder)
+            .map(|result| result.outcome.clone());
+        assert_eq!(ladder, Some(Outcome::NotRun { reason: "priced for block 9".to_string() }));
+    }
+
+    #[test]
     fn strict_full_passes_over_a_pool_that_trades_nothing_at_the_block() {
         let output = strict_full_ladder_with(&[POOL_A, POOL_B], None, Some(POOL_B));
         // `range` still fails it: a test lists the pools it expects to trade.
@@ -2619,6 +2718,55 @@ tests:
         let (recorded, skips) = ladder_skips(&[]);
         assert!(recorded.is_empty());
         assert_eq!(skips, LadderSkips::default());
+    }
+
+    /// An update of block 7 with no state, priced for `execution_block`.
+    fn update_priced_for(execution_block: Option<BlockContext>) -> Update {
+        Update::new(7, HashMap::new(), HashMap::new()).set_execution_block(execution_block)
+    }
+
+    #[test]
+    fn next_block_protocols_execute_at_the_timestamp_their_update_is_priced_for() {
+        let update = update_priced_for(Some(BlockContext::new(8, 1_000)));
+        for (chain, protocol_system) in [
+            (Chain::Ethereum, "lunarbase"),
+            (Chain::Arbitrum, "unipool_v3"),
+            (Chain::Elysium, "uniswap_v4_hooks"),
+        ] {
+            assert_eq!(
+                next_block_timestamp(chain, protocol_system, &update).unwrap(),
+                Some(1_000),
+                "{chain} {protocol_system}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_protocols_execute_in_the_block_of_their_update() {
+        for execution_block in [Some(BlockContext::new(8, 1_000)), None] {
+            let update = update_priced_for(execution_block);
+            for (chain, protocol_system) in [
+                (Chain::Ethereum, "uniswap_v2"),
+                (Chain::Ethereum, "uniswap_v4_hooks"),
+                (Chain::Arbitrum, "vm:curve"),
+            ] {
+                assert_eq!(
+                    next_block_timestamp(chain, protocol_system, &update).unwrap(),
+                    None,
+                    "{chain} {protocol_system}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn next_block_protocols_do_not_execute_when_their_update_is_priced_for_another_block() {
+        for execution_block in
+            [Some(BlockContext::new(7, 1_000)), Some(BlockContext::new(9, 1_000)), None]
+        {
+            let update = update_priced_for(execution_block);
+            assert!(next_block_timestamp(Chain::Ethereum, "unipool_v3", &update).is_err());
+        }
     }
 
     #[test]
@@ -2992,6 +3140,30 @@ tests:
                 .file_name()
                 .and_then(|name| name.to_str()),
             Some("integration_test_bsc_ring_swap_v2.tycho.yaml")
+        );
+    }
+
+    #[test]
+    fn arbitrum_unipool_v3_uses_shared_package_config() {
+        let runner = get_mocked_runner_for(
+            Chain::Arbitrum,
+            "arbitrum-unipool-v3",
+            "http://localhost:8545".to_string(),
+        );
+
+        assert!(
+            runner
+                .substreams_path
+                .ends_with("substreams/ethereum-unipool-v3"),
+            "unexpected substreams_path: {}",
+            runner.substreams_path.display()
+        );
+        assert_eq!(
+            runner
+                .config_file_path
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("integration_test_arbitrum_unipool_v3.tycho.yaml")
         );
     }
 

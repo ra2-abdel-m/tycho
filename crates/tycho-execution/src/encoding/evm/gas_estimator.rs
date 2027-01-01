@@ -113,6 +113,7 @@ pub const PROTOCOLS_NEEDING_APPROVAL: &[&str] = &[
     "erc4626",
     "ring_swap_v2",
     "sky",
+    "unipool_v3",
     "dollarstore",
     BAIBAI_PROTOCOL_SYSTEM,
     "pamm:kipseli",
@@ -436,7 +437,8 @@ pub fn estimate_transfer_overhead(
 
     // Input transfer: only needed when the router moves the input before swap().
     // - Callback protocols pull it inside the callback (part of swap gas).
-    // - Hanji's orderbook pulls an ERC20 input inside the call its simulated gas was measured on.
+    // - Hanji's orderbook and a UniPool V3 pair pull an ERC20 input inside the call their simulated
+    //   gas was measured on.
     // - A native input travels as `msg.value`, with no transfer.
     // - The native wrapper, Lido's wstETH unwrap and Rocket Pool's rETH burn use the router's own
     //   balance. Of Lido's legs, only the stETH wrap moves a token in.
@@ -448,6 +450,7 @@ pub fn estimate_transfer_overhead(
         protocol_system == "lido_v4" && token_in.address.as_ref() == LIDO_STETH_ADDRESS;
     let input_moves_without_transfer = is_callback_protocol(protocol_system) ||
         protocol_system == HANJI_PROTOCOL_SYSTEM ||
+        protocol_system == "unipool_v3" ||
         protocol_system == NATIVE_WRAPPER_PROTOCOL_SYSTEM ||
         protocol_system == "rocketpool" ||
         (protocol_system == "lido_v4" && !lido_wraps_steth) ||
@@ -673,6 +676,29 @@ mod tests {
         );
 
         assert_eq!(overhead, BigUint::from(approval));
+    }
+
+    /// UniPool V3's overhead: the router's approval of the input, which the pair pulls from the
+    /// router inside the call its gas was measured on, whatever leg it is and wherever the previous
+    /// output was sent.
+    #[rstest]
+    fn test_unipool_v3_overhead(
+        #[values(Strategy::Single, Strategy::Sequential, Strategy::Split)] strategy: Strategy,
+        #[values(None, Some("uniswap_v2"), Some("vm:curve"))] previous_protocol_system: Option<
+            &str,
+        >,
+    ) {
+        let overhead = estimate_transfer_overhead(
+            "unipool_v3",
+            &default_token(token_a()),
+            &default_token(token_b()),
+            previous_protocol_system,
+            &strategy,
+        );
+
+        // input transfer                            0  ← the pair pulls it inside swapWithHint()
+        // approval                             25_000
+        assert_eq!(overhead, BigUint::from(TOKEN_APPROVAL_GAS));
     }
 
     fn make_swap(protocol: &str) -> Swap {
