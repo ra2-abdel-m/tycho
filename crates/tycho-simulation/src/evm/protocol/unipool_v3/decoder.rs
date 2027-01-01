@@ -23,7 +23,7 @@ impl TryFromWithBlock<ComponentWithState, BlockHeader> for UniPoolV3State {
     ///
     /// The package creates every scalar with the pair and each tick's or cell's attributes all
     /// together, so a missing one is a broken snapshot, refused rather than read as zero. A pair
-    /// running an implementation `pair` does not simulate is refused too.
+    /// running an implementation `pair` does not simulate on the pair's chain is refused too.
     async fn try_from_with_header(
         snapshot: ComponentWithState,
         block: BlockHeader,
@@ -36,7 +36,8 @@ impl TryFromWithBlock<ComponentWithState, BlockHeader> for UniPoolV3State {
             .get(IMPLEMENTATION_ATTRIBUTE)
             .ok_or_else(|| InvalidSnapshotError::MissingAttribute(IMPLEMENTATION_ATTRIBUTE.into()))?
             .clone();
-        check_implementation(&implementation).map_err(InvalidSnapshotError::ValueError)?;
+        let chain = snapshot.component.chain;
+        check_implementation(chain, &implementation).map_err(InvalidSnapshotError::ValueError)?;
 
         let mut state = State::default();
         for (name, value) in attributes {
@@ -46,6 +47,7 @@ impl TryFromWithBlock<ComponentWithState, BlockHeader> for UniPoolV3State {
         apply_balances(&mut state, &snapshot.state.balances)?;
         Ok(UniPoolV3State {
             component_id: snapshot.component.id,
+            chain,
             state,
             implementation,
             timestamp: block.timestamp,

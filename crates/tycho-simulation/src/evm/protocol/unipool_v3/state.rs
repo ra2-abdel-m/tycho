@@ -4,7 +4,7 @@ use num_bigint::BigUint;
 use serde::{Deserialize, Serialize};
 use tycho_common::{
     dto::ProtocolStateDelta,
-    models::token::Token,
+    models::{token::Token, Chain},
     simulation::{
         errors::{SimulationError, TransitionError},
         protocol_sim::{
@@ -19,7 +19,9 @@ use super::{
     attributes::{apply, apply_balances, delete},
     gas::{counted, swap_gas},
     limits::{edge_below, max_input},
-    pair::{Revert, State, SwapResult, TxScratch, ARBITRUM_IMPLEMENTATION, IMPLEMENTATION},
+    pair::{
+        Address, Revert, State, SwapResult, TxScratch, ARBITRUM_IMPLEMENTATION, IMPLEMENTATION,
+    },
     price::marginal_price,
 };
 use crate::evm::{
@@ -40,6 +42,8 @@ const TARGET_PRICE_REFUSED: &str = "UniPool V3 does not move a pair's price to a
 pub struct UniPoolV3State {
     /// The id a block's token balances are keyed by.
     pub(super) component_id: String,
+    /// The chain the pair is on: an address names other code on another one.
+    pub(super) chain: Chain,
     pub(super) state: State,
     pub(super) implementation: Bytes,
     /// When a quote executes: the block `apply_block` announced, else the decoded snapshot's.
@@ -51,18 +55,22 @@ fn refusal(revert: Revert) -> SimulationError {
     SimulationError::InvalidInput(revert.to_string(), None)
 }
 
-/// Refuses an implementation `pair` does not simulate.
-pub(super) fn check_implementation(implementation: &Bytes) -> Result<(), String> {
-    if [IMPLEMENTATION, ARBITRUM_IMPLEMENTATION]
-        .iter()
-        .any(|simulated| implementation.as_ref() == simulated.as_slice())
-    {
-        return Ok(());
-    }
+/// The address of the implementation `pair` simulates on `chain`, where it has one.
+pub(super) fn implementation_on(chain: Chain) -> Option<Address> {
+    [(Chain::Ethereum, IMPLEMENTATION), (Chain::Arbitrum, ARBITRUM_IMPLEMENTATION)]
+        .into_iter()
+        .find_map(|(on, implementation)| (on == chain).then_some(implementation))
+}
+
+/// Refuses an implementation `pair` does not simulate on `chain`.
+pub(super) fn check_implementation(chain: Chain, implementation: &Bytes) -> Result<(), String> {
+    let simulated = match implementation_on(chain) {
+        Some(simulated) if implementation.as_ref() == simulated.as_slice() => return Ok(()),
+        Some(simulated) => format!("only 0x{}", hex::encode(simulated)),
+        None => "none".to_string(),
+    };
     Err(format!(
-        "pair runs implementation {implementation}, the simulator only 0x{} and 0x{}",
-        hex::encode(IMPLEMENTATION),
-        hex::encode(ARBITRUM_IMPLEMENTATION)
+        "pair runs implementation {implementation}, the simulator answers for {simulated} on {chain}"
     ))
 }
 
@@ -114,7 +122,7 @@ impl UniPoolV3State {
     }
 
     fn require_known_implementation(&self) -> Result<(), SimulationError> {
-        check_implementation(&self.implementation).map_err(SimulationError::FatalError)
+        check_implementation(self.chain, &self.implementation).map_err(SimulationError::FatalError)
     }
 }
 
@@ -157,6 +165,7 @@ impl ProtocolSim for UniPoolV3State {
             BigUint::from(gas),
             Box::new(Self {
                 component_id: self.component_id.clone(),
+                chain: self.chain,
                 state: swap.post,
                 implementation: self.implementation.clone(),
                 timestamp: self.timestamp,

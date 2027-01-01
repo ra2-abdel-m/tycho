@@ -50,8 +50,8 @@ pub(super) type U256 = ruint::Uint<256, 4>;
 /// A computation of the pair: its value, or the revert it raises.
 pub(super) type Result<T> = core::result::Result<T, Revert>;
 
-/// The pair implementation the module simulates, on Ethereum. A pair that runs any other than this
-/// one and Arbitrum's below is refused, never quoted.
+/// The pair implementation the module simulates, on Ethereum. A pair is quoted while it runs the
+/// one of its own chain, and refused while it runs any other.
 pub(super) const IMPLEMENTATION: Address =
     hex_literal::hex!("31ea5a457b226536a867b9af7f86dc6d17339612");
 /// The same code on Arbitrum.
